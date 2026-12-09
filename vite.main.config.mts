@@ -4,9 +4,9 @@ import path from 'path';
 export default defineConfig({
   resolve: {
     alias: {
-      '@domain': path.resolve(__dirname, 'src/domain'),
-      '@infra': path.resolve(__dirname, 'src/infrastructure'),
-      '@app': path.resolve(__dirname, 'src/application'),
+      '@domain': path.resolve(import.meta.dirname, 'src/domain'),
+      '@infra': path.resolve(import.meta.dirname, 'src/infrastructure'),
+      '@app': path.resolve(import.meta.dirname, 'src/application'),
     },
   },
   build: {
