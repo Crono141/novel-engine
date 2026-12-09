@@ -1,8 +1,6 @@
-# Novel Engine
+# Novel Engine (community fork)
 
-ALERT: I have published this as a skill called Novel Engine: AI Editorial Team, From Pitch to Publish on Agensi. Seven specialist agents take your novel from rough idea to copy-edited DOCX/EPUB through 15 approval-gated phases: pitch, outline, draft, cold read, dev edit, revision, copy edit, publish. This project will no longer be maintained.  
-
-<a href="https://www.agensi.io/skills/novel-engine-ai-editorial-team-from-pitch-to-publish" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:9999px;background:#1f6feb;color:#fff;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:14px;text-decoration:none;line-height:1;border:1px solid #1a5fcc"><span style="font-weight:600">Novel Engine: AI Editorial Team, From Pitch to Publish</span><span style="opacity:.85"> on Agensi</span></a>
+> **This is a community-maintained fork** of [Novel Engine](https://github.com/john-paul-ruf/novel-engine) by John Paul Ruf, under the same [AGPL-3.0](LICENSE) license. It is not affiliated with or endorsed by the original author, and it is separate from any paid product sold under the Novel Engine name. See [What's different in this fork](#whats-different-in-this-fork).
 
 # Pitch to Publish - Youtube Demo
 [![Pitch to Publish - Demo](https://img.youtube.com/vi/OBsg2iKu_Io/maxresdefault.jpg)](https://www.youtube.com/watch?v=OBsg2iKu_Io)
@@ -20,6 +18,8 @@ Novel Engine is a desktop app that pairs you with a full editorial team — a st
   <a href="https://github.com/john-paul-ruf/novel-engine/releases/latest"><b>⬇ Download for Windows</b></a> ·
   <a href="https://github.com/john-paul-ruf/novel-engine/releases/latest"><b>⬇ Download for Linux</b></a>
 </p>
+
+*These installers are the original author's releases and don't include this fork's changes yet. To run the fork, see [Getting Started (from source)](#getting-started-from-source).*
 
 ### Books built with Novel Engine
 
@@ -46,7 +46,7 @@ I asked Claude and ChatGPT to audit ten books made in the MVP and this product w
 
 ### 1. Download and install
 
-Grab the installer for your platform from the [Releases page](https://github.com/john-paul-ruf/novel-engine/releases/latest).
+Grab the installer for your platform from the original author's [Releases page](https://github.com/john-paul-ruf/novel-engine/releases/latest). (This fork doesn't publish installers yet.)
 
 **macOS (.dmg)** — ⚠️ *The macOS app is currently **not signed or notarized by Apple*** (no Apple Developer account yet). The first time you open it, macOS will warn you and refuse to open it the normal way. This is expected. To open it:
 
@@ -91,14 +91,14 @@ A guided tour starts automatically, and a floating **Help** assistant (bottom of
 If you'd rather run it from code — this is the whole thing:
 
 ```bash
-git clone https://github.com/john-paul-ruf/novel-engine.git
+git clone https://github.com/Crono141/novel-engine.git
 cd novel-engine
 npm install
 npm run download-pandoc   # optional — enables DOCX/EPUB export
 npm start
 ```
 
-You'll need [Node.js](https://nodejs.org) 18+ installed first. Full build and packaging instructions are in the [technical guide](./TECHNICAL.md).
+You'll need [Node.js](https://nodejs.org) 22 (LTS) installed first. Newer major versions such as Node 26 are not supported yet: the SQLite module doesn't build and several tests fail. Full build and packaging instructions are in the [technical guide](./TECHNICAL.md).
 
 ---
 
@@ -176,11 +176,7 @@ Novel Engine has no cloud, no accounts, and no telemetry. Your text is sent only
 No. See [Your Words Are Yours](#your-words-are-yours) above — the open-source license covers the app's code, not your writing.
 
 **Something broke / I'm confused.**
-Click the **Help** bubble in the app, open an [issue](https://github.com/john-paul-ruf/novel-engine/issues), or email [john.paul.ruf@gmail.com](mailto:john.paul.ruf@gmail.com?subject=Novel%20Engine).
-
-> ### 🧪 Testers Needed!
->
-> The installers are early builds and **have not been tested on all platforms** — I develop on macOS, so the Windows and Linux installers especially need eyes on them. If you try one, **please report what happens** — perfect, crash, or anything in between: [issues](https://github.com/john-paul-ruf/novel-engine/issues) or [john.paul.ruf@gmail.com](mailto:john.paul.ruf@gmail.com?subject=Novel%20Engine%20Installer%20Testing).
+Click the **Help** bubble in the app, or open an [issue on this fork](https://github.com/Crono141/novel-engine/issues). Please don't send fork problems to the original author.
 
 ---
 
@@ -192,7 +188,18 @@ All the engineering detail lives out of the way:
 - **[docs/architecture/](./docs/architecture/ARCHITECTURE.md)** — layer-by-layer architecture documentation
 - **[CHANGELOG.md](./CHANGELOG.md)** and **[RELEASE_NOTES.md](./RELEASE_NOTES.md)** — what's changed
 
-Novel Engine is built with Electron, React, and TypeScript in a clean five-layer architecture, and it's open source under [AGPL-3.0](LICENSE) — contributions and bug reports welcome.
+Novel Engine is built with Electron, React, and TypeScript in a clean five-layer architecture, and it's open source under [AGPL-3.0](LICENSE). Contributions and bug reports for this fork are welcome on [its issue tracker](https://github.com/Crono141/novel-engine/issues).
+
+---
+
+## What's different in this fork
+
+This fork was started on 2026-12-09 from the original repository at commit `7db84b6` (the original author's last change, 2026-11-21). Changes since then:
+
+- **llama-server: budget against the server's real context size.** The agent loop and context building now use each model's per-slot `n_ctx` from llama-server's `/props` (including router mode) instead of assuming 250K tokens, so long agent runs compact before they overflow. ([upstream PR #20](https://github.com/john-paul-ruf/novel-engine/pull/20))
+- **Chat titles appear right away.** A new conversation shows its title as soon as the first message is sent, instead of staying "Untitled" until restart. ([upstream PR #21](https://github.com/john-paul-ruf/novel-engine/pull/21))
+
+The full list of changes is in the git history. Changes from the original repository are merged in when they appear.
 
 ---
 
