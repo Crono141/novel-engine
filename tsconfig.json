@@ -10,12 +10,11 @@
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
     "sourceMap": true,
-    "baseUrl": ".",
     "outDir": "dist",
     "paths": {
-      "@domain/*": ["src/domain/*"],
-      "@infra/*": ["src/infrastructure/*"],
-      "@app/*": ["src/application/*"]
+      "@domain/*": ["./src/domain/*"],
+      "@infra/*": ["./src/infrastructure/*"],
+      "@app/*": ["./src/application/*"]
     }
   },
   "include": ["src/**/*", "forge.env.d.ts"]
