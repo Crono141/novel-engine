@@ -6,21 +6,23 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to build (e.g. 1.2.3) — required for manual runs'
+        description: 'Version to build (e.g. 1.2.3)'
         required: true
+      publish:
+        description: 'Create a draft GitHub release (otherwise build and test only)'
+        type: boolean
+        default: false
 
 # Cancel any in-progress runs for the same ref
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.ref }}-${{ inputs.version }}
   cancel-in-progress: true
 
-env:
-  NODE_VERSION: '20'
+permissions:
+  contents: read
 
 jobs:
   # ── Resolve version/tag from trigger context ───────────────────
-  # workflow_dispatch → uses inputs.version (e.g. "1.2.3" → tag "v1.2.3")
-  # push tag         → uses the pushed tag (e.g. "v1.2.3")
   resolve-version:
     runs-on: ubuntu-latest
     outputs:
@@ -28,41 +30,51 @@ jobs:
       tag: ${{ steps.ver.outputs.tag }}
     steps:
       - id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            VERSION="${{ github.event.inputs.version }}"
-            VERSION="${VERSION#v}"  # strip leading v if provided
-            echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-            echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
+            VERSION="${INPUT_VERSION#v}"
           else
-            TAG="${GITHUB_REF_NAME}"
-            VERSION="${TAG#v}"
-            echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-            echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+            VERSION="${GITHUB_REF_NAME#v}"
           fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
 
-  # ── macOS Apple Silicon ──────────────────────────────────────────
-  build-macos-arm64:
+  # ── Build and smoke-test each platform ─────────────────────────
+  build:
     needs: resolve-version
-    runs-on: macos-14
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: linux-x64 }
+          - { os: ubuntu-24.04-arm, target: linux-arm64 }
+          - { os: windows-latest, target: win32-x64 }
+          - { os: macos-14, target: darwin-arm64 }
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install AppImage and test tooling (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y squashfs-tools xvfb
+          # Ubuntu 24.04 blocks the unprivileged user namespaces Electron's
+          # sandbox needs inside an AppImage; allow them for the smoke test.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Download Pandoc (arm64)
+      - name: Download Pandoc
         run: npm run download-pandoc
-
-      - name: Verify icons exist
-        run: |
-          test -f assets/icon.png || { echo "Missing icon.png"; exit 1; }
-          test -f assets/icon.icns || { echo "Missing icon.icns"; exit 1; }
 
       - name: Build installers
         run: node scripts/ci-build.js --version=${{ needs.resolve-version.outputs.version }}
@@ -70,124 +82,49 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: installers-darwin-arm64
-          path: dist-installers/*
-          if-no-files-found: error
-
-  # ── Windows ──────────────────────────────────────────────────────
-  build-windows:
-    needs: resolve-version
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Download Pandoc
-        run: npm run download-pandoc
-
-      - name: Verify icons exist
-        run: |
-          if (!(Test-Path "assets/icon.png")) { Write-Error "Missing icon.png"; exit 1 }
-          if (!(Test-Path "assets/icon.ico")) { Write-Error "Missing icon.ico"; exit 1 }
-
-      - name: Build installers
-        run: node scripts/ci-build.js --version=${{ needs.resolve-version.outputs.version }}
-        env:
           WINDOWS_CERTIFICATE_FILE: ${{ secrets.WINDOWS_CERTIFICATE_FILE }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: installers-win32-x64
-          path: dist-installers/*
-          if-no-files-found: error
-
-  # ── Linux x64 ───────────────────────────────────────────────────
-  build-linux-x64:
-    needs: resolve-version
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
-
-      - name: Install system dependencies
+      - name: Smoke test the AppImage (Linux)
+        if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y dpkg fakeroot rpm
+          APPIMAGE=$(ls dist-installers/*.AppImage)
+          chmod +x "$APPIMAGE"
+          xvfb-run -a node scripts/smoke-test.mjs --app "$APPIMAGE"
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Download Pandoc
-        run: npm run download-pandoc
-
-      - name: Build installers
-        run: node scripts/ci-build.js --version=${{ needs.resolve-version.outputs.version }}
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: installers-linux-x64
-          path: dist-installers/*
-          if-no-files-found: error
-
-  # ── Linux arm64 ─────────────────────────────────────────────────
-  build-linux-arm64:
-    needs: resolve-version
-    runs-on: ubuntu-24.04-arm
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
-
-      - name: Install system dependencies
+      - name: Install silently and smoke test the installed app (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
         run: |
-          sudo apt-get update
-          sudo apt-get install -y dpkg fakeroot rpm
+          $setup = Get-ChildItem dist-installers -Filter *.exe | Select-Object -First 1
+          Start-Process -FilePath $setup.FullName -ArgumentList '--silent' -Wait
+          # Squirrel starts the app after installing; stop it before testing.
+          Start-Sleep -Seconds 10
+          Stop-Process -Name novel-engine -Force -ErrorAction SilentlyContinue
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\NovelEngine" -Recurse -Filter novel-engine.exe |
+            Where-Object { $_.DirectoryName -like '*app-*' } | Select-Object -First 1
+          if (-not $exe) { Write-Error 'Installed novel-engine.exe not found'; exit 1 }
+          node scripts/smoke-test.mjs --app $exe.FullName
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Download Pandoc
-        run: npm run download-pandoc
-
-      - name: Build installers
-        run: node scripts/ci-build.js --version=${{ needs.resolve-version.outputs.version }}
+      - name: Smoke test the app bundle (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          APP=$(ls -d out/*-darwin-arm64/*.app/Contents/MacOS/* | head -1)
+          node scripts/smoke-test.mjs --app "$APP"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: installers-linux-arm64
+          name: installers-${{ matrix.target }}
           path: dist-installers/*
           if-no-files-found: error
 
-  # ── Create GitHub Release ───────────────────────────────────────
+  # ── Create a draft GitHub Release ──────────────────────────────
   release:
-    needs:
-      - resolve-version
-      - build-macos-arm64
-      - build-windows
-      - build-linux-x64
-      - build-linux-arm64
+    needs: [resolve-version, build]
+    if: github.event_name == 'push' || inputs.publish
     runs-on: ubuntu-latest
     permissions:
       contents: write
-
     steps:
       - uses: actions/checkout@v4
 
@@ -203,35 +140,17 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: all-artifacts/
-          merge-multiple: false
 
-      - name: Collect all installers
+      - name: Collect installers and checksums
         run: |
           mkdir -p release-files
           find all-artifacts -type f \( \
-            -name "*.dmg" -o -name "*.zip" -o -name "*.exe" \
-            -o -name "*.deb" -o -name "*.rpm" \
-            -o -name "*.sha256" -o -name "CHECKSUMS.txt" \
-            -o -name "*.nupkg" \
+            -name "*.dmg" -o -name "*.zip" -o -name "*.exe" -o -name "*.nupkg" \
+            -o -name "*.AppImage" \
           \) -exec cp {} release-files/ \;
-          ls -la release-files/
-
-      - name: Merge checksums
-        run: |
           cd release-files
-          # Combine all CHECKSUMS.txt from sub-artifacts
-          > CHECKSUMS-all.txt
-          for f in $(find . -name "CHECKSUMS.txt" -not -name "CHECKSUMS-all.txt"); do
-            cat "$f" >> CHECKSUMS-all.txt
-          done
-          # Also combine all .sha256 files
-          for f in *.sha256; do
-            [ -f "$f" ] && cat "$f" >> CHECKSUMS-all.txt
-          done
-          sort -u -o CHECKSUMS-all.txt CHECKSUMS-all.txt
-          mv CHECKSUMS-all.txt CHECKSUMS.txt
-          # Remove individual sha256 files from release (keep only aggregated)
-          rm -f *.sha256
+          sha256sum * > CHECKSUMS.txt
+          ls -la
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -242,21 +161,20 @@ jobs:
           generate_release_notes: true
           files: release-files/*
           body: |
+            Community fork of [Novel Engine](https://github.com/john-paul-ruf/novel-engine). See the README for what's different.
+
             ## Installation
 
             | Platform | File | Architecture |
             |----------|------|--------------|
-            | **macOS** (Apple Silicon) | `Novel-Engine-*-darwin-arm64.dmg` | ARM64 |
+            | **Linux** (any distribution) | `Novel-Engine-*-linux-x64.AppImage` | x86_64 |
+            | **Linux ARM** | `Novel-Engine-*-linux-arm64.AppImage` | ARM64 |
             | **Windows** | `Novel-Engine-*-win32-x64.exe` | x86_64 |
-            | **Linux** (Debian/Ubuntu) | `Novel-Engine-*-linux-x64.deb` | x86_64 |
-            | **Linux** (Fedora/RHEL) | `Novel-Engine-*-linux-x64.rpm` | x86_64 |
-            | **Linux ARM** (Debian/Ubuntu) | `Novel-Engine-*-linux-arm64.deb` | ARM64 |
-            | **Linux ARM** (Fedora/RHEL) | `Novel-Engine-*-linux-arm64.rpm` | ARM64 |
+            | **macOS** (Apple Silicon, unsigned) | `Novel-Engine-*-darwin-arm64.dmg` | ARM64 |
 
-            ### Prerequisites
-            - [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code) installed and authenticated
+            **Linux:** make the AppImage executable (`chmod +x Novel-Engine-*.AppImage`) and run it. On Ubuntu 24.04 and later, if it exits with a sandbox error, run it with `--no-sandbox`.
 
-            ### Verify Downloads
+            ### Verify downloads
             ```bash
             sha256sum -c CHECKSUMS.txt
             ```
