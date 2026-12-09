@@ -3,7 +3,7 @@ import { renderMarkdown } from '../../util/renderMarkdown';
 import { useFileChangeStore } from '../../stores/fileChangeStore';
 
 /** Literary typeset styling per the streamlined-workspace mock. */
-const PROSE_CLASS = [
+export const PROSE_CLASS = [
   'mx-auto font-ne-serif text-[16.5px] leading-[1.78] text-ne-ink',
   '[&_p]:mb-4 [&_p]:indent-[1.4em] [&_p:first-of-type]:indent-0',
   '[&_h1]:mb-5 [&_h1]:text-[26px] [&_h1]:font-medium [&_h1]:leading-snug',

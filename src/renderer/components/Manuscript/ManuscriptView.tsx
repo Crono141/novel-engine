@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ManuscriptAssembly } from '@domain/types';
 import { useBookStore } from '../../stores/bookStore';
 import { useCliActivityStore } from '../../stores/cliActivityStore';
@@ -7,6 +7,7 @@ import { usePaletteStore } from '../../stores/paletteStore';
 import { useViewStore } from '../../stores/viewStore';
 import { useChapterDeepDive } from '../../hooks/useChapterDeepDive';
 import { FileEditor } from '../Files/FileEditor';
+import { WysiwygEditor, type EditorApi } from '../Editor/WysiwygEditor';
 import { FindReplaceModal } from '../Files/FindReplaceModal';
 import { Icon } from '../common/Icon';
 import { ProseViewer, useBookFile } from '../common/ProseViewer';
@@ -21,7 +22,8 @@ function isVerityDraft(path: string): boolean {
 }
 
 type ReaderScope = 'chapter' | 'book';
-type Mode = 'reader' | 'editor';
+/** Reader, the WYSIWYG Editor, or RAW (the Markdown source in a plain text box). */
+type Mode = 'reader' | 'editor' | 'raw';
 
 // ── Palette registrations (S04 registry) ─────────────────────────────────────
 
@@ -245,6 +247,7 @@ export function ManuscriptView(): React.ReactElement {
   };
 
   // ── Editor content (loaded once per file — not revision-driven) ────────────
+  const editing = mode !== 'reader';
   const [editorContent, setEditorContent] = useState<string | null>(null);
   /** Bumped after a discard-revert to force the editor to reload from disk. */
   const [editorReloadKey, setEditorReloadKey] = useState(0);
@@ -261,7 +264,7 @@ export function ManuscriptView(): React.ReactElement {
   const lastDiskContentRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (mode !== 'editor' || !editorPath || !activeSlug) {
+    if (!editing || !editorPath || !activeSlug) {
       setEditorContent(null);
       return;
     }
@@ -285,7 +288,7 @@ export function ManuscriptView(): React.ReactElement {
       cancelled = true;
     };
     // editorReloadKey forces a reload from disk after a discard-revert
-  }, [mode, editorPath, activeSlug, editorReloadKey]);
+  }, [editing, editorPath, activeSlug, editorReloadKey]);
 
   // ── External-change detection (agent write / revert from another surface) ──
   const revision = useFileChangeStore((s) => s.revision);
@@ -297,7 +300,7 @@ export function ManuscriptView(): React.ReactElement {
   }, [editorPath, activeSlug, editorReloadKey]);
 
   useEffect(() => {
-    if (mode !== 'editor' || !editorPath || !activeSlug || lastDiskContentRef.current === null) return;
+    if (!editing || !editorPath || !activeSlug || lastDiskContentRef.current === null) return;
     let cancelled = false;
     window.novelEngine.files
       .read(activeSlug, editorPath)
@@ -315,6 +318,39 @@ export function ManuscriptView(): React.ReactElement {
     // lastDiskContentRef (see onSave below), so they never flag.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revision]);
+
+  /** Save from either editor; skips a write identical to what is on disk. */
+  const saveEditorContent = async (newContent: string): Promise<void> => {
+    if (!activeSlug || !editorPath || newContent === lastDiskContentRef.current) return;
+    await window.novelEngine.files.write(activeSlug, editorPath, newContent);
+    // Keep the staleness baseline in sync so self-saves don't trigger the
+    // external-change bar on the revision bump.
+    lastDiskContentRef.current = newContent;
+  };
+
+  const editorApiRef = useRef<EditorApi | null>(null);
+  const setEditorApi = useCallback((api: EditorApi | null) => {
+    editorApiRef.current = api;
+  }, []);
+
+  /** Switching Editor ⇄ RAW carries unsaved work across (saved first, like leaving the editor). */
+  const handleModeChange = async (next: Mode): Promise<void> => {
+    if (next === mode) return;
+    const api = editorApiRef.current;
+    if (editing && next !== 'reader' && api?.isDirty()) {
+      const markdown = api.getMarkdown();
+      const readOnly = isTrackedDraft && agentBusy;
+      try {
+        if (!readOnly) await saveEditorContent(markdown);
+      } catch (err) {
+        console.error('Failed to save before switching editors:', err);
+      }
+      setEditorContent(markdown);
+    } else if (editing && next !== 'reader' && lastDiskContentRef.current !== null) {
+      setEditorContent(lastDiskContentRef.current);
+    }
+    setMode(next);
+  };
 
   const handleExternalReload = (): void => {
     setExternalChange(false);
@@ -363,9 +399,10 @@ export function ManuscriptView(): React.ReactElement {
             options={[
               { id: 'reader', label: 'Reader' },
               { id: 'editor', label: 'Editor' },
+              { id: 'raw', label: 'RAW' },
             ]}
             value={mode}
-            onChange={setMode}
+            onChange={(next) => void handleModeChange(next)}
           />
           {mode === 'reader' && (
             <Segmented<ReaderScope>
@@ -438,7 +475,7 @@ export function ManuscriptView(): React.ReactElement {
           </div>
         )}
 
-        {mode === 'editor' && (
+        {editing && (
           <div className="flex min-h-0 flex-1 flex-col">
             {isTrackedDraft && editorPath && (
               <div className="flex shrink-0 items-center gap-2 border-b border-ne-spark/30 bg-ne-spark/10 px-6 py-2">
@@ -485,22 +522,33 @@ export function ManuscriptView(): React.ReactElement {
               </div>
             )}
             {editorPath && editorContent !== null ? (
-              <FileEditor
-                key={`${editorPath}:${editorReloadKey}`}
-                filePath={editorPath}
-                initialContent={editorContent}
-                disabled={isTrackedDraft && agentBusy}
-                onSave={async (newContent) => {
-                  await window.novelEngine.files.write(activeSlug, editorPath, newContent);
-                  // Keep the staleness baseline in sync so self-saves don't
-                  // trigger the external-change bar on the revision bump.
-                  lastDiskContentRef.current = newContent;
-                }}
-                onClose={() => {
-                  setFileOverride(null);
-                  setMode('reader');
-                }}
-              />
+              mode === 'editor' ? (
+                <WysiwygEditor
+                  key={`wysiwyg:${editorPath}:${editorReloadKey}`}
+                  filePath={editorPath}
+                  initialContent={editorContent}
+                  disabled={isTrackedDraft && agentBusy}
+                  onSave={saveEditorContent}
+                  onApi={setEditorApi}
+                  onClose={() => {
+                    setFileOverride(null);
+                    setMode('reader');
+                  }}
+                />
+              ) : (
+                <FileEditor
+                  key={`raw:${editorPath}:${editorReloadKey}`}
+                  filePath={editorPath}
+                  initialContent={editorContent}
+                  disabled={isTrackedDraft && agentBusy}
+                  onSave={saveEditorContent}
+                  onApi={setEditorApi}
+                  onClose={() => {
+                    setFileOverride(null);
+                    setMode('reader');
+                  }}
+                />
+              )
             ) : (
               <div className="flex flex-1 items-center justify-center text-sm text-ne-ink-faint">
                 {editorPath ? 'Loading…' : 'Select a chapter to edit'}

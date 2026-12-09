@@ -84,27 +84,31 @@ describe('FileEditor', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('auto-saves unsaved changes through the bridge on unmount', async () => {
-    const { bridge, unmount } = renderEditor();
+  it('auto-saves unsaved changes through onSave on unmount', async () => {
+    const { onSave, unmount } = renderEditor();
 
     fireEvent.change(screen.getByPlaceholderText('Start writing...'), {
       target: { value: 'Unsaved on unmount.' },
     });
     unmount();
 
-    await waitFor(() =>
-      expect(bridge.files.write).toHaveBeenCalledWith(
-        'book-a',
-        'source/pitch.md',
-        'Unsaved on unmount.',
-      ),
-    );
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith('Unsaved on unmount.'));
   });
 
   it('never auto-saves on unmount while disabled', () => {
-    const { bridge, unmount } = renderEditor({ disabled: true });
+    const { onSave, unmount } = renderEditor({ disabled: true });
     unmount();
-    expect(bridge.files.write).not.toHaveBeenCalled();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('exposes its current content and dirty state through onApi', () => {
+    const onApi = vi.fn();
+    renderEditor({ onApi });
+    const api = onApi.mock.calls[0][0] as { getMarkdown: () => string; isDirty: () => boolean };
+    expect(api.isDirty()).toBe(false);
+    fireEvent.change(screen.getByPlaceholderText('Start writing...'), { target: { value: 'Changed.' } });
+    expect(api.getMarkdown()).toBe('Changed.');
+    expect(api.isDirty()).toBe(true);
   });
 
   it('opens the version history panel', async () => {
