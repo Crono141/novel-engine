@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import * as fsPromises from 'node:fs/promises';
 import { createWriteStream } from 'node:fs';
 import * as path from 'node:path';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import { isTrustedAppUrl } from '../trustedUrl';
 import type {
   IAuditService,
@@ -625,7 +625,7 @@ export function registerIpcHandlers(services: {
 
     return new Promise<string>((resolve, reject) => {
       const output = createWriteStream(filePath);
-      const archive = archiver('zip', { zlib: { level: 9 } });
+      const archive = new ZipArchive({ zlib: { level: 9 } });
 
       output.on('close', () => resolve(filePath));
       archive.on('error', reject);
@@ -654,7 +654,7 @@ export function registerIpcHandlers(services: {
 
     return new Promise<string>((resolve, reject) => {
       const output = createWriteStream(filePath);
-      const archive = archiver('zip', { zlib: { level: 9 } });
+      const archive = new ZipArchive({ zlib: { level: 9 } });
 
       output.on('close', () => resolve(filePath));
       archive.on('error', reject);
