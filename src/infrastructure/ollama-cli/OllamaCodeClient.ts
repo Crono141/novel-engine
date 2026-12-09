@@ -15,6 +15,11 @@ import { Agent as UndiciAgent } from 'undici';
 /**
  * Custom undici dispatcher with no body timeout.
  *
+ * It is passed to the runtime's built-in fetch, so the `undici` package must
+ * stay on the major version that Node/Electron bundle (7.x for Electron 45):
+ * undici 8 dispatchers fail there with "invalid onRequestStart method".
+ * See undiciDispatcherCompat.test.ts.
+ *
  * Node.js's built-in fetch (undici) has a 300-second body timeout by default.
  * Ollama inference on large models (36B+) with 100K+ token contexts can easily
  * exceed this — especially on the final turn when the model generates a long

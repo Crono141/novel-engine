@@ -134,7 +134,8 @@ export function Tooltip({ content, placement = 'top', enterDelay = 300, disabled
   const mergedRef = useCallback(
     (node: HTMLElement | null) => {
       triggerRef(node);
-      const childRef = (children as { ref?: React.Ref<HTMLElement> }).ref;
+      // React 19: a child's ref is an ordinary prop (element.ref was removed).
+      const childRef = (children.props as { ref?: React.Ref<HTMLElement> }).ref;
       if (typeof childRef === 'function') {
         childRef(node);
       } else if (childRef && typeof childRef === 'object') {
