@@ -12,10 +12,10 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        // The main process expects `preload.js` via path.join(__dirname, 'preload.js').
+        // The main process expects `preload.cjs` via path.join(__dirname, 'preload.cjs').
         // Without this, the preload entry (src/preload/index.ts) outputs as `index.js`,
-        // colliding with the main process entry and never producing a `preload.js` file.
-        entryFileNames: 'preload.js',
+        // colliding with the main process entry and never producing a `preload.cjs` file.
+        entryFileNames: 'preload.cjs',
       },
     },
   },
