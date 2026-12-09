@@ -170,7 +170,9 @@ async function main() {
 
     if (config.extract === 'zip') {
       if (os.platform() === 'win32') {
-        execSync(`powershell -Command "Expand-Archive -Path '${archivePath}' -DestinationPath '${extractDir}'"`, { stdio: 'inherit' });
+        // Windows' built-in bsdtar reads zip files. (Expand-Archive breaks when
+        // Windows PowerShell is started from PowerShell 7, as on CI runners.)
+        execSync(`tar -xf "${archivePath}" -C "${extractDir}"`, { stdio: 'inherit' });
       } else {
         execSync(`unzip -q "${archivePath}" -d "${extractDir}"`, { stdio: 'inherit' });
       }

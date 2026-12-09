@@ -138,6 +138,11 @@ const config: ForgeConfig = {
     }),
   ],
 
+  // better-sqlite3 ships N-API prebuilds for every platform (prebuilds/*.node),
+  // which load in Electron unchanged, so nothing needs compiling at package
+  // time. (Its C sources are also excluded from the package; see above.)
+  rebuildConfig: { onlyModules: [] },
+
   plugins: [
     new AutoUnpackNativesPlugin({}),
     new VitePlugin({
