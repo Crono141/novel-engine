@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { isTrustedUrl } from './trustedUrl';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+/** The packaged app's folder as a file:// URL on this OS (with a drive letter on Windows). */
+const APP = pathToFileURL(path.resolve('/app')).href;
 
 describe('isTrustedUrl — dev server', () => {
   const cfg = { devServerUrl: 'http://localhost:5173' };
@@ -18,16 +23,16 @@ describe('isTrustedUrl — dev server', () => {
 });
 
 describe('isTrustedUrl — packaged build', () => {
-  const cfg = { prodIndexHref: 'file:///app/renderer/main_window/index.html' };
+  const cfg = { prodIndexHref: `${APP}/renderer/main_window/index.html` };
 
   it('accepts the exact index document and hash/query routes', () => {
-    expect(isTrustedUrl('file:///app/renderer/main_window/index.html', cfg)).toBe(true);
-    expect(isTrustedUrl('file:///app/renderer/main_window/index.html#/x', cfg)).toBe(true);
-    expect(isTrustedUrl('file:///app/renderer/main_window/index.html?q=1', cfg)).toBe(true);
+    expect(isTrustedUrl(`${APP}/renderer/main_window/index.html`, cfg)).toBe(true);
+    expect(isTrustedUrl(`${APP}/renderer/main_window/index.html#/x`, cfg)).toBe(true);
+    expect(isTrustedUrl(`${APP}/renderer/main_window/index.html?q=1`, cfg)).toBe(true);
   });
 
   it('rejects any other file:// page, including one planted in the books folder', () => {
-    expect(isTrustedUrl('file:///app/renderer/main_window/evil.html', cfg)).toBe(false);
+    expect(isTrustedUrl(`${APP}/renderer/main_window/evil.html`, cfg)).toBe(false);
     expect(isTrustedUrl('file:///Users/me/books/mybook/pwn.html', cfg)).toBe(false);
     expect(isTrustedUrl('file:///etc/passwd', cfg)).toBe(false);
     expect(isTrustedUrl('http://localhost:5173/', cfg)).toBe(false);
@@ -51,7 +56,7 @@ describe('isTrustedUrl — packaged build, path-based comparison', () => {
 
 describe('isTrustedUrl — fail closed', () => {
   it('rejects everything when unconfigured', () => {
-    expect(isTrustedUrl('file:///app/index.html', {})).toBe(false);
+    expect(isTrustedUrl(`${APP}/index.html`, {})).toBe(false);
     expect(isTrustedUrl('http://localhost:5173/', {})).toBe(false);
   });
 

@@ -4,8 +4,13 @@ import { BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { registerIpcHandlers } from './handlers';
 import { setTrustedUrlConfig } from '../trustedUrl';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { makeFakeAgents, makeFakeSettings, type FakeSettings } from '../../test/fakes';
 import { cleanupTempDirs, makeTempDir } from '../../test/tempDir';
+
+/** The packaged app's folder as a file:// URL on this OS (with a drive letter on Windows). */
+const APP = pathToFileURL(path.resolve('/app')).href;
 
 vi.mock('electron', () => import('../../test/mocks/electron'));
 
@@ -43,7 +48,7 @@ let handlers: Map<string, Handler>;
 let win: BrowserWindow;
 
 /** A trusted sender: the app's own `file://` frame, backed by a real window. */
-const fakeEvent = { sender: {}, senderFrame: { url: 'file:///app/index.html' } } as unknown as IpcMainInvokeEvent;
+const fakeEvent = { sender: {}, senderFrame: { url: `${APP}/index.html` } } as unknown as IpcMainInvokeEvent;
 const invokeAs = (event: IpcMainInvokeEvent, channel: string, ...args: unknown[]): unknown => {
   const handler = handlers.get(channel);
   if (!handler) throw new Error(`No handler registered for ${channel}`);
@@ -54,7 +59,7 @@ const invoke = (channel: string, ...args: unknown[]): unknown => invokeAs(fakeEv
 beforeEach(async () => {
   vi.clearAllMocks();
   // The trusted sender frames in these tests use this exact index href.
-  setTrustedUrlConfig({ prodIndexHref: 'file:///app/index.html' });
+  setTrustedUrlConfig({ prodIndexHref: `${APP}/index.html` });
   userDataPath = await makeTempDir();
   win = new BrowserWindow();
   // Default: a trusted sender resolves to a real window so the IPC guard passes.
@@ -126,7 +131,7 @@ describe('IPC sender trust guard', () => {
   const trusted = (url: string) => ({ sender: {}, senderFrame: { url } }) as unknown as IpcMainInvokeEvent;
 
   it('accepts the app\'s own file:// frame and runs the handler', async () => {
-    expect(await invokeAs(trusted('file:///app/index.html'), 'settings:load')).toEqual(settings.current);
+    expect(await invokeAs(trusted(`${APP}/index.html`), 'settings:load')).toEqual(settings.current);
   });
 
   it('accepts the exact dev-server origin when running against Vite', async () => {
@@ -147,7 +152,7 @@ describe('IPC sender trust guard', () => {
   it('rejects an arbitrary file:// page planted in the books folder (packaged build)', async () => {
     // beforeEach configures prodIndexHref = file:///app/index.html.
     await expect(
-      Promise.resolve(invokeAs(trusted('file:///app/books/mybook/pwn.html'), 'books:list')),
+      Promise.resolve(invokeAs(trusted(`${APP}/books/mybook/pwn.html`), 'books:list')),
     ).rejects.toThrow('Untrusted IPC sender for books:list');
     expect(svc.fs.listBooks).not.toHaveBeenCalled();
   });
@@ -170,7 +175,7 @@ describe('IPC sender trust guard', () => {
 
   it('rejects when the sender has no backing BrowserWindow', async () => {
     vi.mocked(BrowserWindow.fromWebContents).mockReturnValue(null);
-    await expect(Promise.resolve(invokeAs(trusted('file:///app/index.html'), 'books:list'))).rejects.toThrow(
+    await expect(Promise.resolve(invokeAs(trusted(`${APP}/index.html`), 'books:list'))).rejects.toThrow(
       'Untrusted IPC sender for books:list',
     );
     expect(svc.fs.listBooks).not.toHaveBeenCalled();
