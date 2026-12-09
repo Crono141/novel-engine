@@ -2,10 +2,78 @@ import type { ForgeConfig } from '@electron-forge/shared-types';
 import { MakerSquirrel } from '@electron-forge/maker-squirrel';
 import { MakerDMG } from '@electron-forge/maker-dmg';
 import { MakerZIP } from '@electron-forge/maker-zip';
-import { MakerDeb } from '@electron-forge/maker-deb';
-import { MakerRpm } from '@electron-forge/maker-rpm';
+import { MakerAppImage } from '@reforged/maker-appimage';
 import { VitePlugin } from '@electron-forge/plugin-vite';
 import { AutoUnpackNativesPlugin } from '@electron-forge/plugin-auto-unpack-natives';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+
+/**
+ * Packages the main-process bundle require()s at runtime. They are marked
+ * external in vite.main.config.mts; everything else is bundled by Vite.
+ */
+const RUNTIME_EXTERNALS = ['better-sqlite3', 'archiver', 'undici'];
+
+/** Install-time-only dependencies of the externals that the app never loads. */
+const INSTALL_ONLY = new Set(['prebuild-install']);
+
+type Manifest = { dependencies?: Record<string, string>; optionalDependencies?: Record<string, string> };
+
+/** Names this package directory depends on, including those of copies nested in its own node_modules. */
+function dependencyNames(dir: string): string[] {
+  const names: string[] = [];
+  const manifest = path.join(dir, 'package.json');
+  if (existsSync(manifest)) {
+    const pkg = JSON.parse(readFileSync(manifest, 'utf-8')) as Manifest;
+    names.push(...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.optionalDependencies ?? {}));
+  }
+  const nested = path.join(dir, 'node_modules');
+  if (existsSync(nested)) {
+    for (const entry of readdirSync(nested)) {
+      if (entry.startsWith('.')) continue;
+      const entryDir = path.join(nested, entry);
+      const children = entry.startsWith('@') ? readdirSync(entryDir).map((c) => path.join(entryDir, c)) : [entryDir];
+      for (const child of children) names.push(...dependencyNames(child));
+    }
+  }
+  return names;
+}
+
+/** The externals plus everything they depend on (resolved at the top level), by package name. */
+function runtimeModuleClosure(): Set<string> {
+  const keep = new Set<string>();
+  const queue = [...RUNTIME_EXTERNALS];
+  while (queue.length > 0) {
+    const name = queue.shift() as string;
+    if (keep.has(name) || INSTALL_ONLY.has(name)) continue;
+    const dir = path.join(__dirname, 'node_modules', name);
+    if (!existsSync(path.join(dir, 'package.json'))) continue; // optional dependency not installed here
+    keep.add(name);
+    queue.push(...dependencyNames(dir));
+  }
+  return keep;
+}
+
+const runtimeModules = runtimeModuleClosure();
+
+/**
+ * Ship only the Vite build, package.json and the runtime externals. Pandoc,
+ * agents and docs are added separately through extraResource.
+ */
+function ignoreForPackaging(file: string): boolean {
+  if (file === '' || file === '/package.json' || file === '/node_modules') return false;
+  if (file === '/.vite' || file.startsWith('/.vite/')) return false;
+  const match = /^\/node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(file);
+  if (!match) return true;
+  const name = match[1];
+  if (name.startsWith('@') && !name.includes('/')) {
+    // A scope directory such as /node_modules/@scope: keep it if a kept package lives in it.
+    return ![...runtimeModules].some((kept) => kept.startsWith(`${name}/`));
+  }
+  if (!runtimeModules.has(name)) return true;
+  // better-sqlite3's bundled SQLite sources are only needed to compile it.
+  return /^\/node_modules\/better-sqlite3\/(deps|src)(\/|$)/.test(file);
+}
 
 const config: ForgeConfig = {
   packagerConfig: {
@@ -32,18 +100,8 @@ const config: ForgeConfig = {
       },
     }),
 
-    // Ignore dev-only files from the app bundle
-    ignore: [
-      /^\/scripts$/,
-      /^\/docs$/,
-      /^\/prompts$/,
-      /^\/prep-work$/,
-      /^\/screenshots$/,
-      /^\/\.git/,
-      /^\/\.github$/,
-      /^\/README\.md$/,
-      /^\/AGENTS\.md$/,
-    ],
+    // Ship only what the app loads at runtime (see ignoreForPackaging).
+    ignore: ignoreForPackaging,
   },
 
   makers: [
@@ -66,27 +124,15 @@ const config: ForgeConfig = {
       }),
     }),
 
-    // Linux
-    new MakerDeb({
+    // Linux — a single portable AppImage (replaces .deb/.rpm). On Wayland the
+    // app relaunches itself with --ozone-platform=x11; see src/main/linuxDisplay.ts.
+    new MakerAppImage({
       options: {
         name: 'novel-engine',
         productName: 'Novel Engine',
         genericName: 'AI Writing Tool',
         description: 'Multi-agent AI system for writing novels',
         categories: ['Office', 'TextEditor'],
-        section: 'text',
-        icon: './assets/icon.png',
-        mimeType: ['application/x-novel-engine'],
-      },
-    }),
-    new MakerRpm({
-      options: {
-        name: 'novel-engine',
-        productName: 'Novel Engine',
-        genericName: 'AI Writing Tool',
-        description: 'Multi-agent AI system for writing novels',
-        categories: ['Office', 'TextEditor'],
-        license: 'AGPL-3.0-only',
         icon: './assets/icon.png',
       },
     }),

@@ -48,6 +48,20 @@ if (squirrelStartup) {
   app.quit();
 }
 
+// Linux: prefer X11 over native Wayland (GPU crashes on some drivers); the
+// AppImage cannot pass the flag itself, so it relaunches once with it.
+import { x11RelaunchTarget, X11_SWITCH } from './linuxDisplay';
+const x11Relaunch = x11RelaunchTarget({
+  platform: process.platform,
+  env: process.env,
+  hasOzoneSwitch: app.commandLine.hasSwitch('ozone-platform'),
+});
+if (x11Relaunch) {
+  console.log(`[startup] Wayland session: relaunching with ${X11_SWITCH} (pass --ozone-platform=wayland to use native Wayland)`);
+  app.relaunch({ execPath: x11Relaunch, args: [...process.argv.slice(1), X11_SWITCH] });
+  app.exit(0);
+}
+
 // Infrastructure
 import { SettingsService } from '@infra/settings';
 import { DatabaseService } from '@infra/database';
