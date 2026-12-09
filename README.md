@@ -199,6 +199,10 @@ This fork was started on 2026-12-09 from the original repository at commit `7db8
 - **llama-server: budget against the server's real context size.** The agent loop and context building now use each model's per-slot `n_ctx` from llama-server's `/props` (including router mode) instead of assuming 250K tokens, so long agent runs compact before they overflow. ([upstream PR #20](https://github.com/john-paul-ruf/novel-engine/pull/20))
 - **Chat titles appear right away.** A new conversation shows its title as soon as the first message is sent, instead of staying "Untitled" until restart. ([upstream PR #21](https://github.com/john-paul-ruf/novel-engine/pull/21))
 
+- **Up-to-date foundation.** Electron 33 → 45 (Chromium 156, current security fixes), React 19, Vite 8, Vitest 5, TypeScript 7, Electron Forge 8 and current versions of the other dependencies. Known build-time audit findings that remain are in the macOS DMG tooling (no fix published yet) and in `tar` used by the native-module rebuild step.
+- **Linux display fix.** The app starts on X11 (XWayland) by default, because Electron 45's native Wayland mode crashes the GPU process on some AMD graphics drivers. Pass `--ozone-platform=wayland` to opt in to native Wayland.
+- **Developer setup.** Node 22 is pinned (`.nvmrc`), `npm ci` works again, `npm test` no longer crashes after `npm start`, and CI runs the type check and tests on every push and pull request.
+
 The full list of changes is in the git history. Changes from the original repository are merged in when they appear.
 
 ---
