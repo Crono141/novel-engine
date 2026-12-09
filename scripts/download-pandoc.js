@@ -15,7 +15,7 @@ const path = require('path');
 const os = require('os');
 const { execSync } = require('child_process');
 
-const PANDOC_VERSION = '3.6.4';
+const PANDOC_VERSION = '3.14';
 
 const DOWNLOADS = {
   'darwin-arm64': {
@@ -45,7 +45,11 @@ const DOWNLOADS = {
   },
 };
 
-const platformKey = `${os.platform()}-${os.arch()}`;
+// PANDOC_TARGET (e.g. "win32-x64") fetches another platform's binary, for
+// packaging or testing that platform from this machine (e.g. under Wine).
+const hostKey = `${os.platform()}-${os.arch()}`;
+const platformKey = process.env.PANDOC_TARGET || hostKey;
+const isCrossTarget = platformKey !== hostKey;
 const config = DOWNLOADS[platformKey];
 
 if (!config) {
@@ -59,8 +63,7 @@ const outputDir = path.join(projectRoot, 'resources', 'pandoc');
 const tmpDir = path.join(os.tmpdir(), `pandoc-download-${Date.now()}`);
 const ext = config.extract === 'zip' ? '.zip' : '.tar.gz';
 const archivePath = path.join(tmpDir, `pandoc${ext}`);
-const platform = os.platform();
-const arch = os.arch();
+const [platform, arch] = platformKey.split('-');
 const binaryExt = platform === 'win32' ? '.exe' : '';
 const finalBinaryName = `pandoc-${platform}-${arch}${binaryExt}`;
 const finalBinaryPath = path.join(outputDir, finalBinaryName);
@@ -166,7 +169,7 @@ async function main() {
     fs.mkdirSync(extractDir, { recursive: true });
 
     if (config.extract === 'zip') {
-      if (platform === 'win32') {
+      if (os.platform() === 'win32') {
         execSync(`powershell -Command "Expand-Archive -Path '${archivePath}' -DestinationPath '${extractDir}'"`, { stdio: 'inherit' });
       } else {
         execSync(`unzip -q "${archivePath}" -d "${extractDir}"`, { stdio: 'inherit' });
@@ -195,9 +198,13 @@ async function main() {
       console.log('  Made executable');
     }
 
-    // Verify
-    const version = execSync(`"${finalBinaryPath}" --version`, { encoding: 'utf8' }).split('\n')[0];
-    console.log(`  Verified: ${version}`);
+    // Verify (only possible when the binary is for this machine)
+    if (isCrossTarget) {
+      console.log(`  Not verified: ${platformKey} binary cannot run on ${hostKey}`);
+    } else {
+      const version = execSync(`"${finalBinaryPath}" --version`, { encoding: 'utf8' }).split('\n')[0];
+      console.log(`  Verified: ${version}`);
+    }
 
     console.log('\nPandoc downloaded successfully!');
   } finally {

@@ -91,7 +91,7 @@ npm run lint       # tsc --noEmit
 
 Electron Forge config lives in [`forge.config.ts`](./forge.config.ts):
 
-- **extraResource**: the Pandoc binary (`resources/pandoc/`, fetch with `npm run download-pandoc` — Pandoc 3.6.4 per-platform), the `agents/` prompt files, and `docs/` (user guide for the Helper agent)
+- **extraResource**: the Pandoc binary (`resources/pandoc/`, fetch with `npm run download-pandoc` — Pandoc 3.14 per-platform), the `agents/` prompt files, and `docs/` (user guide for the Helper agent)
 - **macOS**: ZIP + DMG makers. Signing/notarization activate only when `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` are set — public builds are currently **unsigned** (hence the right-click-Open dance in the README)
 - **Windows**: Squirrel maker; optional signing via `WINDOWS_CERTIFICATE_FILE`/`WINDOWS_CERTIFICATE_PASSWORD`
 - **Linux**: Deb + Rpm makers
@@ -197,7 +197,7 @@ All user data lives outside the app bundle (`~/Library/Application Support/Novel
 | Database | [better-sqlite3](https://github.com/WiseLibs/better-sqlite3) | 11.x |
 | AI Backends | Claude Code CLI · Codex CLI · Ollama · llama-server · OpenAI-compatible | (spawned / fetched) |
 | HTTP client | [undici](https://undici.nodejs.org/) (no-timeout streaming for local models) | 7.x |
-| Manuscript Export | [Pandoc](https://pandoc.org/) (bundled binary) | 3.6.4 |
+| Manuscript Export | [Pandoc](https://pandoc.org/) (bundled binary) | 3.14 |
 | Charts | [Recharts](https://recharts.org/) | 3.x |
 | Diffing | [diff](https://github.com/kpdecker/jsdiff) | 8.x |
 | Markdown Rendering | [marked](https://marked.js.org/) | 15.x |
