@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { resolvePandocPath } from './index';
+import { existsSync } from 'node:fs';
+import { resolvePandocPath, resolvePandocExportAssets } from './index';
 
 // resolvePandocPath takes resourcesPath as an argument (dev = app.getAppPath(),
 // packaged = process.resourcesPath) — no electron involved. Platform/arch come
@@ -41,5 +42,19 @@ describe('resolvePandocPath', () => {
     expect(resolvePandocPath(resources)).toBe(
       path.join(resources, 'pandoc', 'pandoc-linux-x64')
     );
+  });
+});
+
+describe('resolvePandocExportAssets', () => {
+  it('points at the bundled export folder next to the Pandoc binary folder', () => {
+    const assets = resolvePandocExportAssets('/app/resources');
+    expect(assets.luaFilter).toBe(path.join('/app/resources', 'export', 'alignment.lua'));
+    expect(assets.referenceDoc).toBe(path.join('/app/resources', 'export', 'reference.docx'));
+  });
+
+  it('ships the files it points at', () => {
+    const assets = resolvePandocExportAssets(path.resolve(__dirname, '../../..', 'resources'));
+    expect(existsSync(assets.luaFilter)).toBe(true);
+    expect(existsSync(assets.referenceDoc)).toBe(true);
   });
 });

@@ -21,6 +21,8 @@ export class BuildService implements IBuildService {
     private fs: IFileSystemService,
     private pandocPath: string,
     private booksDir: string,
+    /** Lua filter and DOCX reference doc for paragraph alignment (resources/export). */
+    private exportAssets?: { luaFilter: string; referenceDoc: string },
   ) {}
 
   /**
@@ -187,6 +189,12 @@ export class BuildService implements IBuildService {
         `--metadata=author:${meta.author}`,
         '--metadata=lang:en',
       ];
+
+      // Alignment (::: {.center} divs, legacy <p align>) → aligned paragraphs.
+      if (this.exportAssets) {
+        args.push(`--lua-filter=${this.exportAssets.luaFilter}`);
+        if (format === 'docx') args.push(`--reference-doc=${this.exportAssets.referenceDoc}`);
+      }
 
       // Add cover image for EPUB if available
       if (format === 'epub' && coverPath) {

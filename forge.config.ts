@@ -86,6 +86,7 @@ const config: ForgeConfig = {
     // Bundle these with the app
     extraResource: [
       './resources/pandoc',   // Pandoc binary
+      './resources/export',   // Pandoc alignment filter + DOCX reference doc
       './agents',             // Agent .md definitions
       './docs',               // User guide for Helper agent
     ],
