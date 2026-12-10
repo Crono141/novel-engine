@@ -59,6 +59,21 @@ describe('movePath', () => {
     expect(await lib.service.readFile('book', 'research/ideas.md')).toBe('lower');
   });
 
+  it('never treats two different names as the same file, even when they share an inode (hard link)', async () => {
+    const { link } = await import('node:fs/promises');
+    await lib.service.writeFile('book', 'a.md', 'shared');
+    await link(path.join(bookRoot, 'a.md'), path.join(bookRoot, 'b.md'));
+    await expect(lib.service.movePath('book', 'a.md', 'b.md')).rejects.toThrow(/already exists/);
+    expect(await lib.service.fileExists('book', 'a.md')).toBe(true);
+  });
+
+  it('lists book paths with forward slashes', async () => {
+    await lib.service.writeFile('book', 'research/deep/x.md', 'x');
+    const tree = await lib.service.listDirectory('book', 'research');
+    expect(tree[0].path).toBe('research/deep');
+    expect(tree[0].children?.[0].path).toBe('research/deep/x.md');
+  });
+
   it('allows case-only renames', async () => {
     await lib.service.writeFile('book', 'notes.md', 'n');
     await lib.service.movePath('book', 'notes.md', 'Notes.md');

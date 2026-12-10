@@ -42,4 +42,28 @@ describe('openEditorStore', () => {
     expect(remapMovedPath('research/a.md', { from: 'research/a.md', to: null })).toBeNull();
     expect(remapMovedPath('other.md', { from: 'research', to: 'x' })).toBe('other.md');
   });
+
+  it('treats Windows-style backslash paths like forward-slash ones', async () => {
+    const save = vi.fn(async () => undefined);
+    const store = useOpenEditorStore.getState();
+    store.register('book', 'chapters\\03-a\\notes.md', save);
+    expect(useOpenEditorStore.getState().path).toBe('chapters/03-a/notes.md');
+    await store.saveIfAffected('book', 'chapters/03-a');
+    expect(save).toHaveBeenCalledTimes(1);
+    store.notifyMoved('book', 'chapters\\03-a', 'chapters/04-a');
+    expect(useOpenEditorStore.getState().moved).toMatchObject({ from: 'chapters/03-a', to: 'chapters/04-a' });
+    expect(remapMovedPath('chapters\\03-a\\notes.md', { from: 'chapters/03-a', to: 'chapters/04-a' })).toBe('chapters/04-a/notes.md');
+    expect(isAtOrInside('chapters\\03-a\\notes.md', 'chapters/03-a')).toBe(true);
+  });
+
+  it('reports a failed pre-move save in plain words so the move is abandoned', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    useOpenEditorStore.getState().register('book', 'source/ideas.md', async () => {
+      throw new Error('EIO');
+    });
+    await expect(useOpenEditorStore.getState().saveIfAffected('book', 'source/ideas.md')).rejects.toThrow(
+      /couldn't be saved first, so nothing was moved/,
+    );
+  });
 });
+

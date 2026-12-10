@@ -3,10 +3,11 @@ import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { FileEditor } from './FileEditor';
 import { useBookStore } from '../../stores/bookStore';
 import { useVersionStore } from '../../stores/versionStore';
+import { useUnsavedTextStore } from '../../stores/unsavedTextStore';
 import { renderApp } from '../../../test/renderWithState';
 import { resetStoresBeforeEach } from '../../../test/resetStores';
 
-resetStoresBeforeEach(useBookStore, useVersionStore);
+resetStoresBeforeEach(useBookStore, useVersionStore, useUnsavedTextStore);
 
 function renderEditor(overrides: Partial<Parameters<typeof FileEditor>[0]> = {}) {
   const onSave = vi.fn(async () => undefined);
@@ -99,6 +100,34 @@ describe('FileEditor', () => {
     const { onSave, unmount } = renderEditor({ disabled: true });
     unmount();
     expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('keeps unsaved text safe when it can\'t save on unmount (read-only, or the save fails)', async () => {
+    const locked = renderEditor({ disabled: false });
+    fireEvent.change(screen.getByPlaceholderText('Start writing...'), { target: { value: 'Typed, then locked.' } });
+    locked.rerender(
+      <FileEditor filePath="source/pitch.md" initialContent="Original pitch." onSave={locked.onSave} onClose={vi.fn()} disabled />,
+    );
+    locked.unmount();
+    expect(locked.onSave).not.toHaveBeenCalled();
+    expect(useUnsavedTextStore.getState().items).toMatchObject([{ bookSlug: 'book-a', path: 'source/pitch.md', text: 'Typed, then locked.' }]);
+
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const failing = renderEditor({ filePath: 'source/ideas.md', onSave: vi.fn(async () => { throw new Error('disk full'); }) });
+    fireEvent.change(screen.getByPlaceholderText('Start writing...'), { target: { value: 'Will fail.' } });
+    failing.unmount();
+    await waitFor(() => expect(useUnsavedTextStore.getState().items.map((i) => i.text)).toContain('Will fail.'));
+  });
+
+  it('api.save() resolves when saved or clean, and rejects when the work could not be saved', async () => {
+    const onApi = vi.fn();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const onSave = vi.fn(async () => { throw new Error('EIO'); });
+    renderEditor({ onApi, onSave });
+    const api = onApi.mock.calls[0][0] as { save: () => Promise<void> };
+    await expect(api.save()).resolves.toBeUndefined(); // nothing to save
+    fireEvent.change(screen.getByPlaceholderText('Start writing...'), { target: { value: 'Changed.' } });
+    await expect(api.save()).rejects.toThrow("Couldn't save your changes to source/pitch.md.");
   });
 
   it('exposes its current content and dirty state through onApi', () => {

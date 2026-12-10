@@ -354,3 +354,13 @@ describe('ManuscriptView and Explorer moves', () => {
     expect(bridge.files.write).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('Windows-style paths from the Explorer', () => {
+  it('opens a backslash file path under its forward-slash name', async () => {
+    const { bridge } = renderView({ currentView: 'manuscript', payload: { filePath: 'chapters\\02-the-burger\\draft.md', manuscriptMode: 'raw' } });
+    await waitFor(() => expect(screen.getByPlaceholderText('Start writing...')).toHaveValue('Burger prose.'));
+    expect(bridge.files.read).toHaveBeenCalledWith('book-a', 'chapters/02-the-burger/draft.md');
+    expect(useOpenEditorStore.getState().path).toBe('chapters/02-the-burger/draft.md');
+  });
+});
+

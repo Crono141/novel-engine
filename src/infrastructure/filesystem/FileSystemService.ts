@@ -403,7 +403,10 @@ export class FileSystemService implements IFileSystemService {
     // A case-only rename is fine when the destination IS the source (a
     // case-insensitive disk). On a case-sensitive disk the destination is a
     // different file — never overwrite it.
-    if ((await this.pathExists(destPath)) && !(await this.isSameEntry(sourcePath, destPath))) {
+    // Only a case-only rename may target an existing entry — and only when that
+    // entry IS the source (a case-insensitive disk).
+    const caseOnly = sourcePath.toLowerCase() === destPath.toLowerCase();
+    if ((await this.pathExists(destPath)) && !(caseOnly && (await this.isSameEntry(sourcePath, destPath)))) {
       throw new Error(`Cannot move: "${toPath}" already exists in book "${bookSlug}"`);
     }
     if ((destPath + path.sep).startsWith(sourcePath + path.sep)) {
@@ -1181,7 +1184,11 @@ export class FileSystemService implements IFileSystemService {
 
   /** True when two paths name the same file or folder on disk (same device and inode). */
   private async isSameEntry(a: string, b: string): Promise<boolean> {
-    const [sa, sb] = await Promise.all([fs.lstat(a).catch(() => null), fs.lstat(b).catch(() => null)]);
+    // bigint keeps 64-bit NTFS file IDs exact.
+    const [sa, sb] = await Promise.all([
+      fs.lstat(a, { bigint: true }).catch(() => null),
+      fs.lstat(b, { bigint: true }).catch(() => null),
+    ]);
     return sa !== null && sb !== null && sa.dev === sb.dev && sa.ino === sb.ino;
   }
 
@@ -1342,7 +1349,8 @@ export class FileSystemService implements IFileSystemService {
     const files: FileEntry[] = [];
 
     for (const name of entries) {
-      const entryRelPath = relativePath ? path.join(relativePath, name) : name;
+      // Book-relative paths always use '/', on every OS (the renderer compares them).
+      const entryRelPath = relativePath ? `${relativePath.replace(/\\/g, '/').replace(/\/+$/, '')}/${name}` : name;
       const fullPath = path.join(basePath, entryRelPath);
       const stat = await fs.stat(fullPath).catch(() => null);
       if (!stat) continue;
