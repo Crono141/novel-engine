@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { AppSettings } from '@domain/types';
 import type { ISettingsService } from '@domain/interfaces';
 import { DEFAULT_SETTINGS } from '@domain/constants';
+import { migrateClaudeModelSettings } from '@domain/claudeModels';
 
 const execFile = promisify(execFileCb);
 
@@ -23,7 +24,8 @@ export class SettingsService implements ISettingsService {
     try {
       const raw = await readFile(this.settingsPath, 'utf-8');
       const stored: Partial<AppSettings> = JSON.parse(raw);
-      this._cache = { ...DEFAULT_SETTINGS, ...stored };
+      // Saved settings can hold Claude model IDs that have since been retired.
+      this._cache = migrateClaudeModelSettings({ ...DEFAULT_SETTINGS, ...stored });
       return this._cache;
     } catch {
       // ENOENT or malformed JSON — use defaults for first launch

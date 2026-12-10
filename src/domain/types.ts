@@ -345,7 +345,7 @@ export type ProviderConfig = {
 
 /** Describes a single model available through a provider. */
 export type ModelInfo = {
-  id: string;                            // e.g. 'claude-opus-4-20250514', 'gpt-4o'
+  id: string;                            // e.g. 'opus' (a Claude CLI alias), 'gpt-4o'
   label: string;                         // display name
   description: string;
   providerId: ProviderId;                // which provider offers this model

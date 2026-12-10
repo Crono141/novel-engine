@@ -23,8 +23,11 @@ When you open Novel Engine for the first time, the **onboarding wizard** guides 
 1. **CLI Detection** — The app checks if the `claude` CLI is installed and authenticated. If not, you'll see instructions to install it.
 2. **Author Name** — Enter your name (used in book metadata and cover pages).
 3. **Model Selection** — Choose your default model:
-   - **Claude Opus 4** — Best quality, recommended for all creative work
-   - **Claude Sonnet 4** — Faster and cheaper, good for copy editing and utility tasks
+   - **Claude Opus** — Best quality, recommended for all creative work
+   - **Claude Sonnet** — Faster and cheaper, good for copy editing and utility tasks
+   - **Claude Haiku** — Fastest and cheapest, for quick, simple passes
+
+   These always use the newest version of each model. **Claude Fable**, the most capable (and slowest, priciest) model, also appears if your Claude account can use it.
 
 ### Creating Your First Book
 
@@ -414,8 +417,12 @@ Access settings from the gear icon in the sidebar or **Settings** in the menu.
 ### Model Selection
 
 Choose the default AI model for agent interactions:
-- **Claude Opus 4** — Highest quality, best for creative work
-- **Claude Sonnet 4** — Faster, cheaper, good for utility tasks
+- **Claude Opus** — Highest quality, best for creative work
+- **Claude Sonnet** — Faster, cheaper, good for utility tasks
+- **Claude Haiku** — Fastest and cheapest, for quick, simple passes
+- **Claude Fable** — Most capable, slower and pricier (shown only if your Claude account can use it)
+
+Each always uses the newest version of that model, so the list doesn't go out of date when Anthropic releases or retires a version.
 
 ### Thinking Budget
 
@@ -492,6 +499,8 @@ The Claude Code CLI must be installed and authenticated:
 2. Authenticate: Run `claude` in your terminal and follow the login flow.
 3. Verify: `claude --version` should show the version number.
 4. Restart Novel Engine — it re-checks on startup.
+
+Novel Engine looks for `claude` (and `codex`, `ollama`) on your terminal's PATH and in the usual install folders, such as `~/.local/bin` (where Claude's own installer puts it), `~/.npm-global/bin`, and nvm/fnm/volta/mise folders. If yours is somewhere else, add that folder to your PATH in `~/.zprofile` or `~/.profile`, which are read when the app starts. Folders added only in `~/.zshrc` or `~/.bashrc` are not.
 
 ### Agent Not Responding
 

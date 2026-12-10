@@ -136,17 +136,19 @@ let _activityRecoveryTimeout: ReturnType<typeof setTimeout> | null = null;
 /**
  * Extract a human-readable label from a model ID.
  * Strips the trailing date suffix (e.g. -20250514) and the 'claude-' vendor
- * prefix, then title-cases the remaining dash-separated parts.
+ * prefix, title-cases the remaining dash-separated parts, and joins a version
+ * written as separate numbers (`5-5`) with a dot.
  *
  * Examples:
- *   'claude-opus-4-20250514'    → 'Opus 4'
+ *   'opus'                      → 'Opus'
+ *   'claude-opus-5-5'           → 'Opus 5.5'
  *   'claude-sonnet-4-20250514'  → 'Sonnet 4'
  *   'llama3.2'                  → 'Llama3.2'
  *   'gpt-4o'                    → 'Gpt 4o'
  */
 function getModelLabel(model: string): string {
   const withoutDate = model.replace(/-\d{8}$/, '');
-  const withoutVendor = withoutDate.replace(/^claude-/, '');
+  const withoutVendor = withoutDate.replace(/^claude-/, '').replace(/(\d)-(?=\d+(?:-|$))/g, '$1.');
   if (!withoutVendor.includes('-')) {
     // Single token — just capitalise the first letter
     return withoutVendor.charAt(0).toUpperCase() + withoutVendor.slice(1);

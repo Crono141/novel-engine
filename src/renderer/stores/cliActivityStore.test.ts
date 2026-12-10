@@ -55,6 +55,16 @@ describe('cliActivityStore', () => {
     expect(call.entries[0]).toMatchObject({ kind: 'spawn', message: 'Spark call started (Opus 4)' });
   });
 
+  it('labels Claude CLI aliases and dotted versions readably', () => {
+    const labelFor = (model: string, id: string) => {
+      startCall(id, { model });
+      return useCliActivityStore.getState().calls[id].callMeta.modelLabel;
+    };
+    expect(labelFor('opus', 'call-a')).toBe('Opus');
+    expect(labelFor('claude-opus-5-5', 'call-b')).toBe('Opus 5.5');
+    expect(labelFor('gemma4-31b-uncensored', 'call-c')).toBe('Gemma4 31b Uncensored');
+  });
+
   it('tracks a full call lifecycle: phases, deltas, tools, files, done + diagnostics', async () => {
     mock.context.getLastDiagnostics.mockResolvedValue({
       filesAvailable: ['source/pitch.md'],
