@@ -233,7 +233,7 @@ function FileCardGrid({
   onFileSelect: (path: string) => void;
 }): React.ReactElement {
   return (
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-4">
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-3">
       {entries.map((entry) => (
         <FileCard
           key={entry.path}
@@ -275,7 +275,7 @@ function FileCard({
       className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 p-4 hover:border-zinc-400 dark:hover:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800/80 cursor-pointer transition-colors"
     >
       {/* Icon and name */}
-      <div className="flex items-start gap-3 pr-5">
+      <div className="flex items-start gap-3">
         <span className="text-2xl shrink-0">{icon}</span>
         <div className="min-w-0 flex-1">
           {chapterInfo ? (

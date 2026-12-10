@@ -167,14 +167,15 @@ export function getFileActionPolicy(p: string, isDirectory: boolean, bookSlug: s
 
 /**
  * True when Explorer "Move to…" may put things into `folder` ('' = book
- * root). Excluded: the archive (use Archive), `chapters/` itself (a folder
- * there becomes a chapter — chapter structure is changed from the
- * Manuscript), and folders the app enumerates by convention.
+ * root). Excluded: the archive (use Archive), `chapters/` and its chapter
+ * folders (chapter structure is changed from the Manuscript, and stray
+ * files there get swept up by ChapterValidator), and folders the app
+ * enumerates by convention.
  */
 export function isValidMoveDestination(folder: string): boolean {
   const n = normalizeBookPath(folder);
   if (isArchivePath(n)) return false;
-  if (n === 'chapters') return false;
+  if (isSameOrInside(n, 'chapters')) return false;
   return !AGENT_CRITICAL_FOLDERS.some((critical) => isSameOrInside(n, critical));
 }
 

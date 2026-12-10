@@ -95,6 +95,18 @@ describe('FileBrowser ⋯ menu', () => {
     expect(labels(menu)).toEqual(['Show in file manager', 'Copy path']);
   });
 
+  it('choosing a menu item does not also open the card underneath', async () => {
+    const onFileSelect = vi.fn();
+    renderApp(<FileBrowser currentPath="source" onNavigate={vi.fn()} onFileSelect={onFileSelect} />, {
+      stores: [[useBookStore, { activeSlug: 'book-a' }]],
+      bridge: { files: { listDir: vi.fn(async (_s: string, p?: string) => (p ? at(p) : TREE)) } },
+    });
+    const menu = await openMenuFor('ideas.md');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Rename' }));
+    expect(onFileSelect).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox', { name: 'New name for ideas.md' })).toHaveFocus();
+  });
+
   it('right-click and Shift+F10 open the same menu', async () => {
     renderBrowser('source');
     const card = await screen.findByRole('button', { name: 'ideas.md' });
@@ -175,8 +187,8 @@ describe('FileBrowser ⋯ menu', () => {
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Move to…' }));
     const dialog = screen.getByRole('dialog', { name: 'Move “ideas.md” to…' });
     const options = await within(dialog).findAllByRole('option');
-    // current folder (source) and chapters/ itself aren't offered
-    expect(options.map((o) => o.textContent)).toEqual(['Book (top level)', '02-one', 'research']);
+    // the current folder (source) and chapters/ (and its chapter folders) aren't offered
+    expect(options.map((o) => o.textContent)).toEqual(['Book (top level)', 'research']);
     fireEvent.click(within(dialog).getByRole('option', { name: 'research' }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Move here' }));
     await waitFor(() => expect(bridge.files.move).toHaveBeenCalledWith('book-a', 'source/ideas.md', 'research'));

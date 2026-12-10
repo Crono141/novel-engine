@@ -111,7 +111,7 @@ describe('isValidMoveDestination', () => {
   it('allows ordinary folders and the root, but not chapters/, the archive or agent folders', () => {
     expect(isValidMoveDestination('')).toBe(true);
     expect(isValidMoveDestination('research')).toBe(true);
-    expect(isValidMoveDestination('chapters/03-x')).toBe(true);
+    expect(isValidMoveDestination('chapters/03-x')).toBe(false);
     expect(isValidMoveDestination('chapters')).toBe(false);
     expect(isValidMoveDestination('_archive/source')).toBe(false);
     expect(isValidMoveDestination('source/query-letters')).toBe(false);

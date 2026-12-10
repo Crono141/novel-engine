@@ -90,8 +90,12 @@ export function ActionMenu({
     }
   };
 
+  // React events bubble out of portals through the component tree — stop
+  // them here so a menu opened from a clickable card doesn't also "click" it.
+  const stop = (e: React.SyntheticEvent): void => e.stopPropagation();
+
   return createPortal(
-    <>
+    <div onClick={stop} onMouseDown={stop} onKeyDown={stop} onContextMenu={stop} onDoubleClick={stop}>
       <div
         data-testid="action-menu-backdrop"
         className="fixed inset-0 z-[60]"
@@ -140,7 +144,7 @@ export function ActionMenu({
           </div>
         ))}
       </div>
-    </>,
+    </div>,
     document.body,
   );
 }
@@ -199,8 +203,15 @@ export function useActionMenu(): {
     setAnchor(null);
     const trigger = triggerRef.current;
     triggerRef.current = null;
-    // Defer so the closing click/keypress doesn't land on the trigger.
-    if (trigger) setTimeout(() => trigger.focus(), 0);
+    // Defer so the closing click/keypress doesn't land on the trigger. Only
+    // restore focus if the chosen action didn't move it somewhere (e.g. a
+    // rename box or a dialog) — focus is on <body> once the menu unmounts.
+    if (trigger) {
+      setTimeout(() => {
+        const active = document.activeElement;
+        if (!active || active === document.body) trigger.focus();
+      }, 0);
+    }
   }, []);
 
   const triggerProps = {
