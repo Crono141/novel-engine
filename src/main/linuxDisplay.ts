@@ -42,3 +42,32 @@ export function x11RelaunchTarget({ platform, env, hasOzoneSwitch }: DisplayCont
   if (!env.APPIMAGE) return null; // only the AppImage has no launcher that can pass flags
   return env.APPIMAGE;
 }
+
+/**
+ * Bash script that closes every inherited file descriptor above stderr and
+ * then runs its arguments.
+ *
+ * Electron's child processes inherit every descriptor the main process has
+ * open, and an AppImage's main process holds one end of the "keep the mount
+ * alive" pipe of the AppImage launcher that started it. Without this, the
+ * relaunched copy keeps that pipe open, so the first launcher and its mount
+ * stay around, idle, until the app quits. Node's spawn cannot close them.
+ */
+const CLOSE_INHERITED_FDS_AND_EXEC =
+  'for fd in /proc/$$/fd/*; do fd=${fd##*/}; [ "$fd" -gt 2 ] && exec {fd}>&-; done; exec "$@"';
+
+/**
+ * The command that relaunches `target` with `args` carrying none of this
+ * process's open files. Falls back to running `target` directly (inheriting
+ * them, as before) when bash is not available, or when `target` is not
+ * runnable — so the spawn fails here and startup can stay on Wayland instead
+ * of a relaunch that silently never starts.
+ */
+export function cleanRelaunchCommand(
+  target: string,
+  args: readonly string[],
+  canRun: { bash: string | null; targetIsExecutable: boolean },
+): { file: string; args: string[] } {
+  if (!canRun.bash || !canRun.targetIsExecutable) return { file: target, args: [...args] };
+  return { file: canRun.bash, args: ['-c', CLOSE_INHERITED_FDS_AND_EXEC, 'novel-engine-relaunch', target, ...args] };
+}
