@@ -1,11 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { x11RelaunchTarget } from './linuxDisplay';
+import { hasOzoneArg, x11RelaunchTarget } from './linuxDisplay';
 
 const appImageOnWayland = {
   platform: 'linux' as const,
   env: { WAYLAND_DISPLAY: 'wayland-1', APPIMAGE: '/home/u/Novel-Engine.AppImage' },
   hasOzoneSwitch: false,
 };
+
+describe('hasOzoneArg', () => {
+  it('sees an explicit display flag in argv, in either form', () => {
+    expect(hasOzoneArg(['/app/novel-engine', '--ozone-platform=wayland'])).toBe(true);
+    expect(hasOzoneArg(['/app/novel-engine', '--ozone-platform', 'x11'])).toBe(true);
+  });
+
+  it('ignores unrelated flags (including --ozone-platform-hint)', () => {
+    expect(hasOzoneArg(['/app/novel-engine', '--ozone-platform-hint=auto', '--no-sandbox'])).toBe(false);
+  });
+});
 
 describe('x11RelaunchTarget', () => {
   it('relaunches an AppImage on a Wayland session through the AppImage file', () => {

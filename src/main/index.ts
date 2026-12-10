@@ -50,11 +50,13 @@ if (squirrelStartup) {
 
 // Linux: prefer X11 over native Wayland (GPU crashes on some drivers); the
 // AppImage cannot pass the flag itself, so it relaunches once with it.
-import { x11RelaunchTarget, X11_SWITCH } from './linuxDisplay';
+import { hasOzoneArg, x11RelaunchTarget, X11_SWITCH } from './linuxDisplay';
 const x11Relaunch = x11RelaunchTarget({
   platform: process.platform,
   env: process.env,
-  hasOzoneSwitch: app.commandLine.hasSwitch('ozone-platform'),
+  // Look at what was actually passed: Electron adds its own auto-detected
+  // --ozone-platform to app.commandLine before this code runs.
+  hasOzoneSwitch: hasOzoneArg(process.argv),
 });
 if (x11Relaunch) {
   console.log(`[startup] Wayland session: relaunching with ${X11_SWITCH} (pass --ozone-platform=wayland to use native Wayland)`);

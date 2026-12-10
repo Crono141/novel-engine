@@ -23,6 +23,15 @@ export interface DisplayContext {
 export const X11_SWITCH = '--ozone-platform=x11';
 
 /**
+ * Whether `--ozone-platform` was passed on the command line. Use the real
+ * argv: by the time app code runs, Electron has already added its own
+ * auto-detected value to `app.commandLine`.
+ */
+export function hasOzoneArg(argv: readonly string[]): boolean {
+  return argv.some((arg) => arg === '--ozone-platform' || arg.startsWith('--ozone-platform='));
+}
+
+/**
  * Returns the executable to relaunch with {@link X11_SWITCH}, or null to keep
  * starting normally.
  */
