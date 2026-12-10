@@ -94,6 +94,11 @@ function Segmented<T extends string>({
  * legacy Reading Mode (full-book flow), the Files Chapters tab (management),
  * file editing with history, and Chapter Deep Dive into one surface.
  */
+/** Identity of the file the editor shows: book, path and reload generation. */
+function editorContentKey(slug: string | null, path: string | null, reloadKey: number): string {
+  return `${slug ?? ''}\u0000${path ?? ''}\u0000${reloadKey}`;
+}
+
 export function ManuscriptView(): React.ReactElement {
   const activeSlug = useBookStore((s) => s.activeSlug);
   const { currentView, payload } = useViewStore();
@@ -248,9 +253,18 @@ export function ManuscriptView(): React.ReactElement {
 
   // ── Editor content (loaded once per file — not revision-driven) ────────────
   const editing = mode !== 'reader';
-  const [editorContent, setEditorContent] = useState<string | null>(null);
   /** Bumped after a discard-revert to force the editor to reload from disk. */
   const [editorReloadKey, setEditorReloadKey] = useState(0);
+  /**
+   * Which file (and reload generation) the editor content belongs to. Content
+   * is stored together with this key and only used while it still matches, so
+   * switching files can never mount an editor with another file's text (which
+   * the next save would then write into the wrong file).
+   */
+  const contentKey = editorContentKey(activeSlug, editorPath, editorReloadKey);
+  const [loadedContent, setLoadedContent] = useState<{ key: string; content: string } | null>(null);
+  const editorContent =
+    loadedContent !== null && loadedContent.key === contentKey ? loadedContent.content : null;
   /** Tracked-edit UI for Verity drafts — editable, with every change versioned. */
   const isTrackedDraft = editorPath !== null && isVerityDraft(editorPath);
 
@@ -260,35 +274,40 @@ export function ManuscriptView(): React.ReactElement {
     Object.values(s.calls).some((c) => c.isActive && c.callMeta.bookSlug === activeSlug),
   );
 
-  /** Last content known to match disk (load or self-save) — staleness baseline. */
-  const lastDiskContentRef = useRef<string | null>(null);
+  /** Last content known to match disk (load or self-save) — staleness baseline, per file. */
+  const lastDiskRef = useRef<{ key: string; content: string } | null>(null);
+  const lastDiskContent = (): string | null =>
+    lastDiskRef.current !== null && lastDiskRef.current.key === contentKey
+      ? lastDiskRef.current.content
+      : null;
 
   useEffect(() => {
     if (!editing || !editorPath || !activeSlug) {
-      setEditorContent(null);
+      setLoadedContent(null);
       return;
     }
     let cancelled = false;
+    const key = contentKey;
     window.novelEngine.files
       .read(activeSlug, editorPath)
       .then((content) => {
         if (!cancelled) {
-          setEditorContent(content);
-          lastDiskContentRef.current = content;
+          setLoadedContent({ key, content });
+          lastDiskRef.current = { key, content };
         }
       })
       .catch(() => {
         // Missing file (e.g. new notes.md) — start empty.
         if (!cancelled) {
-          setEditorContent('');
-          lastDiskContentRef.current = '';
+          setLoadedContent({ key, content: '' });
+          lastDiskRef.current = { key, content: '' };
         }
       });
     return () => {
       cancelled = true;
     };
     // editorReloadKey forces a reload from disk after a discard-revert
-  }, [editing, editorPath, activeSlug, editorReloadKey]);
+  }, [editing, editorPath, activeSlug, editorReloadKey, contentKey]);
 
   // ── External-change detection (agent write / revert from another surface) ──
   const revision = useFileChangeStore((s) => s.revision);
@@ -300,12 +319,13 @@ export function ManuscriptView(): React.ReactElement {
   }, [editorPath, activeSlug, editorReloadKey]);
 
   useEffect(() => {
-    if (!editing || !editorPath || !activeSlug || lastDiskContentRef.current === null) return;
+    const baseline = lastDiskContent();
+    if (!editing || !editorPath || !activeSlug || baseline === null) return;
     let cancelled = false;
     window.novelEngine.files
       .read(activeSlug, editorPath)
       .then((disk) => {
-        if (!cancelled && disk !== lastDiskContentRef.current) setExternalChange(true);
+        if (!cancelled && disk !== baseline) setExternalChange(true);
       })
       .catch(() => {
         // Deleted on disk — FileEditor save will recreate; ignore.
@@ -315,17 +335,18 @@ export function ManuscriptView(): React.ReactElement {
     };
     // Deliberately revision-only: this effect answers "did the last file-change
     // signal touch the file the editor loaded?" — self-saves update
-    // lastDiskContentRef (see onSave below), so they never flag.
+    // lastDiskRef (see saveEditorContent below), so they never flag.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revision]);
 
   /** Save from either editor; skips a write identical to what is on disk. */
   const saveEditorContent = async (newContent: string): Promise<void> => {
-    if (!activeSlug || !editorPath || newContent === lastDiskContentRef.current) return;
+    if (!activeSlug || !editorPath || newContent === lastDiskContent()) return;
+    const key = contentKey;
     await window.novelEngine.files.write(activeSlug, editorPath, newContent);
     // Keep the staleness baseline in sync so self-saves don't trigger the
     // external-change bar on the revision bump.
-    lastDiskContentRef.current = newContent;
+    lastDiskRef.current = { key, content: newContent };
   };
 
   const editorApiRef = useRef<EditorApi | null>(null);
@@ -345,16 +366,16 @@ export function ManuscriptView(): React.ReactElement {
       } catch (err) {
         console.error('Failed to save before switching editors:', err);
       }
-      setEditorContent(markdown);
-    } else if (editing && next !== 'reader' && lastDiskContentRef.current !== null) {
-      setEditorContent(lastDiskContentRef.current);
+      setLoadedContent({ key: contentKey, content: markdown });
+    } else if (editing && next !== 'reader' && lastDiskContent() !== null) {
+      setLoadedContent({ key: contentKey, content: lastDiskContent() ?? '' });
     }
     setMode(next);
   };
 
   const handleExternalReload = (): void => {
     setExternalChange(false);
-    setEditorContent(null);
+    setLoadedContent(null);
     setEditorReloadKey((k) => k + 1);
   };
 

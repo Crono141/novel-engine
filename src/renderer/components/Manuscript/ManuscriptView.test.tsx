@@ -150,6 +150,47 @@ describe('ManuscriptView', () => {
     );
   });
 
+  it('never shows or saves one chapter\'s text under another when switching chapters in the Editor', async () => {
+    const { bridge } = renderView();
+    await screen.findByText('Opening prose.');
+    fireEvent.click(screen.getByRole('button', { name: 'Editor' }));
+    expect(await screen.findByLabelText('Chapter editor')).toHaveTextContent('Opening prose.');
+
+    // Hold the next chapter's read so the switch happens before its text arrives.
+    let releaseBurger: () => void = () => undefined;
+    const readDefault = bridge.files.read.getMockImplementation();
+    bridge.files.read.mockImplementation(async (slug: string, path: string) => {
+      if (path === 'chapters/02-the-burger/draft.md') {
+        await new Promise<void>((resolve) => {
+          releaseBurger = resolve;
+        });
+      }
+      return readDefault ? readDefault(slug, path) : '';
+    });
+
+    fireEvent.click(screen.getByText('The Burger'));
+
+    // While the new chapter loads, no editor shows the previous chapter's text.
+    await waitFor(() => expect(screen.queryByLabelText('Chapter editor')).toBeNull());
+    expect(screen.getByText('Loading…')).toBeInTheDocument();
+
+    act(() => releaseBurger());
+    const surface = await screen.findByLabelText('Chapter editor');
+    expect(surface).toHaveTextContent('Burger prose.');
+    expect(surface).not.toHaveTextContent('Opening prose.');
+
+    const editor = (surface as HTMLElement & { editor: { commands: { insertContentAt: (pos: number, text: string) => void } } }).editor;
+    act(() => editor.commands.insertContentAt(1, 'More: '));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(bridge.files.write).toHaveBeenCalledWith('book-a', 'chapters/02-the-burger/draft.md', 'More: Burger prose.'),
+    );
+    for (const [, path, content] of bridge.files.write.mock.calls as [string, string, string][]) {
+      if (path === 'chapters/02-the-burger/draft.md') expect(content).not.toContain('Opening prose.');
+    }
+  });
+
   it('carries unsaved RAW edits into the Editor when switching modes', async () => {
     const { bridge } = renderView();
     await screen.findByText('Opening prose.');
