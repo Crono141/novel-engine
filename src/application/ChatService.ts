@@ -1,3 +1,4 @@
+import { looseNameKey, normalizeBookPath } from '@domain/bookPaths';
 import type {
   IAgentService,
   IAdhocRevisionService,
@@ -485,6 +486,22 @@ export class ChatService implements IChatService {
             console.error('Chapter validation error:', err);
           }
 
+          // A model may write a near-miss name (scene_outline.md beside
+          // scene-outline.md), creating a stray copy. Local models are
+          // corrected as they write; for the CLIs, say so afterwards.
+          // Saved as a note in the conversation (the chat reloads once the turn
+          // has fully finished), so the writer sees it and the agent learns
+          // the real name — a warning event alone arrives after the chat has
+          // stopped listening.
+          try {
+            for (const message of await this.nearDuplicateWarnings(bookSlug, agentName, Object.keys(doneEvent.filesTouched))) {
+              this.db.saveMessage({ conversationId, role: 'assistant', content: `> **Novel Engine:** ${message}`, thinking: '' });
+              onEvent({ type: 'warning', message });
+            }
+          } catch (err) {
+            console.error('Near-duplicate check failed:', err);
+          }
+
           // Post-stream file extraction: when the agent finishes a pipeline
           // conversation WITHOUT writing any files, extract the response text
           // and write it to the expected output file(s).
@@ -951,6 +968,32 @@ export class ChatService implements IChatService {
    * streams Lumen's surgical assessment back via onEvent. Output is chat-only;
    * no files are written.
    */
+  /**
+   * Warnings for files an agent wrote whose name nearly matches another file
+   * in the same folder (`_`/`-`/spaces/case aside) — likely a stray copy.
+   */
+  private async nearDuplicateWarnings(bookSlug: string, agentName: string, touched: string[]): Promise<string[]> {
+    const bookRoot = `${normalizeBookPath(this.fs.getBooksPath())}/${bookSlug}/`;
+    const warnings: string[] = [];
+    for (const raw of touched) {
+      const normalized = normalizeBookPath(raw);
+      const rel = normalized.startsWith(bookRoot) ? normalized.slice(bookRoot.length) : normalized;
+      if (rel.startsWith('/') || /^[A-Za-z]:/.test(rel)) continue; // outside the book
+      const slash = rel.lastIndexOf('/');
+      const dir = slash >= 0 ? rel.slice(0, slash) : '';
+      const name = rel.slice(slash + 1);
+      const siblings = await this.fs.listDirectory(bookSlug, dir || undefined).catch(() => []);
+      const twin = siblings.find((e) => !e.isDirectory && e.name !== name && looseNameKey(e.name) === looseNameKey(name));
+      if (twin) {
+        const twinPath = dir ? `${dir}/${twin.name}` : twin.name;
+        warnings.push(
+          `${agentName} wrote "${rel}", but "${twinPath}" already exists — one is probably a stray copy. Check both, then archive the extra one in the Explorer.`,
+        );
+      }
+    }
+    return warnings;
+  }
+
   async deepDive(params: {
     bookSlug: string;
     chapterSlug: string;

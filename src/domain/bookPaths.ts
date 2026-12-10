@@ -245,3 +245,12 @@ export function validateEntryName(name: string): string | null {
   if (trimmed.length > 200) return 'That name is too long.';
   return null;
 }
+
+/**
+ * A file or folder name compared loosely: case-insensitive, with `_`, `-` and
+ * spaces alike. `scene_outline.md`, `Scene Outline.md` and `scene-outline.md`
+ * share a key — names a model may confuse for one another.
+ */
+export function looseNameKey(name: string): string {
+  return name.toLowerCase().replace(/[\s_-]+/g, '-');
+}

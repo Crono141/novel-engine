@@ -147,6 +147,23 @@ describe('sendMessage — happy path', () => {
     expect(types.at(-1)).toBe('done');
   });
 
+  it('warns when the agent wrote a near-duplicate of an existing file (scene_outline.md beside scene-outline.md)', async () => {
+    h = makeHarness({ fsFiles: { 'source/pitch.md': 'a pitch', 'source/scene-outline.md': 'real', 'source/scene_outline.md': 'stray' } });
+    const conversationId = await newConversation();
+    h.provider.scriptNext([
+      { type: 'done', inputTokens: 1, outputTokens: 1, thinkingTokens: 0, filesTouched: { '/fake/books/test-book/source/scene_outline.md': 1, 'source/pitch.md': 1 } },
+    ]);
+
+    await send(conversationId);
+
+    const warnings = events.filter((e) => e.type === 'warning').map((e) => (e as { message: string }).message);
+    expect(warnings).toEqual([
+      expect.stringContaining('wrote "source/scene_outline.md", but "source/scene-outline.md" already exists'),
+    ]);
+    // Also kept in the conversation, so it's still there when the chat reloads.
+    expect(h.db.getMessages(conversationId).at(-1)?.content).toContain('**Novel Engine:**');
+  });
+
   it('assembles the provider call from settings, agent registry, and built context', async () => {
     const conversationId = await newConversation();
 

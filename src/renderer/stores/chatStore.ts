@@ -293,6 +293,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
         thinkingBudgetOverride,
         callId,
       }));
+      // The turn's follow-up work (run after the reply) may have added a note
+      // to the conversation — show it.
+      const latest = await window.novelEngine.chat.getMessages(conversationId).catch(() => null);
+      const state = get();
+      if (latest && state.activeConversation?.id === conversationId && !state.isStreaming && latest.length > state.messages.length) {
+        set({ messages: latest });
+      }
     } catch (error) {
       console.error('Failed to send message:', error);
       stopDeltaFlushTimer();
