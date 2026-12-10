@@ -74,6 +74,11 @@ export const MIGRATIONS: Migration[] = [
     description: 'Add messages.model: which model wrote each reply',
     sql: '', // Handled conditionally below — only when messages exists and lacks the column
   },
+  {
+    version: 6,
+    description: 'Add messages.attachment: the passage the writer had selected (JSON)',
+    sql: '', // Handled conditionally below — only when messages exists and lacks the column
+  },
 ];
 
 /**
@@ -116,6 +121,11 @@ export function runMigrations(db: Database.Database): void {
         const columns = db.pragma('table_info(conversations)') as { name: string }[];
         if (!columns.some((c) => c.name === 'purpose')) {
           db.exec(`ALTER TABLE conversations ADD COLUMN purpose TEXT NOT NULL DEFAULT 'pipeline'`);
+        }
+      } else if (migration.version === 6) {
+        const columns = db.pragma('table_info(messages)') as { name: string }[];
+        if (columns.length > 0 && !columns.some((c) => c.name === 'attachment')) {
+          db.exec('ALTER TABLE messages ADD COLUMN attachment TEXT');
         }
       } else if (migration.version === 5) {
         const columns = db.pragma('table_info(messages)') as { name: string }[];

@@ -12,6 +12,7 @@ import { MessageList } from '../Chat/MessageList';
 import { Icon } from '../common/Icon';
 import { usePhaseConversations } from './usePhaseConversations';
 import { runBookTurnUntilCallEnds } from '../../stores/bookTurnStore';
+import { useChapterSelectionStore } from '../../stores/chapterSelectionStore';
 
 function shortRelativeTime(isoDate: string): string {
   const diff = Date.now() - new Date(isoDate).getTime();
@@ -204,7 +205,12 @@ export function ChatPane({ phase }: { phase: PipelinePhase | null }): React.Reac
         }
         return;
       }
-      sendMessage(content, thinkingBudget);
+      // A passage selected in the chapter pane goes with the message.
+      const held = useChapterSelectionStore.getState().held;
+      const selection = held && held.bookSlug === activeSlug ? held : undefined;
+      if (selection) useChapterSelectionStore.getState().clear();
+      if (selection) sendMessage(content, thinkingBudget, selection);
+      else sendMessage(content, thinkingBudget);
       setThinkingBudget(defaultThinkingBudget);
     },
     [sendMessage, thinkingBudget, defaultThinkingBudget, activeSlug],

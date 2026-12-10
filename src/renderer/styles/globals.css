@@ -121,3 +121,8 @@
   padding: 0 3px; border-radius: 3px; background: var(--ne-bg2);
   font-family: var(--ne-mono); font-size: 0.72em; color: var(--ne-ink-faint); cursor: default;
 }
+
+/* A passage held for the Workspace chat stays visible after focus moves to the chat box. */
+::highlight(chat-selection) {
+  background-color: rgba(201, 162, 92, 0.32);
+}

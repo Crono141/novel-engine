@@ -1,3 +1,4 @@
+import type { MessageAttachment, SelectedPassage } from './selectedPassage';
 // === Agent ===
 
 export type AgentName = 'Spark' | 'Verity' | 'Ghostlight' | 'Lumen' | 'Sable' | 'Forge' | 'Quill' | 'Wrangler' | 'Helper';
@@ -131,6 +132,8 @@ export type Message = {
   timestamp: string;       // ISO date
   /** Model that wrote an assistant reply (absent for user messages and older replies). */
   model?: string | null;
+  /** The passage the writer had selected when sending this message, if any. */
+  attachment?: MessageAttachment | null;
 };
 
 /**
@@ -726,6 +729,8 @@ export type SendMessageParams = {
   bookSlug: string;
   thinkingBudgetOverride?: number;  // per-message thinking budget (0 = no thinking)
   callId?: string;                  // renderer-generated ID to scope stream events
+  /** A passage the writer had selected in the chapter beside the chat; the message is about it. */
+  selection?: SelectedPassage;
 };
 
 // === Context Assembly ===

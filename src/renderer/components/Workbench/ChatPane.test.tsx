@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
-import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, screen, fireEvent, waitFor } from '@testing-library/react';
 import type { PipelinePhase } from '@domain/types';
 import { ChatPane } from './ChatPane';
 import { useBookStore } from '../../stores/bookStore';
@@ -10,6 +10,7 @@ import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { renderApp } from '../../../test/renderWithState';
 import { resetStoresBeforeEach } from '../../../test/resetStores';
 import { makeAppSettings, makeConversation } from '../../../test/novelEngineMock';
+import { useChapterSelectionStore } from '../../stores/chapterSelectionStore';
 
 resetStoresBeforeEach(
   useBookStore,
@@ -17,6 +18,7 @@ resetStoresBeforeEach(
   useSettingsStore,
   useViewStore,
   useWorkspaceStore,
+  useChapterSelectionStore,
 );
 
 beforeAll(() => {
@@ -100,6 +102,34 @@ describe('ChatPane', () => {
 
     // Verity's registry thinking budget (10000)
     expect(sendMessage).toHaveBeenCalledWith('Draft the outline', 10000);
+  });
+
+  it('sends a passage held from the chapter pane with the message, then lets it go (#46)', async () => {
+    const sendMessage = vi.fn(async () => undefined);
+    renderApp(<ChatPane phase={SCAFFOLD} />, {
+      stores: [
+        [useBookStore, { activeSlug: 'book-a' }],
+        [useSettingsStore, { settings: makeAppSettings() }],
+        [
+          useChatStore,
+          {
+            conversations: [scaffoldConv()],
+            activeConversation: scaffoldConv(),
+            sendMessage,
+          },
+        ],
+      ],
+    });
+
+    const held = { bookSlug: 'book-a', path: 'chapters/02-b/draft.md', chapterTitle: 'Ch 2 — B', startBlock: 1, endBlock: 1, blockCount: 3, selectedText: 'This bit.' };
+    act(() => useChapterSelectionStore.getState().hold(held));
+    const textarea = screen.getByPlaceholderText('Type a message...');
+    fireEvent.change(textarea, { target: { value: 'Draft the outline' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+
+    // Verity's registry thinking budget (10000)
+    expect(sendMessage).toHaveBeenCalledWith('Draft the outline', 10000, held);
+    expect(useChapterSelectionStore.getState().held).toBeNull();
   });
 
   it('auto-activates the most recent phase conversation while the workspace is active', async () => {

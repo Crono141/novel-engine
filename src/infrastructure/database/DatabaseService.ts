@@ -1,3 +1,4 @@
+import type { MessageAttachment } from '@domain/selectedPassage';
 import Database from 'better-sqlite3';
 import { nanoid } from 'nanoid';
 import type { IDatabaseService } from '@domain/interfaces';
@@ -102,12 +103,12 @@ export class DatabaseService implements IDatabaseService {
     `);
 
     this.stmtInsertMessage = this.db.prepare(`
-      INSERT INTO messages (id, conversation_id, role, content, thinking, model, timestamp)
-      VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+      INSERT INTO messages (id, conversation_id, role, content, thinking, model, attachment, timestamp)
+      VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
     `);
 
     this.stmtGetMessages = this.db.prepare(`
-      SELECT id, conversation_id, role, content, thinking, model, timestamp
+      SELECT id, conversation_id, role, content, thinking, model, attachment, timestamp
       FROM messages WHERE conversation_id = ? ORDER BY timestamp ASC
     `);
 
@@ -405,6 +406,7 @@ export class DatabaseService implements IDatabaseService {
       msg.content,
       msg.thinking,
       msg.model ?? null,
+      msg.attachment ? JSON.stringify(msg.attachment) : null,
     );
 
     // Update parent conversation's updated_at
@@ -420,7 +422,7 @@ export class DatabaseService implements IDatabaseService {
     }
 
     const row = this.db.prepare(
-      'SELECT id, conversation_id, role, content, thinking, model, timestamp FROM messages WHERE id = ?',
+      'SELECT id, conversation_id, role, content, thinking, model, attachment, timestamp FROM messages WHERE id = ?',
     ).get(id) as MessageRow;
 
     return mapMessageRow(row);
@@ -792,6 +794,7 @@ type MessageRow = {
   content: string;
   thinking: string;
   model: string | null;
+  attachment: string | null;
   timestamp: string;
 };
 
@@ -898,7 +901,16 @@ function mapMessageRow(row: MessageRow): Message {
     thinking: row.thinking,
     timestamp: row.timestamp,
     ...(row.model ? { model: row.model } : {}),
+    ...(row.attachment ? { attachment: parseAttachment(row.attachment) } : {}),
   };
+}
+
+function parseAttachment(json: string): MessageAttachment | null {
+  try {
+    return JSON.parse(json) as MessageAttachment;
+  } catch {
+    return null;
+  }
 }
 
 function mapUsageRow(row: UsageRow): UsageRecord {

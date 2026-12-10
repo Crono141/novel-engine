@@ -3,6 +3,7 @@ import { renderChatMarkdown } from '../../util/renderMarkdown';
 import type { Conversation, Message } from '@domain/types';
 import { ThinkingBlock } from './ThinkingBlock';
 import { CHARS_PER_TOKEN } from '@domain/constants';
+import { paragraphRange } from '@domain/selectedPassage';
 
 type MessageBubbleProps = {
   message: Message;
@@ -25,10 +26,18 @@ export const MessageBubble = memo(function MessageBubble({ message, toolActivity
 
   if (isUser) {
     return (
-      <div className="flex justify-end px-6 py-2">
+      <div className="flex flex-col items-end justify-end px-6 py-2">
         <div className="max-w-2xl rounded-2xl bg-blue-600 px-4 py-3 text-white">
           <p className="whitespace-pre-wrap text-sm">{message.content}</p>
         </div>
+        {message.attachment && (
+          <div
+            className="mt-1 px-1 text-[11px] text-zinc-400 dark:text-zinc-500"
+            title={message.attachment.selectedText}
+          >
+            Selection: {message.attachment.chapterTitle} {paragraphRange(message.attachment)}
+          </div>
+        )}
       </div>
     );
   }

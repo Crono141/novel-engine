@@ -12,6 +12,10 @@
  * `data-prose-root`. RAW's scroller is its <textarea>.
  */
 
+import { blockOfLine, markdownBlockStartLines } from '@domain/selectedPassage';
+
+export { markdownBlockStartLines };
+
 export type ScrollAnchor = {
   /** Index of the top-most visible block. */
   block: number;
@@ -20,58 +24,6 @@ export type ScrollAnchor = {
   /** How far into that block the top of the view is (0–1). */
   fraction: number;
 };
-
-// ── Markdown blocks (for RAW) ───────────────────────────────────────────────
-
-/**
- * Index of the first source line of each top-level Markdown block: runs of
- * non-blank lines separated by blank lines. ATX headings are blocks of their
- * own; fenced code (``` / ~~~) and Pandoc fenced divs (:::) stay one block
- * even with blank lines inside, as they render as one block.
- */
-export function markdownBlockStartLines(markdown: string): number[] {
-  const lines = markdown.split('\n');
-  const starts: number[] = [];
-  let inBlock = false;
-  let fence: string | null = null;
-  let divDepth = 0;
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const trimmed = line.trim();
-
-    if (fence) {
-      if (trimmed.startsWith(fence)) fence = null;
-      continue;
-    }
-    if (divDepth > 0) {
-      if (/^:{3,}\s*$/.test(trimmed)) divDepth--;
-      else if (/^:{3,}\s*\S/.test(trimmed)) divDepth++;
-      continue;
-    }
-
-    if (trimmed === '') {
-      inBlock = false;
-      continue;
-    }
-    const opensFence = /^(```|~~~)/.exec(trimmed);
-    const opensDiv = /^:{3,}\s*\S/.test(trimmed);
-    const isHeading = /^#{1,6}\s/.test(trimmed);
-
-    if (!inBlock || isHeading || opensFence || opensDiv) starts.push(i);
-    inBlock = !isHeading; // a heading ends its own block
-    if (opensFence) fence = opensFence[1];
-    if (opensDiv) divDepth = 1;
-  }
-  return starts;
-}
-
-/** Index of the block containing source line `line`. */
-function blockOfLine(starts: number[], line: number): number {
-  let block = 0;
-  for (let i = 0; i < starts.length && starts[i] <= line; i++) block = i;
-  return block;
-}
 
 /**
  * Pixel top of every source line in a textarea, measured with a hidden

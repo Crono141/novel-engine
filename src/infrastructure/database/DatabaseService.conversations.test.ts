@@ -104,6 +104,16 @@ describe('conversations', () => {
 });
 
 describe('messages', () => {
+  it('keeps the passage a message was sent with', () => {
+    const conv = makeConversation(db);
+    const attachment = {
+      path: 'chapters/03-a/draft.md', chapterTitle: 'Ch 3 — A', startBlock: 1, endBlock: 1, blockCount: 3,
+      selectedText: 'Rework me.', firstParagraph: 2, lastParagraph: 2, paragraphCount: 3, sourceExcerpt: 'Rework me.',
+    };
+    db.saveMessage({ conversationId: conv.id, role: 'user', content: 'we need to rework this', thinking: '', attachment });
+    expect(db.getMessages(conv.id)[0].attachment).toEqual(attachment);
+  });
+
   it('keeps the model that wrote a reply (and none for messages without one)', () => {
     const conv = makeConversation(db);
     db.saveMessage({ conversationId: conv.id, role: 'user', content: 'Hi', thinking: '' });

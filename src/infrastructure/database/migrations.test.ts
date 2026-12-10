@@ -130,6 +130,6 @@ describe('runMigrations', () => {
 
     runMigrations(db);
 
-    expect(db.prepare('SELECT content, model FROM messages').get()).toEqual({ content: 'Hello', model: null });
+    expect(db.prepare('SELECT content, model, attachment FROM messages').get()).toEqual({ content: 'Hello', model: null, attachment: null });
   });
 });

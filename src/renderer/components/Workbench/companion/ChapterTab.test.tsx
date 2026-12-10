@@ -9,10 +9,11 @@ import { useViewStore } from '../../../stores/viewStore';
 import { useOpenEditorStore } from '../../../stores/openEditorStore';
 import { runBookTurn, useBookTurnStore } from '../../../stores/bookTurnStore';
 import { useUnsavedTextStore } from '../../../stores/unsavedTextStore';
+import { useChapterSelectionStore } from '../../../stores/chapterSelectionStore';
 import { renderApp } from '../../../../test/renderWithState';
 import { resetStoresBeforeEach } from '../../../../test/resetStores';
 
-resetStoresBeforeEach(useBookStore, useDashboardStore, useFileChangeStore, useViewStore, useOpenEditorStore, useBookTurnStore, useUnsavedTextStore);
+resetStoresBeforeEach(useBookStore, useDashboardStore, useFileChangeStore, useViewStore, useOpenEditorStore, useBookTurnStore, useUnsavedTextStore, useChapterSelectionStore);
 
 const CHAPTERS = [
   { slug: '00-0-copyright', wordCount: 0 },
@@ -347,5 +348,34 @@ describe('ChapterTab editing (the Manuscript editor, in the Workspace)', () => {
     fireEvent.mouseDown(scrollArea);
     fireEvent.click(scrollArea);
     expect(editor.state.selection.from).toBe(editor.state.doc.content.size - 1);
+  });
+
+  it('holds a passage selected in the Reader for the next chat message, and lets it go on a click in the chapter — #46', async () => {
+    const files = fakeDisk({ [BURGER]: 'First paragraph.\n\nSecond paragraph.\n\nThird paragraph.' });
+    renderApp(<ChapterTab />, { stores: [seedBook()], bridge: { files } });
+    const second = await screen.findByText('Second paragraph.');
+
+    const range = document.createRange();
+    range.selectNodeContents(second);
+    act(() => {
+      window.getSelection()!.removeAllRanges();
+      window.getSelection()!.addRange(range);
+      document.dispatchEvent(new Event('selectionchange'));
+    });
+    expect(useChapterSelectionStore.getState().held).toMatchObject({
+      bookSlug: 'book-a', path: BURGER, startBlock: 1, endBlock: 1, blockCount: 3, selectedText: 'Second paragraph.',
+    });
+    expect(screen.getByText('Selected ¶2 goes with your next message.')).toBeInTheDocument();
+
+    // A plain click (caret) in the chapter lets it go.
+    act(() => {
+      const caret = document.createRange();
+      caret.setStart(second.firstChild!, 3);
+      caret.collapse(true);
+      window.getSelection()!.removeAllRanges();
+      window.getSelection()!.addRange(caret);
+      document.dispatchEvent(new Event('selectionchange'));
+    });
+    expect(useChapterSelectionStore.getState().held).toBeNull();
   });
 });

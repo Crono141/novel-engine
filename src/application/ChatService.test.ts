@@ -164,6 +164,25 @@ describe('sendMessage — happy path', () => {
     expect(h.db.getMessages(conversationId).at(-1)?.content).toContain('**Novel Engine:**');
   });
 
+  it('sends the selected passage to the agent with the message, and keeps it for later turns', async () => {
+    h = makeHarness({ fsFiles: { 'source/pitch.md': 'a pitch', 'chapters/03-a/draft.md': 'Opening.\n\nThe bath scene.\n\nSchool.' } });
+    const conversationId = await newConversation();
+    h.provider.scriptNext([{ type: 'done', inputTokens: 1, outputTokens: 1, thinkingTokens: 0, filesTouched: {} }]);
+
+    await send(conversationId, {
+      message: 'we need to rework this section',
+      selection: { path: 'chapters/03-a/draft.md', chapterTitle: 'Ch 3 — A', startBlock: 1, endBlock: 1, blockCount: 3, selectedText: 'The bath scene.' },
+    });
+
+    const sent = h.provider.calls[0].messages.at(-1);
+    expect(sent?.content).toContain('[The writer selected a passage in Ch 3 — A (`chapters/03-a/draft.md`), paragraph 2 of 3.');
+    expect(sent?.content).toContain('The bath scene.');
+    expect(sent?.content).toMatch(/we need to rework this section$/);
+    const saved = h.db.getMessages(conversationId)[0];
+    expect(saved.content).toBe('we need to rework this section');
+    expect(saved.attachment).toMatchObject({ firstParagraph: 2, lastParagraph: 2 });
+  });
+
   it('assembles the provider call from settings, agent registry, and built context', async () => {
     const conversationId = await newConversation();
 

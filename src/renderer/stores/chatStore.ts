@@ -7,6 +7,7 @@ import { useFileChangeStore } from './fileChangeStore';
 import { usePipelineStore } from './pipelineStore';
 import { useAutoDraftStore } from './autoDraftStore';
 import { runBookTurn } from './bookTurnStore';
+import type { SelectedPassage } from '@domain/selectedPassage';
 
 /** Maximum chars retained in renderer state for thinking/stream buffers.
  *  The main process (StreamManager) saves full content to the database —
@@ -132,7 +133,8 @@ type ChatState = {
   loadConversations: (bookSlug: string) => Promise<void>;
   createConversation: (agentName: AgentName, bookSlug: string, phase: PipelinePhaseId | null, purpose?: ConversationPurpose) => Promise<void>;
   setActiveConversation: (conversationId: string) => Promise<void>;
-  sendMessage: (content: string, thinkingBudgetOverride?: number) => Promise<void>;
+  /** `selection`: a passage selected in the chapter beside the chat; the message is about it. */
+  sendMessage: (content: string, thinkingBudgetOverride?: number, selection?: SelectedPassage) => Promise<void>;
   deleteConversation: (conversationId: string) => Promise<void>;
 
   // External stream attachment (used by auto-draft, revision queue, etc.)
@@ -231,7 +233,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
   },
 
-  sendMessage: async (content: string, thinkingBudgetOverride?: number) => {
+  sendMessage: async (content: string, thinkingBudgetOverride?: number, selection?: SelectedPassage) => {
     const { activeConversation } = get();
     if (!activeConversation) return;
 
@@ -292,6 +294,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         bookSlug,
         thinkingBudgetOverride,
         callId,
+        ...(selection ? { selection: toPassage(selection) } : {}),
       }));
       // The turn's follow-up work (run after the reply) may have added a note
       // to the conversation — show it.
@@ -820,3 +823,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
   },
 }));
+
+/** Only the passage fields cross to the main process (not renderer-side extras like bookSlug). */
+function toPassage(p: SelectedPassage): SelectedPassage {
+  return { path: p.path, chapterTitle: p.chapterTitle, startBlock: p.startBlock, endBlock: p.endBlock, blockCount: p.blockCount, selectedText: p.selectedText };
+}
