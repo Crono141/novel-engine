@@ -182,7 +182,7 @@ export class CodexCliClient implements IModelProvider {
 
     this.activeProcesses.delete(conversationId);
     this.streamBookMap.delete(conversationId);
-    child.kill('SIGTERM');
+    child.kill('SIGINT'); // an interrupt, like Ctrl+C — the CLI stops what it's doing
 
     const forceKillTimer = setTimeout(() => {
       try {

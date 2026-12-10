@@ -127,6 +127,10 @@ type ChatState = {
 
   // Call scoping — prevents cross-book stream bleed
   _activeCallId: string | null;
+  /** The conversation the running turn belongs to (Stop goes there, even if another is now shown). */
+  _streamConversationId: string | null;
+  /** Stop the running turn, like Esc in Claude Code: what arrived is kept, marked stopped; no error. */
+  stopTurn: () => Promise<void>;
   // Discriminator: 'self' = user-initiated via chat input, 'external' = background (auto-draft, revision, hot take)
   _streamOrigin: 'self' | 'external' | null;
 
@@ -170,6 +174,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
   toolTimings: [],
   interruptedSession: null,
   _activeCallId: null,
+  _streamConversationId: null,
+  stopTurn: async () => {
+    const { isStreaming, _streamConversationId, activeConversation } = get();
+    const conversationId = _streamConversationId ?? activeConversation?.id;
+    if (!isStreaming || !conversationId) return;
+    set({ statusMessage: 'Stopping…' });
+    await window.novelEngine.chat.abort(conversationId).catch((err: unknown) => console.error('Failed to stop the turn:', err));
+  },
   _streamOrigin: null,
   _cleanupListener: null,
   _cleanupFilesChanged: null,
@@ -282,6 +294,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       multiCallProgress: null,
       toolActivity: [],
       _activeCallId: callId,
+      _streamConversationId: conversationId,
       _streamOrigin: 'self',
     }));
 
@@ -366,6 +379,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       thinkingSummary: '',
       toolTimings: [],
       _activeCallId: callId,
+      _streamConversationId: conversationId,
       _streamOrigin: 'external',
       ...(optimisticContent
         ? {
@@ -460,6 +474,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
             statusMessage: randomRespondingStatus(),
             progressStage: active.progressStage ?? 'idle',
             _activeCallId: active.callId || null,
+            _streamConversationId: active.conversationId,
           });
           saveBookConversation(newBookSlug, active.conversationId);
 

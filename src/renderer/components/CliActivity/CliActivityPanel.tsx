@@ -480,21 +480,21 @@ function CallHeader({ call }: { call: CliCall }): React.ReactElement {
             <button
               onClick={() => setShowAbortConfirm(true)}
               className="ml-auto inline-flex items-center gap-1 rounded bg-red-500/10 px-2 py-0.5 text-[10px] font-medium text-red-400 hover:bg-red-500/20 hover:text-red-300 transition-colors"
-              title="Kill this CLI call immediately"
+              title="Stop this call"
             >
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor" className="h-3 w-3">
                 <path fillRule="evenodd" d="M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14Zm2.78-4.22a.75.75 0 0 1-1.06 0L8 9.06l-1.72 1.72a.75.75 0 1 1-1.06-1.06L6.94 8 5.22 6.28a.75.75 0 0 1 1.06-1.06L8 6.94l1.72-1.72a.75.75 0 1 1 1.06 1.06L9.06 8l1.72 1.72a.75.75 0 0 1 0 1.06Z" clipRule="evenodd" />
               </svg>
-              Kill
+              Stop
             </button>
           )}
         </div>
         {/* Abort confirmation dialog */}
         {showAbortConfirm && (
           <ConfirmDialog
-            title={`Kill ${meta.agentName} call?`}
-            message={`This will immediately terminate the running ${meta.agentName} CLI process. Any partial response will be saved, but the agent's work may be incomplete — files could be partially written.`}
-            confirmLabel="Kill Process"
+            title={`Stop ${meta.agentName}?`}
+            message={`${meta.agentName} stops what it's doing. Anything it has already written — its reply so far, and files it changed — is kept, and the conversation carries on; its work may be unfinished.`}
+            confirmLabel="Stop"
             onConfirm={() => {
               setShowAbortConfirm(false);
               window.novelEngine.chat.abort(call.conversationId);

@@ -138,12 +138,12 @@ describe('abort + process tracking', () => {
     expect(client.hasActiveProcesses()).toBe(false);
   });
 
-  it('abortStream SIGTERMs the child and prevents retry after the failed exit', async () => {
+  it('abortStream interrupts (SIGINT) the child and prevents retry after the failed exit', async () => {
     const promise = send();
     const child = await fake.waitForChild();
 
     client.abortStream('conv-1');
-    expect(child.killSignals).toEqual(['SIGTERM']);
+    expect(child.killSignals).toEqual(['SIGINT']);
     expect(client.hasActiveProcesses()).toBe(false);
 
     // Even a retryable-looking failure must not respawn after an abort

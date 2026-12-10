@@ -37,8 +37,15 @@ export type StreamOptions = {
  * Every CLI stream call in the app should use this instead of manually
  * managing buffers, active stream entries, and done/error cleanup.
  */
+/** Saved as the reply when the writer stopped a turn before any text arrived. */
+export const STOPPED_BEFORE_REPLY = '*[Stopped by the writer before a reply arrived.]*';
+
 export class StreamManager {
   private activeStreams: Map<string, ActiveStreamInfo> = new Map();
+  /** Conversations whose current turn the writer stopped (cleared when the next turn starts). */
+  private stopped = new Set<string>();
+  /** Ends a stopped turn whose provider never reported back. */
+  private stopFinishers = new Map<string, () => void>();
 
   constructor(
     private db: IDatabaseService,
@@ -69,6 +76,7 @@ export class StreamManager {
   } {
     const { conversationId, agentName, model, bookSlug, sessionId, callId, onEvent } = params;
     const trackFilesChanged = options.trackFilesChanged ?? true;
+    this.stopped.delete(conversationId); // a new turn
 
     // Register the active stream
     this.activeStreams.set(conversationId, {
@@ -98,8 +106,55 @@ export class StreamManager {
     // post-stream file extraction completes before the IPC layer returns.
     let pendingHook: Promise<void> | null = null;
 
+    // ── Stopped by the writer ──────────────────────────────────────────
+    // However the provider ends a stopped turn — a normal finish (Ollama,
+    // llama-server), an exit that looks like an error (the CLIs, killed), or
+    // nothing at all — it ends here, once: what arrived is saved, marked as
+    // stopped, and the caller gets a plain 'done'. Post-turn processing of the
+    // reply is skipped (it would act on half a reply).
+    let finished = false;
+    const finishStopped = (done: (StreamEvent & { type: 'done' }) | null): void => {
+      if (finished) return;
+      finished = true;
+      this.stopFinishers.delete(conversationId);
+      const stream = this.activeStreams.get(conversationId);
+      const filesTouched = done?.filesTouched ?? stream?.filesTouched ?? {};
+      this.db.saveMessage({
+        conversationId,
+        role: 'assistant',
+        content: responseBuffer.trim() ? `${responseBuffer.trimEnd()}\n\n*[Stopped by the writer]*` : STOPPED_BEFORE_REPLY,
+        thinking: thinkingBuffer,
+        model,
+      });
+      if (done && done.inputTokens + done.outputTokens > 0) {
+        this.usage.recordUsage({
+          conversationId,
+          inputTokens: done.inputTokens,
+          outputTokens: done.outputTokens,
+          thinkingTokens: done.thinkingTokens,
+          costUsd: done.costUsd,
+          model,
+        });
+      }
+      this.db.endStreamSession(sessionId, stream?.progressStage ?? 'idle', filesTouched);
+      this.activeStreams.delete(conversationId);
+      onEvent({
+        type: 'done',
+        inputTokens: done?.inputTokens ?? 0,
+        outputTokens: done?.outputTokens ?? 0,
+        thinkingTokens: done?.thinkingTokens ?? 0,
+        filesTouched,
+      });
+    };
+    this.stopFinishers.set(conversationId, () => finishStopped(null));
+
     // The event handler that the caller passes to claude.sendMessage()
     const streamOnEvent = (event: StreamEvent): void => {
+      if (finished) return; // a stopped turn has ended; ignore stragglers
+      if (this.stopped.has(conversationId) && (event.type === 'done' || event.type === 'error')) {
+        finishStopped(event.type === 'done' ? event : null);
+        return;
+      }
       const stream = this.activeStreams.get(conversationId);
 
       // Update activeStream with live progress data
@@ -156,6 +211,7 @@ export class StreamManager {
         // End session and clean up
         this.db.endStreamSession(sessionId, 'complete', event.filesTouched);
         this.activeStreams.delete(conversationId);
+        this.stopFinishers.delete(conversationId);
 
         // Call optional onDone hook (for chapter validation, file extraction, etc.)
         // We track the promise so `awaitPendingHook()` can ensure it completes
@@ -173,6 +229,7 @@ export class StreamManager {
       } else if (event.type === 'error') {
         this.db.endStreamSession(sessionId, 'idle', {});
         this.activeStreams.delete(conversationId);
+        this.stopFinishers.delete(conversationId);
 
         // Call optional onError hook — lets callers salvage partial output
         // (e.g. post-stream file extraction when the stream errored but
@@ -200,6 +257,21 @@ export class StreamManager {
       /** Await any pending onDone/onError async hook before returning. */
       awaitPendingHook: () => pendingHook ?? Promise.resolve(),
     };
+  }
+
+  /** The writer stopped this conversation's turn: however it ends, it ends as a stop (not an error). */
+  markStopped(conversationId: string): void {
+    this.stopped.add(conversationId);
+  }
+
+  /** Whether the conversation's current (or last) turn was stopped by the writer. */
+  wasStopped(conversationId: string): boolean {
+    return this.stopped.has(conversationId);
+  }
+
+  /** End a stopped turn now if its provider hasn't reported back (no-op if it has). */
+  finishStopped(conversationId: string): void {
+    this.stopFinishers.get(conversationId)?.();
   }
 
   /** Record token use of a call made outside a managed stream (e.g. compaction), so it counts like any other. */
@@ -245,33 +317,6 @@ export class StreamManager {
       if (stream.bookSlug === bookSlug) return stream;
     }
     return null;
-  }
-
-  /**
-   * Clean up an aborted stream: returns the partial stream state for
-   * the caller to save a partial message and kill the CLI process.
-   * Returns null if no active stream exists for the given conversationId.
-   */
-  cleanupAbortedStream(conversationId: string): {
-    textBuffer: string;
-    thinkingBuffer: string;
-    sessionId: string;
-    progressStage: ProgressStage;
-    filesTouched: FileTouchMap;
-  } | null {
-    const stream = this.activeStreams.get(conversationId);
-    if (!stream) return null;
-
-    const result = {
-      textBuffer: stream.textBuffer,
-      thinkingBuffer: stream.thinkingBuffer,
-      sessionId: stream.sessionId,
-      progressStage: stream.progressStage,
-      filesTouched: stream.filesTouched,
-    };
-
-    this.activeStreams.delete(conversationId);
-    return result;
   }
 
   /**

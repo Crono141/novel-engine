@@ -145,6 +145,7 @@ function ConversationChip({ phaseId }: { phaseId: string }): React.ReactElement 
  */
 export function ChatPane({ phase }: { phase: PipelinePhase | null }): React.ReactElement {
   const isStreaming = useChatStore((s) => s.isStreaming);
+  const stopTurn = useChatStore((s) => s.stopTurn);
   const messageCount = useChatStore((s) => s.messages.length);
   const sendMessage = useChatStore((s) => s.sendMessage);
   const interruptedSession = useChatStore((s) => s.interruptedSession);
@@ -290,6 +291,7 @@ export function ChatPane({ phase }: { phase: PipelinePhase | null }): React.Reac
           <ChatInput
             onSend={(content) => void handleSend(content)}
             disabled={isStreaming || isReadOnly}
+            onStop={isStreaming && !isReadOnly ? stopTurn : undefined}
             lockedAgentName={null}
             agentName={
               activeConversation.agentName !== 'Wrangler'
