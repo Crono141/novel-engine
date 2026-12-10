@@ -16,6 +16,7 @@ function openEditor(overrides: Partial<OpenEditor> = {}): OpenEditor {
     save: vi.fn(async () => undefined),
     isDirty: () => true,
     keepUnsaved: vi.fn(),
+    release: vi.fn(async () => undefined),
     ...overrides,
   };
   useOpenEditorStore.getState().register(editor);

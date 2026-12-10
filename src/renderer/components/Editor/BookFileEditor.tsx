@@ -185,8 +185,16 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
     editorApiRef.current = api;
   }, []);
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   // ── One editor per file: register with the open-editor list ────────────────
   const holder = useOpenEditorStore((s) => s.editors.find((e) => e.owner !== surface && e.bookSlug === bookSlug && e.path === path)?.owner);
+  // Opening a file that's open in the other surface takes it over: that one
+  // saves and closes, then this one loads the saved version.
+  useEffect(() => {
+    if (holder) void useOpenEditorStore.getState().takeOver(surface, bookSlug, path);
+  }, [holder, surface, bookSlug, path]);
   // When the other surface lets go of the file, load it afresh: it may have
   // saved changes there since this editor read it.
   const hadHolderRef = useRef(holder);
@@ -211,6 +219,18 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
         const api = editorApiRef.current;
         if (!api?.isDirty()) return;
         void useUnsavedTextStore.getState().keep(bookSlug, path, api.getMarkdown(), lastDiskContent() ?? '');
+      },
+      release: async () => {
+        const api = editorApiRef.current;
+        if (api?.isDirty()) {
+          try {
+            await api.save();
+          } catch (err) {
+            console.error(`Couldn't save ${path} before handing it over — keeping it for recovery:`, err);
+            void useUnsavedTextStore.getState().keep(bookSlug, path, api.getMarkdown(), lastDiskContent() ?? '');
+          }
+        }
+        onCloseRef.current();
       },
     });
     if (!registered) return;
@@ -279,7 +299,7 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
   if (holder) {
     return (
       <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-ne-ink-faint">
-        This file is open for editing in {SURFACE_NAMES[holder as EditorSurface] ?? 'another view'}. Close it there to edit it here.
+        Saving and closing it in {SURFACE_NAMES[holder as EditorSurface] ?? 'the other view'}…
       </div>
     );
   }

@@ -11,6 +11,7 @@ function editor(overrides: Partial<OpenEditor> & Pick<OpenEditor, 'path'>): Open
     save: vi.fn(async () => undefined),
     isDirty: () => true,
     keepUnsaved: vi.fn(),
+    release: vi.fn(async () => undefined),
     ...overrides,
   };
 }
@@ -119,5 +120,14 @@ describe('openEditorStore', () => {
     await expect(useOpenEditorStore.getState().saveIfAffected('book', 'source/ideas.md')).rejects.toThrow(
       /couldn't be saved first, so nothing was moved/,
     );
+  });
+
+  it('hands a file over: the holder saves and closes so another surface can open it', async () => {
+    const holder = editor({ owner: 'manuscript', path: 'chapters/02-b/draft.md' });
+    holder.release = vi.fn(async () => useOpenEditorStore.getState().unregister('manuscript'));
+    useOpenEditorStore.getState().register(holder);
+    await useOpenEditorStore.getState().takeOver('workspace', 'book', 'chapters\\02-b\\draft.md');
+    expect(holder.release).toHaveBeenCalledTimes(1);
+    expect(useOpenEditorStore.getState().register(editor({ owner: 'workspace', path: 'chapters/02-b/draft.md' }))).toBe(true);
   });
 });

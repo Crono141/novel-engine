@@ -16,6 +16,11 @@ export type OpenEditor = {
   isDirty: () => boolean;
   /** Puts unsaved work in the unsaved-text recovery list (used when saving fails). */
   keepUnsaved: () => void;
+  /**
+   * Hand the file over to another surface: save unsaved work (or keep it for
+   * recovery if it can't be saved), then close this editor (back to the reader).
+   */
+  release: () => Promise<void>;
 };
 
 /**
@@ -24,8 +29,9 @@ export type OpenEditor = {
  * a file went. Without this, a still-mounted editor would later save to the
  * old path and recreate the file there.
  *
- * A file is open in at most one editor at a time: a second surface shows it
- * read-only instead, so two editors can never save over each other.
+ * A file is open in at most one editor at a time, so two editors can never
+ * save over each other: opening it in a second surface takes it over — the
+ * first saves and closes (back to its reader).
  */
 type OpenEditorState = {
   editors: OpenEditor[];
@@ -41,6 +47,8 @@ type OpenEditorState = {
   /** Open `path` in `owner`'s editor; false if another editor already has it open. */
   register: (editor: OpenEditor) => boolean;
   unregister: (owner: string) => void;
+  /** Have the editor that holds this file elsewhere save and close it, so `owner` can open it. */
+  takeOver: (owner: string, bookSlug: string, path: string) => Promise<void>;
   /** The editor that has this file open, if any. */
   editorFor: (bookSlug: string, path: string) => OpenEditor | undefined;
   /** Save open files at or inside `path` first; throws a plain-words error if one can't be saved. */
@@ -98,6 +106,16 @@ export const useOpenEditorStore = create<OpenEditorState>((set, get) => ({
     return true;
   },
   unregister: (owner) => set((s) => ({ editors: s.editors.filter((e) => e.owner !== owner) })),
+  takeOver: async (owner, bookSlug, path) => {
+    const p = normalizeBookPath(path);
+    const holder = get().editors.find((e) => e.owner !== owner && e.bookSlug === bookSlug && e.path === p);
+    if (!holder) return;
+    try {
+      await holder.release();
+    } catch (err) {
+      console.error(`Couldn't hand ${p} over from the ${holder.owner} editor:`, err);
+    }
+  },
   editorFor: (bookSlug, path) => {
     const p = normalizeBookPath(path);
     return get().editors.find((e) => e.bookSlug === bookSlug && e.path === p);
