@@ -69,8 +69,10 @@ export class StoryPlanningDigestBuilder {
     budgetTokens: number;
     /** Whether the model has a Read tool, so it can fetch excerpted chapters in full. */
     canReadFiles: boolean;
+    /** Today's date (YYYY-MM-DD), so dated plan sections are dated correctly. */
+    today?: string;
   }): Promise<StoryPlanningDigest> {
-    const { bookSlug, manifest, canReadFiles } = params;
+    const { bookSlug, manifest, canReadFiles, today } = params;
     const budget = Math.max(0, Math.floor(params.budgetTokens));
     const chapters = this.chaptersFrom(manifest);
 
@@ -93,7 +95,7 @@ export class StoryPlanningDigestBuilder {
     }
 
     // ── Fixed part: what exists, and how it is shown ───────────────
-    const header = this.buildHeader(manifest, chapters);
+    const header = this.buildHeader(manifest, chapters, today);
     let remaining = Math.max(0, budget - this.tokens.estimate(header));
 
     // ── Source documents ──────────────────────────────────────────
@@ -174,7 +176,7 @@ export class StoryPlanningDigestBuilder {
       .sort((a, b) => a.slug.localeCompare(b.slug, undefined, { numeric: true }));
   }
 
-  private buildHeader(manifest: ProjectManifest, chapters: Chapter[]): string {
+  private buildHeader(manifest: ProjectManifest, chapters: Chapter[], today?: string): string {
     const lines: string[] = [
       '## The Book So Far',
       '',
@@ -182,6 +184,7 @@ export class StoryPlanningDigestBuilder {
       'Treat it as the truth about where the story is — not where the pitch said it would go.',
       '',
     ];
+    if (today) lines.push(`**Today's date:** ${today}`, '');
     if (chapters.length === 0) {
       lines.push('**Chapters written:** none yet.');
       return lines.join('\n');

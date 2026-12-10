@@ -29,10 +29,10 @@ function bookFiles(chapterWords: number[]): Record<string, string> {
   return files;
 }
 
-async function build(files: Record<string, string>, budgetTokens: number, canReadFiles = true) {
+async function build(files: Record<string, string>, budgetTokens: number, canReadFiles = true, today?: string) {
   const fs = makeFakeFs(files);
   const manifest = await fs.getProjectManifest('test-book');
-  return new StoryPlanningDigestBuilder(fs).build({ bookSlug: 'test-book', manifest, budgetTokens, canReadFiles });
+  return new StoryPlanningDigestBuilder(fs).build({ bookSlug: 'test-book', manifest, budgetTokens, canReadFiles, today });
 }
 
 describe('StoryPlanningDigestBuilder', () => {
@@ -89,6 +89,11 @@ describe('StoryPlanningDigestBuilder', () => {
     expect(digest.text).toContain('BIBLE-START');
     expect(digest.text).toContain('BIBLE-END');
     expect(digest.tokens).toBeLessThanOrEqual(6_000 * 1.05);
+  });
+
+  it("states today's date when given, so dated plan sections are right", async () => {
+    expect((await build(bookFiles([10]), 10_000, true, '2026-12-10')).text).toContain("**Today's date:** 2026-12-10");
+    expect((await build(bookFiles([10]), 10_000)).text).not.toContain("Today's date");
   });
 
   it('says so when no chapters are written yet', async () => {

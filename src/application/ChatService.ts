@@ -344,6 +344,7 @@ export class ChatService implements IChatService {
           manifest,
           budgetTokens,
           canReadFiles: providerHasToolUse,
+          today: new Date().toISOString().slice(0, 10),
         });
         console.log(
           `[ChatService] Story planning digest: ~${digest.tokens} tokens (budget ${budgetTokens}, ` +
