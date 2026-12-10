@@ -46,6 +46,23 @@ describe('conversations', () => {
     expect(loaded?.purpose).toBe('pitch-room');
   });
 
+  it('stores story-planning conversations without a migration (purpose has no CHECK constraint)', () => {
+    const conv = makeConversation(db, {
+      bookSlug: 'my-book',
+      agentName: 'Spark',
+      pipelinePhase: null,
+      purpose: 'story-planning',
+      title: '',
+    });
+
+    expect(db.getConversation(conv.id)).toMatchObject({ purpose: 'story-planning', pipelinePhase: null, agentName: 'Spark' });
+    expect(db.listConversations('my-book').map((c) => c.purpose)).toEqual(['story-planning']);
+
+    // Titled from the first user message, like every other conversation
+    makeMessage(db, conv.id, { role: 'user', content: 'What should the middle of this book do?' });
+    expect(db.getConversation(conv.id)?.title).toBe('What should the middle of this book do?');
+  });
+
   it('getConversation returns null for an unknown id', () => {
     expect(db.getConversation('missing')).toBeNull();
   });

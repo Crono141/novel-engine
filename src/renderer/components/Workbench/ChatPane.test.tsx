@@ -211,6 +211,114 @@ describe('ChatPane', () => {
     expect(useWorkspaceStore.getState().adhocConversationId).toBeNull();
   });
 
+  describe('story planning sessions', () => {
+    const planning = (overrides: Partial<ReturnType<typeof makeConversation>> = {}) =>
+      makeConversation({
+        id: 'plan-1',
+        agentName: 'Spark',
+        pipelinePhase: null,
+        purpose: 'story-planning',
+        bookSlug: 'book-a',
+        title: '',
+        ...overrides,
+      });
+
+    it('is writable even when the selected phase is complete, with planning quick actions', () => {
+      const conv = planning();
+      const sendMessage = vi.fn(async () => undefined);
+      renderApp(<ChatPane phase={{ ...SCAFFOLD, status: 'complete' }} />, {
+        stores: [
+          [useBookStore, { activeSlug: 'book-a' }],
+          [useSettingsStore, { settings: makeAppSettings() }],
+          [useChatStore, { conversations: [conv], activeConversation: conv, messages: [], sendMessage }],
+          [useWorkspaceStore, { adhocConversationId: 'plan-1' }],
+        ],
+      });
+
+      expect(screen.getByText('Plan the story — New planning session')).toBeInTheDocument();
+      expect(screen.getByText('Plan the story with Spark')).toBeInTheDocument(); // empty-state intro
+      expect(screen.queryByPlaceholderText(/read-only/)).toBeNull();
+
+      const textarea = screen.getByPlaceholderText("What's on your mind about the story?");
+      fireEvent.change(textarea, { target: { value: 'The middle sags.' } });
+      fireEvent.keyDown(textarea, { key: 'Enter' });
+      expect(sendMessage).toHaveBeenCalledWith('The middle sags.', expect.any(Number));
+
+      // Planning quick actions replace Spark's pitch actions
+      fireEvent.click(screen.getByTitle('Quick actions'));
+      expect(screen.getByText("I'm stuck on the middle")).toBeInTheDocument();
+      expect(screen.queryByText('Revisit the pitch')).toBeNull();
+    });
+
+    it('shows the conversation instead of the intro once it has messages', () => {
+      const conv = planning({ title: 'Fix the middle' });
+      renderApp(<ChatPane phase={SCAFFOLD} />, {
+        stores: [
+          [useBookStore, { activeSlug: 'book-a' }],
+          [
+            useChatStore,
+            {
+              conversations: [conv],
+              activeConversation: conv,
+              messages: [
+                { id: 'm1', conversationId: 'plan-1', role: 'user', content: 'Fix the middle', thinking: '', timestamp: '2026-01-01T00:00:00.000Z' },
+              ],
+            },
+          ],
+          [useWorkspaceStore, { adhocConversationId: 'plan-1' }],
+        ],
+      });
+
+      expect(screen.getByText('Plan the story — Fix the middle')).toBeInTheDocument();
+      expect(screen.queryByText('Plan the story with Spark')).toBeNull();
+    });
+
+    it('lists earlier planning sessions in the conversation dropdown and reopens one', async () => {
+      const setActiveConversation = vi.fn(async () => undefined);
+      const active = scaffoldConv({ id: 'a', title: 'Active convo' });
+      renderApp(<ChatPane phase={SCAFFOLD} />, {
+        stores: [
+          [useBookStore, { activeSlug: 'book-a' }],
+          [
+            useChatStore,
+            {
+              conversations: [
+                active,
+                planning({ id: 'plan-old', title: 'Old plan', updatedAt: '2026-01-01T00:00:00.000Z' }),
+                planning({ id: 'plan-new', title: 'New plan', updatedAt: '2026-02-01T00:00:00.000Z' }),
+              ],
+              activeConversation: active,
+              setActiveConversation,
+            },
+          ],
+        ],
+      });
+
+      fireEvent.click(screen.getByTitle('Switch conversation'));
+      expect(screen.getByText('Planning sessions')).toBeInTheDocument();
+      const titles = screen.getAllByText(/ plan$/).map((el) => el.textContent);
+      expect(titles).toEqual(['New plan', 'Old plan']); // most recent first
+
+      fireEvent.click(screen.getByText('Old plan'));
+      expect(useWorkspaceStore.getState().adhocConversationId).toBe('plan-old');
+      await waitFor(() => expect(setActiveConversation).toHaveBeenCalledWith('plan-old'));
+    });
+
+    it('omits the planning group when no planning session has been used yet', () => {
+      const active = scaffoldConv({ id: 'a', title: 'Active convo' });
+      renderApp(<ChatPane phase={SCAFFOLD} />, {
+        stores: [
+          [useBookStore, { activeSlug: 'book-a' }],
+          // An untitled session has no messages yet — not worth listing
+          [useChatStore, { conversations: [active, planning({ title: '' })], activeConversation: active }],
+        ],
+      });
+
+      fireEvent.click(screen.getByTitle('Switch conversation'));
+      expect(screen.queryByText('Planning sessions')).toBeNull();
+    });
+  });
+
   it('surfaces and dismisses the interrupted-session banner', () => {
     renderApp(<ChatPane phase={SCAFFOLD} />, {
       stores: [

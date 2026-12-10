@@ -40,6 +40,11 @@ const PURPOSE_LABELS: Record<ConversationPurpose, { title: string; subtitle: str
     subtitle: 'Forge generates a revision plan from your request',
     badge: 'Ad Hoc Revision',
   },
+  'story-planning': {
+    title: 'Plan the Story',
+    subtitle: 'Talk through the big picture with Spark',
+    badge: 'Planning',
+  },
   helper: {
     title: 'Help Assistant',
     subtitle: 'Ask questions about Novel Engine',

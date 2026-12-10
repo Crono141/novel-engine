@@ -89,6 +89,50 @@ describe('PhaseHeader', () => {
     expect(screen.getByRole('button', { name: /Hot Take/ })).toBeInTheDocument();
   });
 
+  it.each(['scaffold', 'first-draft', 'revision', 'publish'] as const)(
+    'offers "Plan the story" on the %s phase, disabled while streaming',
+    (phaseId) => {
+      renderApp(<PhaseHeader phase={phaseOf(phaseId, 'complete')} />, {
+        stores: [
+          [useBookStore, { activeSlug: 'book-a' }],
+          [useChatStore, { isStreaming: true }],
+        ],
+      });
+
+      expect(screen.getByRole('button', { name: /Plan the story/ })).toBeDisabled();
+    },
+  );
+
+  it('"Plan the story" opens a fresh Spark planning conversation in the workspace', async () => {
+    const planning = {
+      id: 'plan-1',
+      bookSlug: 'book-a',
+      agentName: 'Spark' as const,
+      pipelinePhase: null,
+      purpose: 'story-planning' as const,
+      title: '',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    };
+    const createConversation = vi.fn(async () => planning);
+    renderApp(<PhaseHeader phase={phaseOf('first-draft', 'active')} />, {
+      stores: [[useBookStore, { activeSlug: 'book-a' }]],
+      bridge: { chat: { createConversation } },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Plan the story/ }));
+
+    await vi.waitFor(() => expect(useChatStore.getState().activeConversation?.id).toBe('plan-1'));
+    expect(createConversation).toHaveBeenCalledWith({
+      bookSlug: 'book-a',
+      agentName: 'Spark',
+      pipelinePhase: null,
+      purpose: 'story-planning',
+    });
+    expect(useWorkspaceStore.getState().adhocConversationId).toBe('plan-1');
+    expect(useViewStore.getState().currentView).toBe('workspace');
+  });
+
   it('navigates back to the current phase from a non-current phase', () => {
     renderApp(<PhaseHeader phase={phaseOf('pitch', 'complete')} />, {
       stores: [

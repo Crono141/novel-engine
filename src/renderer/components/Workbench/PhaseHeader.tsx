@@ -10,7 +10,7 @@ import { Icon } from '../common/Icon';
 import type { IconName } from '../common/Icon';
 import { usePhaseAction } from '../PipelineSpine/usePhaseAction';
 import { STAGES } from '../PipelineSpine/stages';
-import { startHotTake, openAdhocRevisions, openVoiceSetup } from '../../actions/agentActions';
+import { startHotTake, startStoryPlanning, openAdhocRevisions, openVoiceSetup } from '../../actions/agentActions';
 import { openCompanionDoc } from './CompanionPane';
 
 /**
@@ -277,7 +277,8 @@ function PhaseOverrideActions({
 }
 
 /**
- * Stage-driven quick actions (Hot Take / Ad Hoc Revisions / Voice Setup).
+ * Quick actions: Plan the story (every stage) plus stage-driven ones
+ * (Hot Take / Ad Hoc Revisions / Voice Setup).
  * Each chip calls the same exported trigger its palette twin uses.
  */
 function QuickActionChips({
@@ -293,7 +294,18 @@ function QuickActionChips({
   if (!phase || !activeSlug) return null;
   const stage = stageForPhase(phase.id);
 
-  const chips: { key: string; label: string; icon: IconName; color: string; disabled: boolean; run: () => void }[] = [];
+  const chips: { key: string; label: string; title?: string; icon: IconName; color: string; disabled: boolean; run: () => void }[] = [];
+
+  // Every stage: big-picture planning with Spark, outside the pipeline.
+  chips.push({
+    key: 'plan-story',
+    label: 'Plan the story',
+    title: 'Talk through where the story goes next with Spark. Changes nothing unless you say yes.',
+    icon: 'bulb',
+    color: agentColor('Spark'),
+    disabled: isStreaming,
+    run: () => void startStoryPlanning(),
+  });
 
   // ASSESS + post-draft stages: quick reader reaction.
   if (stage === 'ASSESS' || stage === 'REVISE' || stage === 'SHIP') {
@@ -343,7 +355,7 @@ function QuickActionChips({
           key={chip.key}
           onClick={chip.run}
           disabled={chip.disabled}
-          title={chip.label}
+          title={chip.title ?? chip.label}
           className="flex items-center gap-1.5 rounded-md border border-ne-line bg-ne-bg2 px-2 py-[4px] text-[10.5px] text-ne-ink-dim transition-colors hover:border-ne-brass/50 hover:text-ne-ink disabled:cursor-not-allowed disabled:opacity-50"
         >
           <span

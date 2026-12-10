@@ -73,6 +73,22 @@ describe('system prompt assembly', () => {
     expect(guidance).not.toContain('`author-profile.md`');
   });
 
+  it('uses a read-guidance override in place of the agent default and lists the story plan file', () => {
+    const result = builder.build({
+      agentName: 'Spark', // default guidance skips chapters/
+      agentSystemPrompt: 'p',
+      manifest: makeManifest(),
+      messages: [],
+      readGuidance: { alwaysRead: [], readIfRelevant: ['chapters/'], neverRead: [] },
+    });
+
+    const guidance = result.systemPrompt.split('## Context Loading Guidance')[1].split('## File Writing')[0];
+    expect(guidance).toContain('**Read if relevant to this task**: `chapters/`');
+    expect(guidance).not.toContain('**Skip**');
+    expect(guidance).not.toContain('**Always read**');
+    expect(result.systemPrompt).toContain('`source/story-plan.md` — big-picture direction');
+  });
+
   it('omits read guidance for non-creative agents and shows the empty-book note', () => {
     const result = builder.build({
       agentName: 'Wrangler',

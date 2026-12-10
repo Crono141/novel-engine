@@ -21,7 +21,7 @@ export const AGENT_READ_GUIDANCE: Record<CreativeAgentName, ReadGuidance> = {
   },
   Verity: {
     alwaysRead: ['source/voice-profile.md', 'source/motif-ledger.json'],
-    readIfRelevant: ['source/pitch.md', 'source/scene-outline.md', 'source/story-bible.md', 'author-profile.md', 'source/revision-prompts.md', 'series-bible.md'],
+    readIfRelevant: ['source/pitch.md', 'source/scene-outline.md', 'source/story-plan.md', 'source/story-bible.md', 'author-profile.md', 'source/revision-prompts.md', 'series-bible.md'],
     neverRead: ['source/reader-report.md', 'source/dev-report.md', 'source/audit-report.md'],
   },
   Ghostlight: {
@@ -304,7 +304,7 @@ export const AGENT_QUICK_ACTIONS: Record<CreativeAgentName, QuickAction[]> = {
     { label: 'Revisit the pitch', prompt: 'Read the current pitch in source/pitch.md. Let\'s refine it — something isn\'t clicking yet. Ask me what feels off, then revise and rewrite the pitch file.' },
   ],
   Verity: [
-    { label: 'Next chapter', prompt: 'Write the next chapter of this novel according to the scene outline.\nInstructions:\n1. Read source/scene-outline.md to identify all planned chapters in order.\n2. Check the chapters/ directory to see which chapters already have a draft.md.\n3. Find the next chapter that is missing a draft.md and write the complete prose for it as chapters/[NN-slug]/draft.md. Use the correct zero-padded chapter number and a descriptive slug.\n4. After writing the chapter, update source/story-bible.md to record any new characters, locations, or significant plot developments introduced.\n5. If all chapters in the scene outline already have draft files, tell me the draft is complete.' },
+    { label: 'Next chapter', prompt: 'Write the next chapter of this novel according to the scene outline.\nInstructions:\n1. Read source/scene-outline.md to identify all planned chapters in order. If source/story-plan.md exists, read it too — it holds the big-picture direction I agreed with Spark, and where it differs from the outline for chapters not yet written, follow the story plan.\n2. Check the chapters/ directory to see which chapters already have a draft.md.\n3. Find the next chapter that is missing a draft.md and write the complete prose for it as chapters/[NN-slug]/draft.md. Use the correct zero-padded chapter number and a descriptive slug.\n4. After writing the chapter, update source/story-bible.md to record any new characters, locations, or significant plot developments introduced.\n5. If all chapters in the scene outline already have draft files, tell me the draft is complete.' },
     { label: 'Build scene outline', prompt: 'Read the pitch in source/pitch.md and build a complete scene outline. Create a chapter-by-chapter structural plan with scene beats, POV, and dramatic purpose for each chapter. Write it to source/scene-outline.md.' },
     { label: 'Build story bible', prompt: 'Read the pitch in source/pitch.md and the scene outline in source/scene-outline.md. Build the story bible — characters (with arcs, wants, needs, flaws), key relationships, world rules, locations, and timeline. Write it to source/story-bible.md.' },
     { label: 'Revise chapter...', prompt: 'Revise chapter' },
@@ -374,6 +374,80 @@ Read the full manuscript and scene outline. Write in present tense, third person
     { label: 'Find agents for this book', prompt: 'Read source/query-analysis.md if it exists, plus the pitch and story bible. Based on the book\'s genre, themes, and comp titles, identify 5-10 literary agents or publishers who represent or publish similar work. For each, note their name, agency/publisher, what they\'re looking for (based on MSWL or known preferences), and why this book is a fit. Write the list to source/query-research.md.' },
   ],
 };
+
+// === Story Planning ("Plan the story") ===
+// A Spark session that re-plans a book already in progress. Not tied to a
+// pipeline phase, so it never marks anything done or undone.
+
+/** Where agreed big-picture direction is saved. Verity reads it before drafting. */
+export const STORY_PLAN_FILE = 'source/story-plan.md';
+
+/** Purpose-specific instruction file appended to Spark's prompt for planning sessions. */
+export const STORY_PLANNING_INSTRUCTIONS_FILE = 'STORY-PLANNING.md';
+
+/**
+ * Tool turns per planning message. Spark's registry default (5) is tuned for
+ * pitching; planning may read a few chapters in full and then save a plan.
+ */
+export const STORY_PLANNING_MAX_TURNS = 12;
+
+/**
+ * Book files a planning session must never change. Enforced in code
+ * (ProtectedFileGuard): if Spark writes to one of these anyway, the previous
+ * content is put back. `about.json` and `pipeline-state.json` drive pipeline
+ * detection, so they are protected too.
+ */
+export const STORY_PLANNING_PROTECTED_FILES: readonly string[] = [
+  'source/pitch.md',
+  'about.json',
+  'pipeline-state.json',
+];
+
+/** Directories (book-relative, trailing slash) a planning session must never change. */
+export const STORY_PLANNING_PROTECTED_DIRS: readonly string[] = ['chapters/'];
+
+/** Upper bound for the "book so far" digest, whatever the model's window. */
+export const STORY_PLANNING_DIGEST_MAX_TOKENS = 80_000;
+
+/** Never shrink the digest below this, even on a very small window. */
+export const STORY_PLANNING_DIGEST_MIN_TOKENS = 1_500;
+
+/**
+ * Context window to assume for a non-Claude provider that did not report one.
+ * Deliberately small: overfilling a local model's n_ctx fails the request,
+ * while a smaller digest only means more excerpts.
+ */
+export const STORY_PLANNING_UNKNOWN_WINDOW_TOKENS = 32_768;
+
+/**
+ * Read guidance for Spark in a planning session. Replaces Spark's pitch-time
+ * guidance, which tells it to skip chapters/.
+ */
+export const STORY_PLANNING_READ_GUIDANCE: ReadGuidance = {
+  alwaysRead: ['author-profile.md'],
+  readIfRelevant: ['chapters/', 'series-bible.md', 'source/reader-report.md', 'source/dev-report.md'],
+  neverRead: [],
+};
+
+/** Quick actions offered in a planning session instead of Spark's pitch actions. */
+export const STORY_PLANNING_QUICK_ACTIONS: QuickAction[] = [
+  {
+    label: "I'm stuck on the middle",
+    prompt: "I'm stuck on the middle of this book. Look at where the story actually is and help me work out what the middle needs to do. Ask me questions before you suggest anything.",
+  },
+  {
+    label: 'Where should the midpoint land?',
+    prompt: 'Where should the midpoint turn land, given what I have written so far? Tell me what it should change for the main character, and give me two or three options.',
+  },
+  {
+    label: 'Threads to pay off or cut',
+    prompt: 'Which story threads have I set up so far? For each one, tell me whether to pay it off, grow it, or cut it, and why.',
+  },
+  {
+    label: 'Show me 2–3 directions',
+    prompt: 'Give me two or three different directions the rest of the book could take from here, with the trade-offs of each. Do not pick one for me yet.',
+  },
+];
 
 // Token estimation: ~4 chars per token for English
 export const CHARS_PER_TOKEN = 4;

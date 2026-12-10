@@ -7,7 +7,7 @@ import { usePipelineStore } from './pipelineStore';
 import { useHelperStore } from './helperStore';
 import { usePitchRoomStore } from './pitchRoomStore';
 import { agentColor } from '../components/common/agentColors';
-import { startHotTake, openAdhocRevisions, openVoiceSetup } from '../actions/agentActions';
+import { startHotTake, startStoryPlanning, openAdhocRevisions, openVoiceSetup } from '../actions/agentActions';
 
 export type PaletteItem = {
   id: string;
@@ -95,6 +95,16 @@ const ACTION_ITEMS: PaletteItem[] = [
     keywords: ['ghostlight', 'reader', 'reaction'],
     enabled: () => hasActiveBook() && !useChatStore.getState().isStreaming,
     run: () => startHotTake(),
+  },
+  {
+    id: 'action-plan-story',
+    group: 'Actions',
+    label: 'Plan the story with Spark',
+    icon: 'bulb',
+    color: agentColor('Spark'),
+    keywords: ['spark', 'plan', 'planning', 'outline', 'middle', 'midpoint', 'stuck', 'direction', 'big picture'],
+    enabled: () => hasActiveBook() && !useChatStore.getState().isStreaming,
+    run: () => startStoryPlanning(),
   },
   {
     id: 'action-adhoc-revisions',
