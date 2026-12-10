@@ -52,7 +52,7 @@ function renderView(viewSeed: Record<string, unknown> = {}) {
     bridge: {
       files: {
         listDir: vi.fn(async () => CHAPTER_DIRS),
-        exists: vi.fn(async (_slug: string, path: string) => path in DRAFTS),
+        exists: vi.fn(async (_slug: string, path: string) => path in DRAFTS || CHAPTER_DIRS.some((d) => d.path === path)),
         read: vi.fn(async (_slug: string, path: string) => {
           const content = DRAFTS[path];
           if (content === undefined) throw new Error('ENOENT');
@@ -314,7 +314,7 @@ describe('ManuscriptView', () => {
       bridge: {
         files: {
           listDir: vi.fn(async () => chapterDirs),
-          exists: vi.fn(async (_slug: string, path: string) => path in drafts),
+          exists: vi.fn(async (_slug: string, path: string) => path in drafts || chapterDirs.some((d) => d.path === path)),
           read: readMock,
         },
         books: {

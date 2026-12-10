@@ -355,9 +355,22 @@ export function ManuscriptView(): React.ReactElement {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revision]);
 
+  /** True while a chapter restructure runs (set below, once the structure hook exists). */
+  const restructuringRef = useRef(false);
+
   /** Save from either editor; skips a write identical to what is on disk. */
   const saveEditorContent = async (newContent: string): Promise<void> => {
     if (!activeSlug || !editorPath || newContent === lastDiskContent()) return;
+    // Never write while chapter folders are being renamed, or into a chapter
+    // folder that has since moved or been archived — writing would recreate
+    // it under its old name as a phantom chapter.
+    if (restructuringRef.current) {
+      throw new Error('Chapters are being rearranged — try saving again in a moment.');
+    }
+    const chapterFolder = /^chapters\/([^/]+)\//.exec(editorPath)?.[1];
+    if (chapterFolder && !(await window.novelEngine.files.exists(activeSlug, `chapters/${chapterFolder}`))) {
+      throw new Error(`Chapter folder "${chapterFolder}" has moved, so this save was skipped rather than recreate it.`);
+    }
     const key = contentKey;
     await window.novelEngine.files.write(activeSlug, editorPath, newContent);
     // Keep the staleness baseline in sync so self-saves don't trigger the
@@ -440,6 +453,8 @@ export function ManuscriptView(): React.ReactElement {
       setFileOverride((prev) => remapChapterPath(prev, renamed));
     },
   });
+
+  restructuringRef.current = structure.pending;
 
   // Ctrl/Cmd+Z on the Manuscript view (outside text) undoes chapter changes.
   const structureRef = useRef(structure);
