@@ -105,7 +105,8 @@ describe('ChatPane', () => {
   });
 
   it('sends a passage held from the chapter pane with the message, then lets it go (#46)', async () => {
-    const sendMessage = vi.fn(async () => undefined);
+    let replyArrives: () => void = () => undefined;
+    const sendMessage = vi.fn(() => new Promise<void>((resolve) => { replyArrives = resolve; }));
     renderApp(<ChatPane phase={SCAFFOLD} />, {
       stores: [
         [useBookStore, { activeSlug: 'book-a' }],
@@ -130,6 +131,10 @@ describe('ChatPane', () => {
     // Verity's registry thinking budget (10000)
     expect(sendMessage).toHaveBeenCalledWith('Draft the outline', 10000, held);
     expect(useChapterSelectionStore.getState().held).toBeNull();
+    // Still highlighted (as the passage being answered) until the reply has arrived.
+    expect(useChapterSelectionStore.getState().sent).toBe(held);
+    await act(async () => replyArrives());
+    expect(useChapterSelectionStore.getState().sent).toBeNull();
   });
 
   it('auto-activates the most recent phase conversation while the workspace is active', async () => {

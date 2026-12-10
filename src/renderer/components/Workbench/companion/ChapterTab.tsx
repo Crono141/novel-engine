@@ -75,6 +75,7 @@ export function ChapterTab(): React.ReactElement {
 
   // ── The selected passage goes to the chat with the next message ─────────
   const held = useChapterSelectionStore((s) => s.held);
+  const sent = useChapterSelectionStore((s) => s.sent);
   const focus = useChapterSelectionStore((s) => s.focus);
   const handledFocusRef = useRef(focus?.seq ?? 0);
   // "Ask in Workspace" from the Manuscript: show that chapter.
@@ -85,14 +86,14 @@ export function ChapterTab(): React.ReactElement {
   }, [focus, activeSlug]);
   // A held passage from another chapter or book no longer applies.
   useEffect(() => {
-    const current = useChapterSelectionStore.getState().held;
-    if (current && (current.bookSlug !== activeSlug || current.path !== `chapters/${selected}/draft.md`)) {
-      useChapterSelectionStore.getState().clear();
-    }
+    const { held: current, sent: waiting } = useChapterSelectionStore.getState();
+    const here = (p: { bookSlug: string; path: string } | null): boolean =>
+      !p || (p.bookSlug === activeSlug && p.path === `chapters/${selected}/draft.md`);
+    if (!here(current) || !here(waiting)) useChapterSelectionStore.getState().forget();
   }, [activeSlug, selected]);
   useEffect(() => {
-    if (!held) showHeldHighlight(null);
-  }, [held]);
+    if (!held && !sent) showHeldHighlight(null);
+  }, [held, sent]);
   // Hold whatever the writer selects in the chapter; a plain click in the
   // chapter lets it go. Clicking into the chat box keeps it.
   useEffect(() => {
