@@ -80,6 +80,19 @@ Some phases (like **First Draft** and **Mechanical Fixes**) depend on the book's
 
 If you need to redo work, right-click a completed phase and select **"Revert."** This moves the pipeline back to that phase without deleting the agent's output files. You can then re-confirm or redo the work.
 
+Reverting a phase also un-confirms **every phase after it**. Reverting Story Pitch while you are drafting, for example, un-confirms First Draft too. If you only want to rethink where the story is going, use **Plan the story** instead (see below). It leaves the pipeline alone.
+
+### Plan the Story (re-planning a book in progress)
+
+Once Story Pitch and Story Scaffold are confirmed, their chats become read-only. When you are mid-draft and want to think about the big picture again ("what should the middle of this book do?"), use **Plan the story**:
+
+1. In the **Workspace**, click **Plan the story** in the phase header, or press **Ctrl+K** and choose **Plan the story with Spark**.
+2. A fresh Spark chat opens for this book. Spark has read the pitch, the story plan from earlier sessions, the scene outline, the story bible, the voice profile, your chapter notes and the chapters written so far. On a long draft, the most recent chapters are included in full and earlier ones as their opening and ending.
+3. Talk it through. Spark works at book altitude: the shape of the middle, where the midpoint turn lands, which threads to pay off or cut. It can give you two or three directions with their trade-offs. It asks questions and writes no prose.
+4. When you agree on a direction, Spark offers to save it to `source/story-plan.md`, to update the **unwritten** part of `source/scene-outline.md`, or both. It shows you exactly what will change and saves only after you say yes. Verity reads the story plan before she writes the next chapter.
+
+Planning sessions never change `source/pitch.md` (the record of where the book started) or your written chapters. If Spark tries to, Novel Engine puts the earlier version back. Nothing in the pipeline is marked done or undone. Open as many planning sessions as you like. To reopen an earlier one, use the conversation menu at the top of the Workspace chat, under **Planning sessions**.
+
 ---
 
 ## 4. The Agents
@@ -94,7 +107,9 @@ Spark is your brainstorming partner. It asks probing questions about what you're
 **Quick actions:**
 - "Pitch me a story" — Start from scratch
 - "I have an idea..." — Bring your own concept
-- "Revisit the pitch" — Refine an existing pitch
+- "Revisit the pitch" — Refine the pitch while the Story Pitch phase is still open
+
+Once the pitch is confirmed, its chat is read-only. To rethink the story later, use **Plan the story** (see "Plan the Story" in section 3).
 
 ### Verity — The Ghostwriter
 
@@ -529,7 +544,7 @@ Each book is a self-contained directory with `about.json`, `source/`, `chapters/
 
 Agent system prompts are stored in the `custom-agents/` directory (inside the user data path). You can edit these `.md` files to customize how each agent behaves. Changes take effect on the next conversation.
 
-**Warning:** Customized prompts are preserved across app updates (the app never overwrites existing agent files). But if an update changes the default prompts significantly, you may want to compare and merge changes.
+**Updates:** When the app updates, it refreshes the agent files you have not changed, so you get the improved defaults. Files you have edited are left exactly as they are. If an update changes the default prompts significantly, you may want to compare your edited copies with the new defaults (in the app's `agents/` resources) and merge the changes by hand.
 
 ### The Author Profile
 

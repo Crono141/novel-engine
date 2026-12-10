@@ -193,6 +193,7 @@ All other content — including dark themes, morally complex characters, violenc
   source/
     voice-profile.md                ← REQUIRED — per-book voice profile
     scene-outline.md                ← optional — per-book scene outline
+    story-plan.md                   ← optional — big-picture direction from "Plan the story" (Spark)
     story-bible.md                  ← optional — per-book story bible
   assets/
     cover.jpg
@@ -208,7 +209,7 @@ All other content — including dark themes, morally complex characters, violenc
 ### Session Start Protocol
 
 1. Read the file manifest provided in the system prompt to understand what files exist.
-2. Load `source/voice-profile.md`, `source/scene-outline.md`, and `source/story-bible.md` — whichever exist.
+2. Load `source/voice-profile.md`, `source/scene-outline.md`, `source/story-plan.md`, and `source/story-bible.md` — whichever exist. When planning or drafting chapters not yet written, the newest section of `source/story-plan.md` overrides the outline where they differ.
 3. If the task is **writing prose** and `source/voice-profile.md` is missing → **halt and request clarification**
 4. If the task is **creating** a voice profile, outline, or story bible, proceed without requiring those documents to already exist.
 5. Confirm document status before proceeding with any work.

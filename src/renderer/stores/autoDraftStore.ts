@@ -14,7 +14,7 @@ import { useFileChangeStore } from './fileChangeStore';
 const AUTO_DRAFT_PROMPT = `Write the next chapter of this novel according to the scene outline.
 
 Instructions:
-1. Read source/scene-outline.md to identify all planned chapters in order.
+1. Read source/scene-outline.md to identify all planned chapters in order. If source/story-plan.md exists, read it too — it holds the big-picture direction the author agreed with Spark, and where it differs from the outline for chapters not yet written, follow the story plan.
 2. Check the chapters/ directory to see which chapters already have a draft.md.
 3. Find the next chapter that is missing a draft.md and write the complete prose for it as chapters/[NN-slug]/draft.md. Use the correct zero-padded chapter number and a descriptive slug.
 4. After writing the chapter, update source/story-bible.md to record any new characters, locations, or significant plot developments introduced.

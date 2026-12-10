@@ -131,7 +131,14 @@ export type Message = {
   timestamp: string;       // ISO date
 };
 
-export type ConversationPurpose = 'pipeline' | 'voice-setup' | 'author-profile' | 'pitch-room' | 'hot-take' | 'adhoc-revision' | 'helper';
+/**
+ * What a conversation is for. Stored as free text in `conversations.purpose`
+ * (no CHECK constraint), so adding a value needs no migration.
+ *
+ * 'story-planning' — a Spark session that re-plans a book already in progress
+ * (opened from "Plan the story"). Not tied to a pipeline phase, never read-only.
+ */
+export type ConversationPurpose = 'pipeline' | 'voice-setup' | 'author-profile' | 'pitch-room' | 'hot-take' | 'adhoc-revision' | 'helper' | 'story-planning';
 
 // === Pitch Room ===
 

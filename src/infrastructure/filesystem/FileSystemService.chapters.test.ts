@@ -155,6 +155,7 @@ describe('getProjectManifest', () => {
       chapters: { '00-0-copyright': 'legal', '01-one': 'one two three' },
       files: {
         'source/pitch.md': 'a pitch',
+        'source/story-plan.md': 'the agreed plan',
         'chapters/01-one/notes.md': 'note words here',
       },
     });
@@ -167,6 +168,7 @@ describe('getProjectManifest', () => {
 
     const paths = manifest.files.map((f) => f.path);
     expect(paths).toContain('source/pitch.md');
+    expect(paths).toContain('source/story-plan.md'); // "Plan the story" output, read by Verity
     expect(paths).toContain('chapters/01-one/draft.md');
     expect(paths).toContain('chapters/01-one/notes.md');
     expect(paths).not.toContain('source/story-bible.md'); // absent files omitted

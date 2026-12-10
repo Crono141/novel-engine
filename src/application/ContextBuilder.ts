@@ -15,9 +15,11 @@ import {
   MAX_CONTEXT_TOKENS,
   MAX_CALL_CONTEXT_TOKENS,
   CONTEXT_RESERVE_TOKENS,
+  STORY_PLAN_FILE,
   TURN_BUDGET_THRESHOLDS,
   TURN_KEEP_COUNTS,
 } from '@domain/constants';
+import type { ReadGuidance } from '@domain/constants';
 import { TokenEstimator } from './context/TokenEstimator';
 
 /**
@@ -50,15 +52,17 @@ export class ContextBuilder {
     seriesBiblePath?: string;
     maxContextTokens?: number;
     authorEditsSection?: string;
+    /** Replaces the agent's default read guidance (e.g. Spark in a planning session). */
+    readGuidance?: ReadGuidance;
   }): AssembledContext {
-    const { agentName, agentSystemPrompt, manifest, messages, purposeInstructions, thinkingBudget, authorProfilePath, seriesBiblePath, maxContextTokens, authorEditsSection } = params;
+    const { agentName, agentSystemPrompt, manifest, messages, purposeInstructions, thinkingBudget, authorProfilePath, seriesBiblePath, maxContextTokens, authorEditsSection, readGuidance } = params;
 
     // 1. Build file manifest section
     const manifestSection = this.buildManifestSection(manifest);
 
     // 2. Build read guidance section (only for creative agents)
     // Replace bare 'author-profile.md' with absolute path so the agent can find it
-    let guidanceSection = this.buildReadGuidance(agentName);
+    let guidanceSection = this.buildReadGuidance(agentName, readGuidance);
     if (guidanceSection && authorProfilePath) {
       guidanceSection = guidanceSection.replace(/`author-profile\.md`/g, `\`${authorProfilePath}\``);
     }
@@ -149,10 +153,10 @@ export class ContextBuilder {
    * Build per-agent read guidance so the agent knows which files
    * are most relevant to its role.
    */
-  private buildReadGuidance(agentName: AgentName): string | null {
+  private buildReadGuidance(agentName: AgentName, override?: ReadGuidance): string | null {
     if (!CREATIVE_AGENT_NAMES.includes(agentName as CreativeAgentName)) return null;
 
-    const guidance = AGENT_READ_GUIDANCE[agentName as CreativeAgentName];
+    const guidance = override ?? AGENT_READ_GUIDANCE[agentName as CreativeAgentName];
     if (!guidance) return null;
 
     const lines: string[] = [];
@@ -189,6 +193,7 @@ Key file paths:
 - \`source/pitch.md\` — the approved pitch document
 - \`source/voice-profile.md\` — the voice profile
 - \`source/scene-outline.md\` — the scene-by-scene outline
+- \`${STORY_PLAN_FILE}\` — big-picture direction agreed in "Plan the story" sessions
 - \`source/story-bible.md\` — characters, world, lore
 - \`source/reader-report.md\` — Ghostlight's reader report
 - \`source/dev-report.md\` — Lumen's development report
