@@ -75,6 +75,7 @@ import { cleanRelaunchCommand, hasOzoneArg, x11RelaunchTarget, X11_SWITCH } from
 import { runStartup } from './startup';
 import { cliSearchPath } from './cliSearchPath';
 import { codexModelsFromCache } from './codexModels';
+import { installTextContextMenu } from './textContextMenu';
 const x11Relaunch = x11RelaunchTarget({
   platform: process.platform,
   env: process.env,
@@ -393,6 +394,8 @@ function createWindow(): void {
   // A reloaded renderer forgets its auto-draft runs — so does main.
   mainWindow.webContents.on('did-start-loading', () => bookActivity?.clear());
   mainWindow.webContents.on('will-navigate', blockNav);
+  // Right-click menu for text: spelling suggestions, Add to Dictionary, Cut/Copy/Paste.
+  installTextContextMenu(mainWindow.webContents);
   mainWindow.webContents.on('will-redirect', blockNav);
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https:\/\//i.test(url)) shell.openExternal(url);
