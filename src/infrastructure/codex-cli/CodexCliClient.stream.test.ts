@@ -304,3 +304,44 @@ describe('output fallbacks on clean exit', () => {
     });
   });
 });
+
+describe('non-fatal error items (current Codex, 0.175)', () => {
+  // Verbatim shapes from `codex exec --json` 0.175.0.
+  const errorItem = (message: string) => ({ type: 'item.completed', item: { id: 'item_0', type: 'error', message } });
+  const currentAgentMessage = (text: string) => ({ type: 'item.completed', item: { id: 'item_1', type: 'agent_message', text } });
+  const currentTurnCompleted = {
+    type: 'turn.completed',
+    usage: { input_tokens: 14034, cached_input_tokens: 10624, cache_write_input_tokens: 0, output_tokens: 5, reasoning_output_tokens: 0 },
+  };
+
+  it('finishes normally when Codex warns that an under-development feature is enabled', async () => {
+    const promise = send();
+    const child = await fake.waitForChild();
+    child.pushStdout(ndjson([
+      { type: 'thread.started', thread_id: 't1' },
+      errorItem('Under-development features enabled: standalone_web_search. Under-development features are incomplete and may behave unpredictably.'),
+      { type: 'turn.started' },
+      currentAgentMessage('OK'),
+      currentTurnCompleted,
+    ]));
+    child.exit(0);
+    await promise;
+
+    expect(events.some((e) => e.type === 'error')).toBe(false);
+    expect(events.some((e) => e.type === 'warning')).toBe(false); // our own flag: log only
+    expect(events.filter((e) => e.type === 'textDelta').map((e) => e.text)).toEqual(['OK']);
+    expect(events.find((e) => e.type === 'done')).toMatchObject({ outputTokens: 5 });
+  });
+
+  it('shows other error items as warnings without failing the run', async () => {
+    const promise = send();
+    const child = await fake.waitForChild();
+    child.pushStdout(ndjson([errorItem('Some tool hiccup.'), currentAgentMessage('Done.'), currentTurnCompleted]));
+    child.exit(0);
+    await promise;
+
+    expect(events.some((e) => e.type === 'error')).toBe(false);
+    expect(events.find((e) => e.type === 'warning')).toMatchObject({ message: 'Codex: Some tool hiccup.' });
+    expect(events.find((e) => e.type === 'done')).toBeDefined();
+  });
+});

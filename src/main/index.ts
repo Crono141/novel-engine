@@ -74,6 +74,7 @@ if (squirrelStartup) {
 import { cleanRelaunchCommand, hasOzoneArg, x11RelaunchTarget, X11_SWITCH } from './linuxDisplay';
 import { runStartup } from './startup';
 import { cliSearchPath } from './cliSearchPath';
+import { codexModelsFromCache } from './codexModels';
 const x11Relaunch = x11RelaunchTarget({
   platform: process.platform,
   env: process.env,
@@ -173,12 +174,8 @@ async function fetchCodexModels(fallback: ModelInfo[]): Promise<ModelInfo[]> {
     const cachePath = path.join(codexHome, 'models_cache.json');
     const raw = readFileSync(cachePath, 'utf-8');
     const parsed: unknown = JSON.parse(raw);
-    const ids = new Set<string>();
-    collectCodexModelIds(parsed, ids, 0);
-    const discovered = normalizeCodexModels([...ids].map((id) => ({
-      id,
-      label: prettifyModelLabel(id),
-      description: `Codex model — ${id}`,
+    const discovered = normalizeCodexModels(codexModelsFromCache(parsed).map((m) => ({
+      ...m,
       providerId: CODEX_CLI_PROVIDER_ID,
       supportsThinking: true,
       supportsToolUse: true,
@@ -200,44 +197,6 @@ function normalizeCodexModels(models: ModelInfo[]): ModelInfo[] {
     supportsThinking: true,
     supportsToolUse: true,
   }));
-}
-
-function collectCodexModelIds(value: unknown, ids: Set<string>, depth: number): void {
-  if (depth > 4 || value === null || value === undefined) return;
-
-  if (typeof value === 'string') {
-    if (looksLikeModelId(value)) ids.add(value);
-    return;
-  }
-
-  if (Array.isArray(value)) {
-    for (const item of value) collectCodexModelIds(item, ids, depth + 1);
-    return;
-  }
-
-  if (typeof value !== 'object') return;
-  const record = value as Record<string, unknown>;
-  for (const key of ['id', 'model', 'name']) {
-    const candidate = record[key];
-    if (typeof candidate === 'string' && looksLikeModelId(candidate)) {
-      ids.add(candidate);
-    }
-  }
-  for (const nested of Object.values(record)) {
-    collectCodexModelIds(nested, ids, depth + 1);
-  }
-}
-
-function looksLikeModelId(value: string): boolean {
-  return /^[a-z0-9][a-z0-9._:-]*$/i.test(value) && value.includes('-');
-}
-
-function prettifyModelLabel(id: string): string {
-  return id
-    .split(/[-_:]+/)
-    .filter(Boolean)
-    .map((part) => part.toUpperCase() === 'GPT' ? 'GPT' : part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
 }
 
 // ── Ollama Model Discovery ────────────────────────────────────────
