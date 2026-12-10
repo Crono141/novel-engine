@@ -205,7 +205,7 @@ describe('sendMessage — happy path', () => {
 });
 
 describe('sendMessage — guards and routing', () => {
-  it('emits an error and saves nothing when no provider is available', async () => {
+  it("emits an error and saves nothing when the chosen model's provider is unavailable", async () => {
     h.provider.setImpl(async () => undefined);
     (h.provider as unknown as { isAvailable: () => Promise<boolean> }).isAvailable = async () => false;
     const conversationId = await newConversation();
@@ -214,7 +214,7 @@ describe('sendMessage — guards and routing', () => {
 
     expect(result.changedFiles).toEqual([]);
     expect(events).toEqual([
-      { type: 'error', message: expect.stringContaining('No model provider is available') },
+      { type: 'error', message: expect.stringContaining("isn't available right now, so nothing was sent") },
     ]);
     expect(h.db.getMessages(conversationId)).toEqual([]);
   });
