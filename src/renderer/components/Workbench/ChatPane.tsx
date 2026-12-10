@@ -208,9 +208,13 @@ export function ChatPane({ phase }: { phase: PipelinePhase | null }): React.Reac
       // A passage selected in the chapter pane goes with the message.
       const held = useChapterSelectionStore.getState().held;
       const selection = held && held.bookSlug === activeSlug ? held : undefined;
-      if (selection) useChapterSelectionStore.getState().clear();
-      if (selection) sendMessage(content, thinkingBudget, selection);
-      else sendMessage(content, thinkingBudget);
+      if (selection) {
+        // It stays highlighted in the chapter until the reply has fully arrived.
+        useChapterSelectionStore.getState().markSent();
+        void sendMessage(content, thinkingBudget, selection).finally(() =>
+          useChapterSelectionStore.getState().replyArrived(selection),
+        );
+      } else sendMessage(content, thinkingBudget);
       setThinkingBudget(defaultThinkingBudget);
     },
     [sendMessage, thinkingBudget, defaultThinkingBudget, activeSlug],
