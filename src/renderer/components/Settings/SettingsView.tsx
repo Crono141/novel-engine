@@ -375,7 +375,7 @@ function ThinkingSection(): React.ReactElement {
           onChange={(e) => update({ autoCollapseThinking: e.target.checked })}
           className="h-4 w-4 rounded border-zinc-300 dark:border-zinc-600 bg-zinc-100 dark:bg-zinc-800 text-blue-500 focus:ring-2 focus:ring-blue-500 focus:ring-offset-0"
         />
-        <span className="text-sm text-zinc-700 dark:text-zinc-300">Auto-collapse thinking after response</span>
+        <span className="text-sm text-zinc-700 dark:text-zinc-300">Keep the agent's thinking collapsed (click to open)</span>
       </label>
     </section>
   );

@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { describe, it, expect } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { ThinkingBlock } from './ThinkingBlock';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { resetStoresBeforeEach } from '../../../test/resetStores';
@@ -7,122 +7,75 @@ import { installNovelEngineMock, makeAppSettings } from '../../../test/novelEngi
 
 resetStoresBeforeEach(useSettingsStore);
 
-afterEach(() => {
-  vi.useRealTimers();
-});
+const toggle = (): HTMLElement => screen.getByRole('button');
 
 describe('ThinkingBlock', () => {
-  it('starts collapsed for persisted blocks when autoCollapseThinking is on (default)', () => {
+  it('is a single collapsed line by default: label only, no body, no preview', () => {
     installNovelEngineMock();
     // settings === null → autoCollapseThinking falls back to true
     render(<ThinkingBlock content="Deep **plot** analysis" isStreaming={false} />);
 
-    expect(screen.getByText('Agent Thinking')).toBeInTheDocument();
-    // Collapsed: markdown body absent, preview snippet (markdown-stripped) shown
+    expect(toggle()).toHaveTextContent('Agent Thinking');
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false');
     expect(document.querySelector('strong')).toBeNull();
-    expect(screen.getByText('Deep plot analysis')).toBeInTheDocument();
-    expect(screen.getByText('▶')).toBeInTheDocument();
+    expect(screen.queryByText(/plot/)).toBeNull();
   });
 
-  it('starts expanded for persisted blocks when autoCollapseThinking is off', () => {
+  it('stays collapsed while the agent is thinking', () => {
     installNovelEngineMock();
-    useSettingsStore.setState({
-      settings: makeAppSettings({ autoCollapseThinking: false }),
-    });
-    render(<ThinkingBlock content="Deep **plot** analysis" isStreaming={false} />);
+    const { rerender } = render(<ThinkingBlock content="live" isStreaming={true} />);
 
-    expect(document.querySelector('strong')).toHaveTextContent('plot');
-    expect(screen.getByText('▼')).toBeInTheDocument();
+    expect(toggle()).toHaveTextContent('Thinking...');
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false');
+    rerender(<ThinkingBlock content="live thought, more" isStreaming={true} />);
+    expect(screen.queryByText(/live thought/)).toBeNull();
   });
 
-  it('expands on toggle click and renders the markdown body', () => {
+  it('opens on click and closes on a second click', () => {
     installNovelEngineMock();
     render(<ThinkingBlock content="Deep **plot** analysis" isStreaming={false} />);
 
-    fireEvent.click(screen.getByRole('button'));
+    fireEvent.click(toggle());
+    expect(toggle()).toHaveAttribute('aria-expanded', 'true');
     expect(document.querySelector('strong')).toHaveTextContent('plot');
+
+    fireEvent.click(toggle());
+    expect(document.querySelector('strong')).toBeNull();
   });
 
-  it('streaming blocks are always expanded and labelled Thinking...', () => {
+  it('opened while streaming, it stays open when the reply finishes', () => {
     installNovelEngineMock();
-    render(<ThinkingBlock content="live thought" isStreaming={true} />);
+    const { rerender } = render(<ThinkingBlock content="live thought" isStreaming={true} />);
+    fireEvent.click(toggle());
+    expect(screen.getByText('live thought')).toBeInTheDocument();
 
-    expect(screen.getByText('Thinking...')).toBeInTheDocument();
+    rerender(<ThinkingBlock content="live thought" isStreaming={false} />);
     expect(screen.getByText('live thought')).toBeInTheDocument();
   });
 
-  it('shows the waiting placeholder when expanded with empty content', () => {
+  it('starts open when the writer turned collapsing off', () => {
+    installNovelEngineMock();
+    useSettingsStore.setState({ settings: makeAppSettings({ autoCollapseThinking: false }) });
+    render(<ThinkingBlock content="Deep **plot** analysis" isStreaming={false} />);
+
+    expect(toggle()).toHaveAttribute('aria-expanded', 'true');
+    expect(document.querySelector('strong')).toHaveTextContent('plot');
+  });
+
+  it('shows the waiting placeholder when opened with no content yet', () => {
     installNovelEngineMock();
     render(<ThinkingBlock content="" isStreaming={true} />);
+    fireEvent.click(toggle());
 
     expect(screen.getByText('Waiting for thinking output...')).toBeInTheDocument();
   });
 
-  it('shows the token estimate when provided and positive', () => {
+  it('shows a positive token estimate on the line, and hides zero', () => {
     installNovelEngineMock();
-    render(
-      <ThinkingBlock content="thoughts" isStreaming={false} tokenEstimate={1250} />,
-    );
+    const { rerender } = render(<ThinkingBlock content="thoughts" isStreaming={false} tokenEstimate={1250} />);
+    expect(toggle()).toHaveTextContent('~1,250 tokens');
 
-    expect(screen.getByText('~1,250 tokens')).toBeInTheDocument();
-  });
-
-  it('hides a zero token estimate', () => {
-    installNovelEngineMock();
-    render(<ThinkingBlock content="thoughts" isStreaming={false} tokenEstimate={0} />);
-
+    rerender(<ThinkingBlock content="thoughts" isStreaming={false} tokenEstimate={0} />);
     expect(screen.queryByText(/tokens/)).toBeNull();
-  });
-
-  it('auto-collapses 1.5s after streaming ends in place (S27 bug, fixed)', () => {
-    // Regression: the collapse timer used to be cancelled by the sibling
-    // setWasStreaming re-render before it could fire. Prev-streaming now
-    // lives in a ref, so the timer survives and collapses the block.
-    installNovelEngineMock();
-    useSettingsStore.setState({
-      settings: makeAppSettings({ autoCollapseThinking: true }),
-    });
-    vi.useFakeTimers();
-    const { rerender } = render(
-      <ThinkingBlock content="live thought" isStreaming={true} />,
-    );
-    expect(screen.getByText('▼')).toBeInTheDocument();
-
-    rerender(<ThinkingBlock content="live thought" isStreaming={false} />);
-    // Still expanded immediately after streaming ends…
-    expect(screen.getByText('▼')).toBeInTheDocument();
-    act(() => {
-      vi.advanceTimersByTime(1500);
-    });
-
-    // …then collapses in place
-    expect(screen.getByText('▶')).toBeInTheDocument();
-    expect(screen.getByText('Agent Thinking')).toBeInTheDocument();
-  });
-
-  it('does not auto-collapse when autoCollapseThinking is off', () => {
-    installNovelEngineMock();
-    useSettingsStore.setState({
-      settings: makeAppSettings({ autoCollapseThinking: false }),
-    });
-    vi.useFakeTimers();
-    const { rerender } = render(
-      <ThinkingBlock content="live thought" isStreaming={true} />,
-    );
-
-    rerender(<ThinkingBlock content="live thought" isStreaming={false} />);
-    act(() => {
-      vi.advanceTimersByTime(1500);
-    });
-
-    expect(screen.getByText('▼')).toBeInTheDocument();
-  });
-
-  it('truncates long preview snippets at 120 characters', () => {
-    installNovelEngineMock();
-    const long = 'a'.repeat(150);
-    render(<ThinkingBlock content={long} isStreaming={false} />);
-
-    expect(screen.getByText('a'.repeat(120) + '…')).toBeInTheDocument();
   });
 });

@@ -17,31 +17,11 @@ export function ThinkingBlock({
     (s) => s.settings?.autoCollapseThinking ?? true
   );
 
-  // Determine initial expanded state:
-  // - Streaming messages: always start expanded (user is watching live)
-  // - Persisted messages: respect the autoCollapseThinking setting.
-  //   Previously this was `useState(isStreaming)`, which ALWAYS collapsed
-  //   persisted thinking blocks — making it look like thinking was "gone"
-  //   even when autoCollapseThinking was false.
-  const [expanded, setExpanded] = useState(isStreaming || !autoCollapseThinking);
-  // Previous streaming state lives in a ref, NOT state: a setState here would
-  // re-render, re-run the effect below via its dep change, and its cleanup
-  // would cancel the pending auto-collapse timer before it could fire.
-  const prevStreamingRef = useRef(isStreaming);
+  // Collapsed to one small line by default — while the agent thinks and
+  // after — and opened only by a click. With the setting off, it starts open.
+  // Whatever the writer chooses by clicking stays until they click again.
+  const [expanded, setExpanded] = useState(!autoCollapseThinking);
   const bodyRef = useRef<HTMLDivElement>(null);
-
-  // Expand when streaming starts; auto-collapse 1.5s after it ends in place.
-  useEffect(() => {
-    const wasStreaming = prevStreamingRef.current;
-    prevStreamingRef.current = isStreaming;
-    if (isStreaming && !wasStreaming) {
-      setExpanded(true);
-    }
-    if (!isStreaming && wasStreaming && autoCollapseThinking) {
-      const timer = setTimeout(() => setExpanded(false), 1500);
-      return () => clearTimeout(timer);
-    }
-  }, [isStreaming, autoCollapseThinking]);
 
   // Auto-scroll within thinking panel while streaming
   useEffect(() => {
@@ -57,57 +37,34 @@ export function ThinkingBlock({
     [content],
   );
 
-  // When collapsed, show a brief preview of the thinking content so
-  // the user knows there IS content behind the disclosure toggle.
-  const previewSnippet = useMemo(() => {
-    if (expanded || !content) return '';
-    const plain = content.replace(/[#*_`~\[\]]/g, '').trim();
-    return plain.length > 120 ? plain.slice(0, 120) + '…' : plain;
-  }, [content, expanded]);
-
   return (
-    <div className="mb-2 rounded-lg border border-amber-400/40 bg-amber-50 dark:border-amber-500/20 dark:bg-amber-950/20">
+    <div className="mb-2">
       <button
+        type="button"
         onClick={() => setExpanded((prev) => !prev)}
-        className="flex w-full items-center gap-2 px-4 py-2 text-left"
+        aria-expanded={expanded}
+        title={expanded ? 'Hide thinking' : 'Show thinking'}
+        className="inline-flex max-w-full items-baseline gap-1.5 rounded px-1.5 py-0.5 text-xs text-amber-700 hover:bg-amber-500/10 dark:text-amber-300/80"
       >
-        <span className="text-sm">🧠</span>
-
-        <span className="flex-1 text-sm font-medium text-amber-800 dark:text-amber-300">
-          {isStreaming ? 'Thinking...' : 'Agent Thinking'}
-        </span>
-
+        <span className="w-2.5 text-[10px]">{expanded ? '\u25BE' : '\u25B8'}</span>
+        <span>{isStreaming ? 'Thinking...' : 'Agent Thinking'}</span>
         {isStreaming && (
-          <span className="relative flex h-2 w-2">
+          <span className="relative flex h-1.5 w-1.5 self-center">
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-500 opacity-75 dark:bg-amber-400" />
-            <span className="inline-flex h-2 w-2 rounded-full bg-amber-500 dark:bg-amber-400" />
+            <span className="inline-flex h-1.5 w-1.5 rounded-full bg-amber-500 dark:bg-amber-400" />
           </span>
         )}
-
         {tokenEstimate !== undefined && tokenEstimate > 0 && (
-          <span className="font-mono text-xs text-amber-600 dark:text-amber-400/60">
+          <span className="text-[11px] tabular-nums text-amber-600/70 dark:text-amber-400/50">
             ~{tokenEstimate.toLocaleString()} tokens
           </span>
         )}
-
-        <span className="text-xs text-amber-600 dark:text-amber-400/60">
-          {expanded ? '▼' : '▶'}
-        </span>
       </button>
-
-      {/* Preview snippet when collapsed — shows the user thinking content exists */}
-      {!expanded && previewSnippet && (
-        <div className="border-t border-amber-400/30 dark:border-amber-500/10 px-4 py-2">
-          <p className="text-xs leading-relaxed text-amber-700/70 dark:text-amber-200/40 italic line-clamp-2">
-            {previewSnippet}
-          </p>
-        </div>
-      )}
 
       {expanded && (
         <div
           ref={bodyRef}
-          className="max-h-64 overflow-y-auto border-t border-amber-400/30 dark:border-amber-500/10 px-4 py-3"
+          className="mt-1 max-h-64 overflow-y-auto rounded-lg border border-amber-400/40 bg-amber-50 px-4 py-3 dark:border-amber-500/20 dark:bg-amber-950/20"
         >
           {renderedHtml ? (
             <div
