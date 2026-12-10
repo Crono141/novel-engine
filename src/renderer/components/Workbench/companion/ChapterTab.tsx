@@ -1,10 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useBookStore } from '../../../stores/bookStore';
 import { useDashboardStore } from '../../../stores/dashboardStore';
 import { useViewStore } from '../../../stores/viewStore';
 import { Icon } from '../../common/Icon';
 import { ProseViewer, useBookFile } from '../../common/ProseViewer';
 import { VersionHistoryModal } from '../../common/VersionHistoryModal';
+import { BookFileEditor, type BookFileEditorHandle } from '../../Editor/BookFileEditor';
+import { UnsavedTextBanner } from '../../Manuscript/UnsavedTextBanner';
+
+type Mode = 'reader' | 'editor' | 'raw';
+const MODES: { id: Mode; label: string }[] = [
+  { id: 'reader', label: 'Reader' },
+  { id: 'editor', label: 'Editor' },
+  { id: 'raw', label: 'RAW' },
+];
 
 function humanize(slug: string): string {
   return slug
@@ -25,9 +34,10 @@ function chapterLabel(slug: string): string {
 }
 
 /**
- * Typeset chapter reader for the companion pane: chapter dropdown + scrubber
- * dots, live-refreshing draft (Verity's writes land via fileChangeStore),
- * and a jump-off to the manuscript view.
+ * The Workspace's chapter pane: chapter dropdown + scrubber dots, and the
+ * same Reader / Editor / RAW switch as the Manuscript screen — the editor is
+ * the Manuscript's own (BookFileEditor), with all its protections, so you can
+ * edit beside the chat. The reader refreshes live as agents write.
  */
 export function ChapterTab(): React.ReactElement {
   const activeSlug = useBookStore((s) => s.activeSlug);
@@ -37,18 +47,54 @@ export function ChapterTab(): React.ReactElement {
 
   const [selected, setSelected] = useState<string | null>(null);
   const [historyPath, setHistoryPath] = useState<string | null>(null);
+  const [mode, setMode] = useState<Mode>('reader');
+  const editorRef = useRef<BookFileEditorHandle | null>(null);
 
   // Book switch → reset so the new book's default is adopted.
   useEffect(() => {
     setSelected(null);
     setHistoryPath(null);
+    setMode('reader');
   }, [activeSlug]);
+
+  /** Switching Editor ⇄ RAW carries unsaved work across. */
+  const changeMode = async (next: Mode): Promise<void> => {
+    if (next === mode) return;
+    if (mode !== 'reader' && next !== 'reader') await editorRef.current?.prepareModeSwitch();
+    setMode(next);
+  };
+
+  /**
+   * A chapter the editor followed to its new name, until the chapter list
+   * catches up (it refreshes a moment after a restructure) — the default
+   * selection below mustn't jump to another chapter meanwhile.
+   */
+  const awaitedSlugRef = useRef<string | null>(null);
+
+  /** The chapter was renamed/moved (follow it) or archived (back to the reader). */
+  const handlePathChange = useCallback((next: string | null) => {
+    const slug = next?.match(/^chapters\/([^/]+)\/draft\.md$/)?.[1];
+    if (slug) {
+      awaitedSlugRef.current = slug;
+      // Never wait forever (e.g. if the list refresh fails).
+      setTimeout(() => {
+        if (awaitedSlugRef.current === slug) awaitedSlugRef.current = null;
+      }, 5000);
+      setSelected(slug);
+    } else {
+      setMode('reader');
+    }
+  }, []);
 
   // Default: the most recently modified chapter draft (dashboard recent files,
   // kept fresh by the always-mounted LibraryView), else the last written chapter.
   useEffect(() => {
     if (chapters.length === 0) return;
-    if (selected !== null && chapters.some((c) => c.slug === selected)) return;
+    if (selected !== null && chapters.some((c) => c.slug === selected)) {
+      if (awaitedSlugRef.current === selected) awaitedSlugRef.current = null;
+      return;
+    }
+    if (selected !== null && awaitedSlugRef.current === selected) return; // list still catching up
 
     let fallback: string | null = null;
     if (dashboardData?.bookSlug === activeSlug) {
@@ -80,6 +126,7 @@ export function ChapterTab(): React.ReactElement {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {activeSlug && <UnsavedTextBanner bookSlug={activeSlug} />}
       {/* Chapter select + scrubber */}
       <div className="flex shrink-0 items-center gap-3 border-b border-ne-line-soft px-3 py-2">
         <select
@@ -95,7 +142,7 @@ export function ChapterTab(): React.ReactElement {
             </option>
           ))}
         </select>
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-[5px]">
+        <div className="flex min-w-0 shrink flex-wrap items-center gap-[5px]">
           {chapters.map((chapter) => (
             <button
               key={chapter.slug}
@@ -111,6 +158,23 @@ export function ChapterTab(): React.ReactElement {
             />
           ))}
         </div>
+        {/* Reader / Editor / RAW, centered in the free space between the dots and History */}
+        <div className="flex min-w-0 flex-1 justify-center">
+          <div className="flex shrink-0 overflow-hidden rounded-[7px] border border-ne-line" role="group" aria-label="Chapter view">
+            {MODES.map((option) => (
+              <button
+                key={option.id}
+                onClick={() => void changeMode(option.id)}
+                aria-pressed={option.id === mode}
+                className={`px-2.5 py-1 text-[11px] transition-colors ${
+                  option.id === mode ? 'bg-ne-bg2 text-ne-ink' : 'text-ne-ink-faint hover:text-ne-ink-dim'
+                }`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
         {selected && !error && (
           <button
             onClick={() => setHistoryPath(`chapters/${selected}/draft.md`)}
@@ -123,18 +187,32 @@ export function ChapterTab(): React.ReactElement {
         )}
       </div>
 
-      {/* Typeset draft */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-8 py-6 pb-14">
-        {error ? (
-          <div className="pt-8 text-center text-sm text-ne-ink-faint">
-            No draft yet for {selected ? chapterLabel(selected) : 'this chapter'}.
-          </div>
-        ) : loading ? (
-          <div className="pt-8 text-center text-sm text-ne-ink-faint">Loading…</div>
-        ) : (
-          <ProseViewer content={content} />
-        )}
-      </div>
+      {mode !== 'reader' && selected && activeSlug ? (
+        <BookFileEditor
+          key={`${activeSlug}:${selected}`}
+          ref={editorRef}
+          surface="workspace"
+          bookSlug={activeSlug}
+          filePath={`chapters/${selected}/draft.md`}
+          mode={mode}
+          chapterTitle={chapterLabel(selected)}
+          onPathChange={handlePathChange}
+          onClose={() => setMode('reader')}
+        />
+      ) : (
+        /* Typeset draft */
+        <div className="min-h-0 flex-1 overflow-y-auto px-8 py-6 pb-14">
+          {error ? (
+            <div className="pt-8 text-center text-sm text-ne-ink-faint">
+              No draft yet for {selected ? chapterLabel(selected) : 'this chapter'}.
+            </div>
+          ) : loading ? (
+            <div className="pt-8 text-center text-sm text-ne-ink-faint">Loading…</div>
+          ) : (
+            <ProseViewer content={content} />
+          )}
+        </div>
+      )}
 
       {/* Jump to the manuscript view */}
       {selected && (

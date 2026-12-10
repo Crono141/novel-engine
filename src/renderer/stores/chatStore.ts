@@ -6,6 +6,7 @@ import { useBookStore } from './bookStore';
 import { useFileChangeStore } from './fileChangeStore';
 import { usePipelineStore } from './pipelineStore';
 import { useAutoDraftStore } from './autoDraftStore';
+import { runBookTurn } from './bookTurnStore';
 
 /** Maximum chars retained in renderer state for thinking/stream buffers.
  *  The main process (StreamManager) saves full content to the database —
@@ -283,14 +284,15 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }));
 
     try {
-      await window.novelEngine.chat.send({
+      // One turn: open editors save first, and the book stays locked until it ends.
+      await runBookTurn(bookSlug, () => window.novelEngine.chat.send({
         agentName,
         message: content,
         conversationId,
         bookSlug,
         thinkingBudgetOverride,
         callId,
-      });
+      }));
     } catch (error) {
       console.error('Failed to send message:', error);
       stopDeltaFlushTimer();

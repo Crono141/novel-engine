@@ -11,6 +11,7 @@ import { ChatInput } from '../Chat/ChatInput';
 import { MessageList } from '../Chat/MessageList';
 import { Icon } from '../common/Icon';
 import { usePhaseConversations } from './usePhaseConversations';
+import { runBookTurnUntilCallEnds } from '../../stores/bookTurnStore';
 
 function shortRelativeTime(isoDate: string): string {
   const diff = Date.now() - new Date(isoDate).getTime();
@@ -194,7 +195,7 @@ export function ChatPane({ phase }: { phase: PipelinePhase | null }): React.Reac
       if (content === '__HOT_TAKE__') {
         if (!activeSlug) return;
         try {
-          const { conversationId, callId } = await window.novelEngine.hotTake.start(activeSlug);
+          const { conversationId, callId } = await runBookTurnUntilCallEnds(activeSlug, () => window.novelEngine.hotTake.start(activeSlug));
           await useChatStore.getState().loadConversations(activeSlug);
           await useChatStore.getState().setActiveConversation(conversationId);
           useChatStore.getState().attachToExternalStream(callId, conversationId);

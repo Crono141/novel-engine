@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useEditingLocked } from '../../hooks/useAgentBusy';
 import { useFileChangeStore } from '../../stores/fileChangeStore';
 import { useUnsavedTextStore, type UnsavedText } from '../../stores/unsavedTextStore';
 
@@ -14,6 +15,10 @@ function Row({ item }: { item: UnsavedText }): React.ReactElement {
   const [offerCopy, setOfferCopy] = useState(false);
   const [savedAs, setSavedAs] = useState<string | null>(null);
   const onDisk = item.recoveryFile !== '';
+  // Writing it back while an agent works on the book could land just before
+  // the agent rewrites the file from what it read earlier.
+  const locked = useEditingLocked(item.bookSlug);
+  const lockedHint = 'Paused while an agent is working on this book';
 
   const copy = async (): Promise<void> => {
     try {
@@ -96,11 +101,23 @@ function Row({ item }: { item: UnsavedText }): React.ReactElement {
         </button>
         {onDisk && (
           <>
-            <button type="button" onClick={() => void saveAgain()} className="font-semibold text-ne-brass hover:underline">
+            <button
+              type="button"
+              onClick={() => void saveAgain()}
+              disabled={locked}
+              title={locked ? lockedHint : undefined}
+              className="font-semibold text-ne-brass hover:underline disabled:cursor-not-allowed disabled:opacity-50 disabled:no-underline"
+            >
               Save again
             </button>
             {offerCopy && (
-              <button type="button" onClick={() => void saveAsCopy()} className="font-semibold text-ne-brass hover:underline">
+              <button
+                type="button"
+                onClick={() => void saveAsCopy()}
+                disabled={locked}
+                title={locked ? lockedHint : undefined}
+                className="font-semibold text-ne-brass hover:underline disabled:cursor-not-allowed disabled:opacity-50 disabled:no-underline"
+              >
                 Save as a copy
               </button>
             )}

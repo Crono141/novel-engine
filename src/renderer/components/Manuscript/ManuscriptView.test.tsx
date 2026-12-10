@@ -157,11 +157,13 @@ describe('ManuscriptView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Editor' }));
     expect(await screen.findByLabelText('Chapter editor')).toHaveTextContent('Opening prose.');
 
-    // Hold the next chapter's read so the switch happens before its text arrives.
+    // Hold the next chapter's first read so the switch happens before its text arrives.
     let releaseBurger: () => void = () => undefined;
+    let heldOnce = false;
     const readDefault = bridge.files.read.getMockImplementation();
     bridge.files.read.mockImplementation(async (slug: string, path: string) => {
-      if (path === 'chapters/02-the-burger/draft.md') {
+      if (path === 'chapters/02-the-burger/draft.md' && !heldOnce) {
+        heldOnce = true;
         await new Promise<void>((resolve) => {
           releaseBurger = resolve;
         });
@@ -245,7 +247,7 @@ describe('ManuscriptView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Editor' }));
 
     expect(
-      await screen.findByText(/Verity is working on this book — editing is paused\./),
+      await screen.findByText(/An agent is working on this book — editing is paused\./),
     ).toBeInTheDocument();
     expect(await screen.findByLabelText('Chapter editor')).toHaveAttribute('contenteditable', 'false');
 
@@ -396,7 +398,7 @@ describe('ManuscriptView and Explorer moves', () => {
     await waitFor(() => expect(screen.getByPlaceholderText('Start writing...')).toHaveValue('Opening prose.'));
     fireEvent.change(screen.getByPlaceholderText('Start writing...'), { target: { value: 'Unsaved words.' } });
 
-    expect(useOpenEditorStore.getState().path).toBe('chapters/01-opening/draft.md');
+    expect(useOpenEditorStore.getState().editorFor('book-a', 'chapters/01-opening/draft.md')?.owner).toBe('manuscript');
     await act(() => useOpenEditorStore.getState().saveIfAffected('book-a', 'chapters/01-opening'));
     expect(bridge.files.write).toHaveBeenCalledWith('book-a', 'chapters/01-opening/draft.md', 'Unsaved words.');
 
@@ -416,7 +418,7 @@ describe('Windows-style paths from the Explorer', () => {
     const { bridge } = renderView({ currentView: 'manuscript', payload: { filePath: 'chapters\\02-the-burger\\draft.md', manuscriptMode: 'raw' } });
     await waitFor(() => expect(screen.getByPlaceholderText('Start writing...')).toHaveValue('Burger prose.'));
     expect(bridge.files.read).toHaveBeenCalledWith('book-a', 'chapters/02-the-burger/draft.md');
-    expect(useOpenEditorStore.getState().path).toBe('chapters/02-the-burger/draft.md');
+    expect(useOpenEditorStore.getState().editorFor('book-a', 'chapters/02-the-burger/draft.md')?.owner).toBe('manuscript');
   });
 });
 

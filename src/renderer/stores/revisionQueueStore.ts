@@ -5,6 +5,7 @@ import type {
   ApprovalAction,
   Message,
 } from '@domain/types';
+import { useOpenEditorStore } from './openEditorStore';
 
 type RevisionQueueState = {
   plan: RevisionPlan | null;
@@ -300,6 +301,9 @@ export const useRevisionQueueStore = create<RevisionQueueState>((set, get) => ({
     if (!plan || !planId || isRunning) return;
     const next = plan.sessions.find(s => s.status === 'pending');
     if (!next) return;
+    // Save open editors first; the run then keeps the book locked throughout.
+    if (useOpenEditorStore.getState().hasUnsaved(plan.bookSlug)) await useOpenEditorStore.getState().saveAllBeforeAgent(plan.bookSlug);
+    if (get().isRunning) return;
     const startedPlanId = planId;
     set({
       isRunning: true,
@@ -326,6 +330,8 @@ export const useRevisionQueueStore = create<RevisionQueueState>((set, get) => ({
   runAll: async () => {
     const { planId, plan, selectedSessionIds, isRunning } = get();
     if (!planId || isRunning) return;
+    if (plan) if (useOpenEditorStore.getState().hasUnsaved(plan.bookSlug)) await useOpenEditorStore.getState().saveAllBeforeAgent(plan.bookSlug);
+    if (get().isRunning) return;
     const startedPlanId = planId;
     set({ isRunning: true });
     try {
@@ -345,8 +351,10 @@ export const useRevisionQueueStore = create<RevisionQueueState>((set, get) => ({
   },
 
   runSession: async (sessionId: string) => {
-    const { planId, isRunning } = get();
+    const { planId, plan, isRunning } = get();
     if (!planId || isRunning) return;
+    if (plan) if (useOpenEditorStore.getState().hasUnsaved(plan.bookSlug)) await useOpenEditorStore.getState().saveAllBeforeAgent(plan.bookSlug);
+    if (get().isRunning) return;
     const startedPlanId = planId;
     set({
       isRunning: true,
