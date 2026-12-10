@@ -262,6 +262,11 @@ export const CLAUDE_CLI_SECONDARY_MODEL: string =
   ?? CLAUDE_CLI_PRIMARY_MODEL;
 
 // Default settings
+/** The fork's GitHub repository ("owner/name"): releases are checked for updates here. */
+export const UPDATE_REPOSITORY = 'Crono141/novel-engine';
+export const PROJECT_URL = `https://github.com/${UPDATE_REPOSITORY}`;
+export const RELEASES_URL = `${PROJECT_URL}/releases`;
+
 export const DEFAULT_SETTINGS: AppSettings = {
   hasClaudeCli: false,
   hasOllamaCli: false,
@@ -274,6 +279,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   overrideThinkingBudget: false,
   autoCollapseThinking: true,
   enableNotifications: true,
+  checkForUpdates: true,
   theme: 'dark',
   initialized: false,
   authorName: '',

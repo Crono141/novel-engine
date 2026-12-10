@@ -169,7 +169,7 @@ If you use Claude (recommended for prose quality), you need a Claude subscriptio
 As plain Markdown files in a folder on your computer (shown in Settings). No proprietary format, no lock-in — you can open your chapters in any text editor, forever.
 
 **Is my writing private?**
-Novel Engine has no cloud, no accounts, and no telemetry. Your text is sent only to the AI backend you connected — and if that's Ollama, it never leaves your machine at all.
+Novel Engine has no cloud, no accounts, and no telemetry. Your text is sent only to the AI backend you connected — and if that's Ollama, it never leaves your machine at all. The only other connection it makes is an anonymous check of this project's GitHub releases at startup, to tell you when a new version is out; turn it off in **Settings → Appearance → About**.
 
 **Will using this affect my copyright?**
 No. See [Your Words Are Yours](#your-words-are-yours) above — the open-source license covers the app's code, not your writing.

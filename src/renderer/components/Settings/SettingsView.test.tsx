@@ -6,11 +6,12 @@ import { useSettingsStore } from '../../stores/settingsStore';
 import { useProviderStore } from '../../stores/providerStore';
 import { useTourStore } from '../../stores/tourStore';
 import { useViewStore } from '../../stores/viewStore';
+import { useUpdateStore } from '../../stores/updateStore';
 import { renderApp, type StoreSeed } from '../../../test/renderWithState';
 import { resetStoresBeforeEach } from '../../../test/resetStores';
-import { makeAppSettings, type BridgeOverrides } from '../../../test/novelEngineMock';
+import { makeAppSettings, makeUpdateCheckResult, type BridgeOverrides } from '../../../test/novelEngineMock';
 
-resetStoresBeforeEach(useSettingsStore, useProviderStore, useTourStore, useViewStore);
+resetStoresBeforeEach(useSettingsStore, useProviderStore, useTourStore, useViewStore, useUpdateStore);
 
 function model(id: string, providerId: string): ModelInfo {
   return { id, label: id.toUpperCase(), description: '', providerId: providerId as ProviderId };
@@ -110,6 +111,27 @@ describe('SettingsView', () => {
     await waitFor(() =>
       expect(bridge.settings.update).toHaveBeenCalledWith({ enableNotifications: true }),
     );
+  });
+
+  it('About shows the real version and checks for updates on demand', async () => {
+    const newer = makeUpdateCheckResult({ latestVersion: '0.11.0', updateAvailable: true, releaseUrl: 'https://example.test/r' });
+    const check = vi.fn(async () => makeUpdateCheckResult());
+    const { bridge } = renderSettings({ bridge: { updates: { check, currentVersion: vi.fn(async () => '0.10.0') } } });
+
+    fireEvent.click(screen.getByRole('button', { name: /Appearance/ }));
+    expect(await screen.findByText(/v0\.10\.0 — community fork/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
+    expect(await screen.findByText("You're up to date (v0.10.0).")).toBeInTheDocument();
+
+    check.mockResolvedValueOnce(newer);
+    fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
+    expect(await screen.findByText(/Version 0\.11\.0 is available/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    expect(bridge.shell.openExternal).toHaveBeenCalledWith('https://example.test/r');
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /Check for updates when Novel Engine starts/ }));
+    await waitFor(() => expect(bridge.settings.update).toHaveBeenCalledWith({ checkForUpdates: true }));
   });
 
   it('Profile tab renders the author profile and saves the author name', async () => {

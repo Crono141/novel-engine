@@ -1,4 +1,5 @@
 import type {
+  UpdateCheckResult,
   ActiveStreamInfo,
   Agent,
   AgentName,
@@ -987,4 +988,11 @@ export interface IQueryService {
 
   /** Quill researches and fills a single field on an existing target. Streams via onEvent. */
   fillTargetField(bookSlug: string, targetId: string, field: QueryFillableField, onEvent: (event: StreamEvent) => void): Promise<QueryFieldFillResult>;
+}
+
+/** Checks the project's published releases for a newer version than the running app. */
+export interface IUpdateChecker {
+  getCurrentVersion(): string;
+  /** Never rejects: failures are reported in `error`. */
+  check(): Promise<UpdateCheckResult>;
 }

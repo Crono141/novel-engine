@@ -54,6 +54,7 @@
 | `M13` | llama-server | `src/infrastructure/llama-server/` | llama.cpp server client | `M01` | `LlamaServerClient.ts, index.ts` |
 | `M14` | series | `src/infrastructure/series/` | Series CRUD, series.json + series-bible I/O | `M01` | `SeriesService.ts, index.ts` |
 | `M15` | providers | `src/infrastructure/providers/` | OpenAI-compatible provider client + provider registry | `M01` | `OpenAiCompatibleProvider.ts, ProviderRegistry.ts, index.ts` |
+| `M17` | updates | `src/infrastructure/updates/` | Checks the fork's GitHub releases for a newer version | `M01` | `GitHubReleaseChecker.ts, index.ts` |
 | `M16` | test | `src/test/` | Shared test utilities — renderer setup, electron mock, temp-dir helpers. Test-only; never imported by production code | `M01` (types only) | `setup.renderer.ts, mocks/electron.ts, tempDir.ts` |
 
 ---

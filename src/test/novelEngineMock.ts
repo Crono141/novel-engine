@@ -3,6 +3,7 @@ import type {
   ActiveStreamInfo,
   AgentMeta,
   AppSettings,
+  UpdateCheckResult,
   BookMeta,
   BookSummary,
   Conversation,
@@ -73,6 +74,7 @@ export function makeAppSettings(overrides: Partial<AppSettings> = {}): AppSettin
     overrideThinkingBudget: false,
     autoCollapseThinking: false,
     enableNotifications: false,
+    checkForUpdates: false,
     theme: 'system',
     initialized: true,
     authorName: 'Test Author',
@@ -80,6 +82,19 @@ export function makeAppSettings(overrides: Partial<AppSettings> = {}): AppSettin
     activeProviderId: 'claude-cli',
     completedTours: [],
     savedPrompts: [],
+    ...overrides,
+  };
+}
+
+export function makeUpdateCheckResult(overrides: Partial<UpdateCheckResult> = {}): UpdateCheckResult {
+  return {
+    currentVersion: '0.10.0',
+    latestVersion: '0.10.0',
+    updateAvailable: false,
+    releaseUrl: 'https://github.com/Crono141/novel-engine/releases/tag/v0.10.0',
+    releaseName: 'Novel Engine v0.10.0',
+    publishedAt: ISO,
+    error: null,
     ...overrides,
   };
 }
@@ -472,6 +487,10 @@ export function installNovelEngineMock(overrides: BridgeOverrides = {}): NovelEn
       send: vi.fn(async () => undefined),
       abort: vi.fn(async () => undefined),
       reset: vi.fn(async () => undefined),
+    },
+    updates: {
+      check: vi.fn(async () => makeUpdateCheckResult()),
+      currentVersion: vi.fn(async () => '0.10.0'),
     },
     query: {
       loadTracker: notStubbed('query.loadTracker'),

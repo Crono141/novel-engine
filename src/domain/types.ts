@@ -380,6 +380,7 @@ export type AppSettings = {
   overrideThinkingBudget: boolean; // when true, all agents use thinkingBudget instead of per-agent defaults
   autoCollapseThinking: boolean;
   enableNotifications: boolean; // OS notifications when agent calls complete
+  checkForUpdates: boolean; // ask GitHub for a newer release when the app starts
   theme: 'light' | 'dark' | 'system';
   initialized: boolean;    // false until onboarding is complete
   authorName: string;      // display name for book covers
@@ -390,6 +391,22 @@ export type AppSettings = {
   completedTours: TourId[];             // which tours the user has finished
   // Saved prompt library
   savedPrompts: SavedPrompt[];          // user-saved prompt entries
+};
+
+// === Updates ===
+
+/** Result of asking the fork's GitHub releases whether a newer version exists. */
+export type UpdateCheckResult = {
+  currentVersion: string;
+  /** Latest published release (no leading "v"), or null when the check failed. */
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  /** Release page to download it from. */
+  releaseUrl: string | null;
+  releaseName: string | null;
+  publishedAt: string | null;
+  /** Why the check failed (offline, rate-limited, …), if it did. */
+  error: string | null;
 };
 
 // === Token Usage ===
