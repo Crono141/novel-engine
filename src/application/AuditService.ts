@@ -51,7 +51,7 @@ export class AuditService implements IAuditService {
       return { model: appSettings.secondaryModel, maxTokens: VERITY_AUDIT_MAX_TOKENS };
     }
 
-    const resolved = this.providers.resolveModelSelection(appSettings.model, appSettings.activeProviderId);
+    const resolved = await this.providers.requireModel(appSettings.model);
     return { model: resolved.model, maxTokens: appSettings.maxTokens };
   }
 
@@ -220,14 +220,8 @@ export class AuditService implements IAuditService {
     const appSettings = await this.settings.load();
     const thinkingBudget = resolveThinkingBudget(appSettings, AGENT_REGISTRY.Verity.thinkingBudget);
 
-    const fixResolved = this.providers.resolveModelSelection(appSettings.model, appSettings.activeProviderId);
+    const fixResolved = await this.providers.requireModel(appSettings.model);
     const fixModel = fixResolved.model;
-    if (fixResolved.didFallback) {
-      onEvent({
-        type: 'warning',
-        message: `Selected model ${fixResolved.requestedModel} is unavailable. Using ${fixModel} instead.`,
-      });
-    }
 
     // Build the fix prompt with audit findings (loaded from agent file)
     const auditJson = JSON.stringify(auditResult.violations, null, 2);
@@ -282,6 +276,7 @@ export class AuditService implements IAuditService {
             role: 'assistant',
             content: responseBuffer || '[Fix pass completed]',
             thinking: thinkingBuffer,
+            model: fixModel,
           });
 
           this.usage.recordUsage({
@@ -385,14 +380,8 @@ export class AuditService implements IAuditService {
 
     const thinkingBudget = resolveThinkingBudget(appSettings, lumenAgent.thinkingBudget);
 
-    const motifResolved = this.providers.resolveModelSelection(appSettings.model, appSettings.activeProviderId);
+    const motifResolved = await this.providers.requireModel(appSettings.model);
     const motifModel = motifResolved.model;
-    if (motifResolved.didFallback) {
-      onEvent({
-        type: 'warning',
-        message: `Selected model ${motifResolved.requestedModel} is unavailable. Using ${motifModel} instead.`,
-      });
-    }
 
     // Emit callStart so CLI Activity panel tracks this call
     const motifConvId = `motif-audit-${sessionId}`;
@@ -436,14 +425,8 @@ export class AuditService implements IAuditService {
     sessionId: string;
   }): Promise<void> {
     const { bookSlug, appSettings, onEvent, sessionId } = params;
-    const resolved = this.providers.resolveModelSelection(appSettings.model, appSettings.activeProviderId);
+    const resolved = await this.providers.requireModel(appSettings.model);
     const model = resolved.model;
-    if (resolved.didFallback) {
-      onEvent({
-        type: 'warning',
-        message: `Selected model ${resolved.requestedModel} is unavailable. Using ${model} instead.`,
-      });
-    }
 
     let lumenAgent;
     try {

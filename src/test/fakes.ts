@@ -135,8 +135,9 @@ export function makeModelInfo(id: string, providerId = 'fake-provider'): ModelIn
 }
 
 /**
- * Minimal registry routing everything to one provider. Requests for a model
- * not in `models` fall back to `defaultModel` with didFallback=true.
+ * Minimal registry routing everything to one provider. resolveModelSelection
+ * reports a model not in `models` as falling back to `defaultModel`;
+ * requireModel refuses it, as the real registry does.
  */
 export function makeFakeRegistry(
   provider: IModelProvider,
@@ -168,6 +169,12 @@ export function makeFakeRegistry(
             didFallback: true,
             reason: 'active-provider-default',
           },
+    requireModel: async (requestedModel: string) => {
+      if (!models.some((m) => m.id === requestedModel)) {
+        throw new Error(`${requestedModel} isn't available right now, so nothing was sent. Choose a model in Settings, then send again.`);
+      }
+      return { model: requestedModel, providerId: provider.providerId };
+    },
     listProviders: () => [],
     listAllModels: () => models,
     checkProviderStatus: async () => 'available',

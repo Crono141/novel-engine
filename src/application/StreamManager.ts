@@ -140,6 +140,7 @@ export class StreamManager {
           role: 'assistant',
           content: responseBuffer,
           thinking: thinkingBuffer,
+          model,
         });
 
         // Record token usage

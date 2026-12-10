@@ -295,6 +295,48 @@ export class ProviderRegistry implements IProviderRegistry {
     }
   }
 
+  /**
+   * The provider for `requestedModel`, or an error saying why there's none.
+   * Never substitutes another model: a run on a different model than the
+   * writer chose (a 12B with a small context, or Claude on their
+   * subscription) is worse than not running. If the model isn't listed,
+   * local servers are asked for their current models once first (llama-server
+   * or Ollama may have come up, or loaded it, since startup).
+   */
+  async requireModel(requestedModel: string): Promise<{ model: string; providerId: ProviderId }> {
+    const found = (): ProviderId | undefined => {
+      const providerId = this.modelIndex.get(requestedModel);
+      return providerId && this.providers.has(providerId) ? providerId : undefined;
+    };
+    let providerId = found();
+    if (!providerId) {
+      await this.refreshLocalModelLists();
+      providerId = found();
+    }
+    if (providerId) return { model: requestedModel, providerId };
+
+    const listedBy = [...this.configs.values()].find((c) => c.models.some((m) => m.id === requestedModel));
+    const where = listedBy ? ` on ${listedBy.name}` : '';
+    const hint = listedBy && (listedBy.type === 'llama-server' || listedBy.type === 'ollama-cli')
+      ? `Start ${listedBy.name} or load the model there, then send again — or choose another model in Settings.`
+      : 'Choose a model in Settings, then send again.';
+    throw new Error(`${requestedModel} isn't available${where} right now, so nothing was sent. ${hint}`);
+  }
+
+  /** Re-read the model lists of local servers (llama-server, Ollama). */
+  private async refreshLocalModelLists(): Promise<void> {
+    for (const config of [...this.configs.values()]) {
+      const provider = this.providers.get(config.id);
+      const baseUrl = config.baseUrl
+        ?? (provider && 'getBaseUrl' in provider && typeof (provider as { getBaseUrl: unknown }).getBaseUrl === 'function'
+          ? (provider as { getBaseUrl: () => string }).getBaseUrl()
+          : undefined);
+      if (!baseUrl) continue;
+      if (config.type === 'llama-server') await this.refreshLlamaServerModels(config.id, baseUrl);
+      else if (config.type === 'ollama-cli') await this.refreshOllamaModels(config.id, baseUrl);
+    }
+  }
+
   setDefaultProvider(providerId: ProviderId): void {
     if (!this.providers.has(providerId)) return;
     this.defaultProviderId = providerId;
@@ -315,16 +357,10 @@ export class ProviderRegistry implements IProviderRegistry {
     conversationId?: string;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void> {
-    const resolved = this.resolveModelSelection(params.model);
+    const resolved = await this.requireModel(params.model);
     const provider = this.getProvider(resolved.providerId);
     if (!provider) {
       throw new Error(`Resolved provider is not registered: ${resolved.providerId}`);
-    }
-    if (resolved.didFallback) {
-      params.onEvent({
-        type: 'warning',
-        message: `Selected model ${params.model} is unavailable. Using ${resolved.model} instead.`,
-      });
     }
     return provider.sendMessage({ ...params, model: resolved.model });
   }

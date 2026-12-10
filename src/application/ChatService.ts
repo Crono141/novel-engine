@@ -159,15 +159,15 @@ export class ChatService implements IChatService {
 
     // Step 2: Load settings for model, maxTokens, thinking config
     const appSettings = await this.settings.load();
-    const resolvedModel = this.providers.resolveModelSelection(appSettings.model, appSettings.activeProviderId);
-    const effectiveModel = resolvedModel.model;
-    const effectiveAppSettings = { ...appSettings, model: effectiveModel };
-    if (resolvedModel.didFallback) {
-      onEvent({
-        type: 'warning',
-        message: `Selected model ${resolvedModel.requestedModel} is unavailable. Using ${effectiveModel} instead.`,
-      });
+    // Exactly the model the writer chose — never a silent substitute.
+    let effectiveModel: string;
+    try {
+      effectiveModel = (await this.providers.requireModel(appSettings.model)).model;
+    } catch (err) {
+      onEvent({ type: 'error', message: err instanceof Error ? err.message : String(err) });
+      return { changedFiles: [] };
     }
+    const effectiveAppSettings = { ...appSettings, model: effectiveModel };
 
     // Step 2b: Check provider capabilities for pipeline conversations
     const activeProvider = this.providers.getProviderForModel(effectiveModel)

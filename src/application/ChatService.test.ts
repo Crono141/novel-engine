@@ -169,16 +169,17 @@ describe('sendMessage — happy path', () => {
     expect(h.provider.calls[1].maxTurns).toBe(99);
   });
 
-  it('warns and uses the fallback model when the configured model is unknown', async () => {
+  it('sends nothing, and says why, when the chosen model is unavailable (never a substitute)', async () => {
     h = makeHarness({ registryModels: ['other-model'] });
     const conversationId = await newConversation();
 
     await send(conversationId);
 
-    expect(events.find((e) => e.type === 'warning')).toMatchObject({
-      message: expect.stringContaining('Using other-model instead'),
+    expect(h.provider.calls).toHaveLength(0);
+    expect(events.find((e) => e.type === 'error')).toMatchObject({
+      message: expect.stringContaining("isn't available right now, so nothing was sent"),
     });
-    expect(h.provider.calls[0].model).toBe('other-model');
+    expect(events.some((e) => e.type === 'warning')).toBe(false);
   });
 
   it('builds Verity pipeline prompts from the composite phase files', async () => {

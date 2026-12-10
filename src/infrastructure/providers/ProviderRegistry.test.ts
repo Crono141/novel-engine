@@ -218,24 +218,28 @@ describe('delegates', () => {
     expect(await registry.checkProviderStatus('ghost')).toBe('unavailable');
   });
 
-  it('sendMessage resolves the model, warns on fallback, and forwards to the provider', async () => {
+  it('sendMessage forwards the chosen model, and refuses rather than substitutes an unavailable one', async () => {
     const alpha = makeProvider('alpha');
     registry.registerProvider(alpha, makeConfig('alpha'));
-    const received: StreamEvent[] = [];
+    const send = (model: string) =>
+      registry.sendMessage({ model, systemPrompt: 's', messages: [], maxTokens: 100, onEvent: () => undefined });
 
-    await registry.sendMessage({
-      model: 'ghost-model',
-      systemPrompt: 's',
-      messages: [],
-      maxTokens: 100,
-      onEvent: (e) => received.push(e),
-    });
-
-    expect(received[0]).toMatchObject({
-      type: 'warning',
-      message: expect.stringContaining('Using alpha-model instead'),
-    });
+    await send('alpha-model');
     expect(alpha.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ model: 'alpha-model' }));
+
+    await expect(send('ghost-model')).rejects.toThrow(/ghost-model isn't available right now, so nothing was sent/);
+    expect(alpha.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-reads a local server's model list before refusing (it may have loaded the model since startup)", async () => {
+    const llama = makeProvider('llama-server');
+    registry.registerProvider(llama, { ...makeConfig('llama-server'), type: 'llama-server', baseUrl: 'http://127.0.0.1:8080' });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ data: [{ id: 'gemma4-31b' }] }), { status: 200 })));
+    try {
+      await expect(registry.requireModel('gemma4-31b')).resolves.toEqual({ model: 'gemma4-31b', providerId: 'llama-server' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('abortStream broadcasts and active-process checks aggregate across providers', () => {

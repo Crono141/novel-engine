@@ -49,6 +49,11 @@ export const MessageBubble = memo(function MessageBubble({ message, toolActivity
             dangerouslySetInnerHTML={{ __html: renderedHtml }}
           />
         </div>
+        {message.model && (
+          <div className="mt-1 px-1 text-[11px] text-zinc-400 dark:text-zinc-500" title="The model that wrote this reply">
+            {message.model}
+          </div>
+        )}
         {toolActivity && toolActivity.length > 0 && (
           <div className="mt-2 rounded border border-zinc-200 dark:border-zinc-800 bg-zinc-100/50 dark:bg-zinc-900/50 px-3 py-2">
             <div className="flex items-center gap-1.5 text-xs text-zinc-500">

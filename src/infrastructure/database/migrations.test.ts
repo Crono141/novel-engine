@@ -120,4 +120,16 @@ describe('runMigrations', () => {
     expect(columns).toContain('cost_usd');
     expect(db.prepare('SELECT input_tokens, cost_usd FROM token_usage').get()).toEqual({ input_tokens: 42, cost_usd: null });
   });
+
+  it('adds messages.model to an existing messages table, keeping its rows', () => {
+    db.exec(`
+      CREATE TABLE conversations (id TEXT PRIMARY KEY, purpose TEXT);
+      CREATE TABLE messages (id TEXT PRIMARY KEY, conversation_id TEXT, role TEXT, content TEXT);
+      INSERT INTO messages (id, conversation_id, role, content) VALUES ('m1', 'c1', 'assistant', 'Hello');
+    `);
+
+    runMigrations(db);
+
+    expect(db.prepare('SELECT content, model FROM messages').get()).toEqual({ content: 'Hello', model: null });
+  });
 });

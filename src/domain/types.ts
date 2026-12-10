@@ -129,6 +129,8 @@ export type Message = {
   content: string;
   thinking: string;        // extended thinking content (empty if disabled)
   timestamp: string;       // ISO date
+  /** Model that wrote an assistant reply (absent for user messages and older replies). */
+  model?: string | null;
 };
 
 /**
