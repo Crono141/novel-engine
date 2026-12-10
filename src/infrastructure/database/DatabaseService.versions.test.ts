@@ -139,6 +139,15 @@ describe('renameFileVersionPaths / deleteFileVersionsUnder', () => {
     expect(db.getVersionedFilePaths('other-book')).toEqual(['chapters/03-a/draft.md']);
   });
 
+  it('sets aside leftover rows already at the destination instead of merging them', () => {
+    makeFileVersion(db, { filePath: 'chapters/04-old/draft.md', content: 'stale' });
+    makeFileVersion(db, { filePath: 'chapters/03-a/draft.md', content: 'live' });
+    expect(db.renameFileVersionPaths('test-book', 'chapters/03-a', 'chapters/04-old')).toBe(1);
+    const rows = db.listFileVersions('test-book', 'chapters/04-old/draft.md', 10, 0);
+    expect(rows).toHaveLength(1);
+    expect(db.getVersionedFilePaths('test-book').some((p) => p.startsWith('~superseded-'))).toBe(true);
+  });
+
   it('treats LIKE wildcards in names literally', () => {
     makeFileVersion(db, { filePath: 'my_notes/a.md' });
     makeFileVersion(db, { filePath: 'myXnotes/a.md' });

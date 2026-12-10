@@ -4,6 +4,7 @@ import { useBookStore } from '../../stores/bookStore';
 import { useFileChangeStore } from '../../stores/fileChangeStore';
 import { usePaletteStore } from '../../stores/paletteStore';
 import { useViewStore } from '../../stores/viewStore';
+import { remapMovedPath, useOpenEditorStore } from '../../stores/openEditorStore';
 import { useChapterDeepDive } from '../../hooks/useChapterDeepDive';
 import { useAgentBusy } from '../../hooks/useAgentBusy';
 import { FileEditor } from '../Files/FileEditor';
@@ -342,6 +343,32 @@ export function ManuscriptView(): React.ReactElement {
   const setEditorApi = useCallback((api: EditorApi | null) => {
     editorApiRef.current = api;
   }, []);
+
+  // Let the Explorer save this file before moving it, and follow it afterwards.
+  useEffect(() => {
+    if (!editing || !editorPath || !activeSlug) return;
+    const store = useOpenEditorStore.getState();
+    store.register(activeSlug, editorPath, async () => {
+      await editorApiRef.current?.save();
+    });
+    return () => useOpenEditorStore.getState().unregister(editorPath);
+  }, [editing, editorPath, activeSlug]);
+
+  const moved = useOpenEditorStore((s) => s.moved);
+  const handledMoveRef = useRef(0);
+  useEffect(() => {
+    if (!moved || moved.seq === handledMoveRef.current || !editorPath) return;
+    handledMoveRef.current = moved.seq;
+    const next = remapMovedPath(editorPath, moved);
+    if (next === editorPath) return;
+    if (next === null) {
+      // Archived from under the editor — close it rather than recreate the file on the next save.
+      setFileOverride(null);
+      setMode('reader');
+    } else {
+      setFileOverride(next);
+    }
+  }, [moved, editorPath]);
 
   /** Switching Editor ⇄ RAW carries unsaved work across (saved first, like leaving the editor). */
   const handleModeChange = async (next: Mode): Promise<void> => {

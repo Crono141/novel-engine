@@ -223,8 +223,10 @@ describe('archive and restore', () => {
     const result = await service.archive('book', '02-the-map');
     expect(result.label).toBe('Chapter archived');
     expect(await folders()).toEqual(['00-0-copyright', '00-1-dedication', '01-arrival', '02-the-storm', 'z0-afterword']);
-    expect(await lib.service.getPathKind('book', '_archive/chapters/02-the-map/notes.md')).toBe('file');
-    expect(await versions.getVersionCount('book', '_archive/chapters/02-the-map/draft.md')).toBe(1);
+    const [archived] = await organizer.listArchive('book');
+    expect(archived.archivedPath).toMatch(/^_archive\/[^/]+\/chapters\/02-the-map$/);
+    expect(await lib.service.getPathKind('book', `${archived.archivedPath}/notes.md`)).toBe('file');
+    expect(await versions.getVersionCount('book', `${archived.archivedPath}/draft.md`)).toBe(1);
 
     await service.undo('book');
     expect(await folders()).toEqual([
@@ -248,8 +250,8 @@ describe('archive and restore', () => {
   it('refuses fixed chapters and things that are not archived chapters', async () => {
     await expect(service.archive('book', '00-1-dedication')).rejects.toThrow(/can't be archived/);
     await expect(service.restoreArchived('book', '_archive/chapters/99-x')).rejects.toThrow(/isn't in/);
-    await organizer.archive('book', 'chapters/02-the-map/notes.md');
-    await expect(service.restoreArchived('book', '_archive/chapters/02-the-map/notes.md')).rejects.toThrow(/isn't a chapter/);
+    const notes = await organizer.archive('book', 'chapters/02-the-map/notes.md');
+    await expect(service.restoreArchived('book', notes)).rejects.toThrow(/isn't a chapter/);
   });
 
   it('the Explorer restore refuses chapters (they need a free slot and reference updates)', async () => {

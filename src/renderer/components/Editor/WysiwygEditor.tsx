@@ -13,6 +13,8 @@ import { EditorToolbar } from './EditorToolbar';
 export type EditorApi = {
   getMarkdown: () => string;
   isDirty: () => boolean;
+  /** Save unsaved work through the editor itself (clears its dirty flag); no-op when clean or read-only. */
+  save: () => Promise<void>;
 };
 
 type WysiwygEditorProps = {
@@ -110,8 +112,10 @@ export function WysiwygEditor({
     editor?.setEditable(!disabled);
   }, [editor, disabled]);
 
+  const saveRef = useRef<() => Promise<void>>(async () => undefined);
+
   useEffect(() => {
-    onApi?.({ getMarkdown, isDirty: () => dirtyRef.current });
+    onApi?.({ getMarkdown, isDirty: () => dirtyRef.current, save: () => saveRef.current() });
     return () => onApi?.(null);
   }, [onApi, getMarkdown]);
 
@@ -129,6 +133,7 @@ export function WysiwygEditor({
       setSaveStatus('idle');
     }
   }, [disabled, getMarkdown, onSave]);
+  saveRef.current = handleSave;
 
   // Ctrl/Cmd+S
   useEffect(() => {
