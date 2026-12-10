@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain, nativeTheme, protocol, net, shell } from 'electron';
 import path from 'node:path';
-import { accessSync, constants as fsConstants, existsSync, readFileSync } from 'node:fs';
+import { accessSync, constants as fsConstants, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { execFile as execFileCb, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -8,29 +9,49 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFileCb);
 
 /**
- * On macOS (and Linux), GUI apps launched from the Dock or Finder don't
- * inherit the user's shell PATH. This means binaries installed via npm,
- * nvm, homebrew, etc. are invisible to child_process.spawn/execFile.
+ * Apps launched from the Dock, Finder or a desktop launcher don't inherit the
+ * user's terminal PATH, so `claude`, `codex` and `ollama` installed via npm,
+ * nvm, homebrew or Claude's own installer (~/.local/bin) can be invisible to
+ * child_process.spawn/execFile.
  *
- * Fix: run the user's login shell with `-l` to source ~/.bash_profile /
- * ~/.zprofile / etc., grab the resulting PATH, and inject it into
- * process.env before any services try to locate `claude`.
+ * Fix: ask the user's login shell for its PATH (macOS/Linux), merge it with
+ * the PATH this process already has, and add well-known install folders that
+ * exist (see cliSearchPath.ts) — a login shell skips ~/.zshrc / ~/.bashrc,
+ * where those folders are often added.
  */
 async function fixShellPath(): Promise<void> {
-  if (process.platform !== 'darwin' && process.platform !== 'linux') return;
-  try {
-    const shell = process.env.SHELL ?? '/bin/bash';
-    const { stdout } = await execFileAsync(shell, ['-l', '-c', 'echo $PATH'], {
-      timeout: 5_000,
-    });
-    const shellPath = stdout.trim();
-    if (shellPath) {
-      process.env.PATH = shellPath;
+  let loginShellPath: string | null = null;
+  if (process.platform === 'darwin' || process.platform === 'linux') {
+    try {
+      const shell = process.env.SHELL ?? '/bin/bash';
+      const { stdout } = await execFileAsync(shell, ['-l', '-c', 'echo $PATH'], {
+        timeout: 5_000,
+      });
+      loginShellPath = stdout.trim() || null;
+    } catch {
+      // Cannot resolve the login shell PATH — keep the current PATH and known folders.
     }
-  } catch {
-    // Cannot resolve login shell PATH — keep existing process.env.PATH.
-    // The app will still work if `claude` is discoverable via the current PATH.
   }
+  process.env.PATH = cliSearchPath({
+    platform: process.platform,
+    home: homedir(),
+    loginShellPath,
+    currentPath: process.env.PATH,
+    isDirectory: (dir) => {
+      try {
+        return statSync(dir).isDirectory();
+      } catch {
+        return false;
+      }
+    },
+    listDir: (dir) => {
+      try {
+        return readdirSync(dir);
+      } catch {
+        return [];
+      }
+    },
+  });
 }
 
 // Prevent uncaught errors from crashing the app — log and continue.
@@ -52,6 +73,7 @@ if (squirrelStartup) {
 // AppImage cannot pass the flag itself, so it relaunches once with it.
 import { cleanRelaunchCommand, hasOzoneArg, x11RelaunchTarget, X11_SWITCH } from './linuxDisplay';
 import { runStartup } from './startup';
+import { cliSearchPath } from './cliSearchPath';
 const x11Relaunch = x11RelaunchTarget({
   platform: process.platform,
   env: process.env,
