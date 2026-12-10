@@ -206,21 +206,22 @@ describe('ChapterTab editing (the Manuscript editor, in the Workspace)', () => {
     await waitFor(() => expect(files.disk[BURGER]).toBe('My edit.'));
   });
 
-  it('shows where the chapter is being edited when another view has it open', async () => {
-    useOpenEditorStore.getState().register({
-      owner: 'manuscript',
-      bookSlug: 'book-a',
-      path: BURGER,
-      save: async () => undefined,
-      isDirty: () => false,
-      keepUnsaved: () => undefined,
-    });
+  it('takes the chapter over when it is open for editing in the Manuscript: that one saves and closes', async () => {
     const files = fakeDisk({ [BURGER]: 'Burger prose.' });
+    const release = vi.fn(async () => {
+      files.disk[BURGER] = 'Saved by the Manuscript on hand-over.';
+      useOpenEditorStore.getState().unregister('manuscript');
+    });
+    useOpenEditorStore.getState().register({
+      owner: 'manuscript', bookSlug: 'book-a', path: BURGER,
+      save: async () => undefined, isDirty: () => true, keepUnsaved: () => undefined, release,
+    });
     renderApp(<ChapterTab />, { stores: [seedBook()], bridge: { files } });
     await screen.findByText('Burger prose.');
-    fireEvent.click(screen.getByRole('button', { name: 'Editor' }));
-    expect(await screen.findByText(/open for editing in the Manuscript/)).toBeInTheDocument();
-    expect(screen.queryByPlaceholderText('Start writing...')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'RAW' }));
+    await waitFor(() => expect(screen.getByPlaceholderText('Start writing...')).toHaveValue('Saved by the Manuscript on hand-over.'));
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(useOpenEditorStore.getState().editorFor('book-a', BURGER)?.owner).toBe('workspace');
   });
 
   it('follows the chapter when it is renumbered, and closes the editor when it is archived', async () => {
@@ -251,20 +252,16 @@ describe('ChapterTab editing (the Manuscript editor, in the Workspace)', () => {
     await waitFor(() => expect(files.disk[BURGER]).toBe('Unsaved while locked.'));
   });
 
-  it('loads the latest version when the other view lets go of the file (review #2)', async () => {
-    useOpenEditorStore.getState().register({
-      owner: 'manuscript', bookSlug: 'book-a', path: BURGER,
-      save: async () => undefined, isDirty: () => false, keepUnsaved: () => undefined,
-    });
+  it('hands the chapter back to the Manuscript when it opens it: saves unsaved Workspace edits and returns to the reader', async () => {
     const files = fakeDisk({ [BURGER]: 'Burger prose.' });
-    renderApp(<ChapterTab />, { stores: [seedBook()], bridge: { files } });
-    await screen.findByText('Burger prose.');
-    fireEvent.click(screen.getByRole('button', { name: 'RAW' }));
-    await screen.findByText(/open for editing in the Manuscript/);
-
-    files.disk[BURGER] = 'Saved in the Manuscript.';
-    act(() => useOpenEditorStore.getState().unregister('manuscript'));
-    await waitFor(() => expect(screen.getByPlaceholderText('Start writing...')).toHaveValue('Saved in the Manuscript.'));
+    const box = await openRaw(files);
+    fireEvent.change(box, { target: { value: 'Unsaved Workspace edit.' } });
+    await act(() => useOpenEditorStore.getState().takeOver('manuscript', 'book-a', BURGER));
+    expect(files.disk[BURGER]).toBe('Unsaved Workspace edit.');
+    await waitFor(() => expect(screen.queryByPlaceholderText('Start writing...')).toBeNull());
+    expect(useOpenEditorStore.getState().editorFor('book-a', BURGER)).toBeUndefined();
+    // The reader shows the saved text.
+    expect(await screen.findByText('Unsaved Workspace edit.')).toBeInTheDocument();
   });
 
   it('stays on the followed chapter while the chapter list catches up after a reorder (review #3)', async () => {

@@ -142,6 +142,7 @@ describe('FileBrowser ⋯ menu', () => {
       },
       isDirty: () => true,
       keepUnsaved: () => undefined,
+      release: async () => undefined,
     });
     fireEvent.click(within(await openMenuFor('ideas.md')).getByRole('menuitem', { name: 'Rename' }));
     const box = screen.getByRole('textbox', { name: 'New name for ideas.md' });
@@ -167,6 +168,7 @@ describe('FileBrowser ⋯ menu', () => {
       },
       isDirty: () => true,
       keepUnsaved: () => undefined,
+      release: async () => undefined,
     });
     fireEvent.click(within(await openMenuFor('ideas.md')).getByRole('menuitem', { name: 'Archive' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/couldn't be saved first, so nothing was moved/);
