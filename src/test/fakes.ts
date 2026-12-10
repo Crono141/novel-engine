@@ -248,6 +248,7 @@ export function makeFakeFs(
     pitchDraftBase: '/fake/userdata/pitch-drafts',
     recentFiles: [] as RecentFile[],
     getBooksPath: () => '/fake/books',
+    getAbsolutePath: (slug: string, relativePath: string) => path.posix.join('/fake/books', slug, relativePath),
     getActiveBookSlug: async () => fake.activeBookSlug,
     setActiveBook: async (slug: string) => {
       fake.activeBookSlug = slug;

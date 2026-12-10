@@ -122,6 +122,17 @@ Verity writes chapters sequentially. If she stopped:
 3. Ask Verity explicitly: "Continue writing — write chapter N next"
 4. If the scene outline is incomplete, that can block Verity — ask her to check it first
 
+**"Can I go back to the pitch or the scaffold later?" / "I'm stuck on the middle of my book"**
+Not by reopening those chats. Once **Story Pitch** and **Story Scaffold** are confirmed, their chats become read-only. Don't use **Revert** for this either: reverting Story Pitch un-confirms every step after it, including First Draft.
+
+Use **Plan the story** instead:
+1. In the Workspace, click **Plan the story** in the phase header (next to the other quick actions), or press **Ctrl+K** and choose **Plan the story with Spark**.
+2. A fresh Spark chat opens for this book. Spark has read the pitch, the story bible, the scene outline, your chapter notes and the chapters written so far.
+3. Talk through the big picture: the middle, the midpoint, which threads to pay off or cut. Ask Spark for two or three directions with their trade-offs.
+4. When you agree on a direction, Spark offers to save it to `source/story-plan.md` and/or to update the **unwritten** part of the scene outline. It shows you the change first and only saves after you say yes. Verity reads the story plan before she writes the next chapter.
+
+Planning never changes the pitch, your written chapters or the pipeline. Nothing gets marked done or undone. You can open as many planning sessions as you like. To reopen an earlier one, use the conversation menu at the top of the Workspace chat, under **Planning sessions**.
+
 **"How do I use the revision queue?"**
 1. Open **Build** view in the sidebar
 2. Click the **Revision Queue** tab

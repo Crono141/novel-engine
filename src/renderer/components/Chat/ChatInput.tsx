@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CreativeAgentName } from '@domain/types';
+import type { QuickAction } from '@domain/constants';
 import { QuickActions } from './QuickActions';
 import { ThinkingBudgetSlider } from './ThinkingBudgetSlider';
 import { Tooltip } from '../common/Tooltip';
@@ -10,6 +11,10 @@ type ChatInputProps = {
   lockedAgentName?: string | null;
   /** The current agent for quick-action prompts. */
   agentName?: CreativeAgentName | null;
+  /** Replaces the agent's built-in quick actions (e.g. in a planning session). */
+  quickActions?: QuickAction[];
+  /** Placeholder for the message box (ignored while read-only). */
+  placeholder?: string;
   /** When true, the conversation belongs to a completed phase — shown read-only. */
   readOnly?: boolean;
   /** Current thinking budget value (controlled by parent). */
@@ -67,7 +72,7 @@ function ThinkingChip({
   );
 }
 
-export function ChatInput({ onSend, disabled, lockedAgentName, agentName, readOnly = false, thinkingBudget, defaultThinkingBudget, onThinkingBudgetChange, compact = false }: ChatInputProps): React.ReactElement {
+export function ChatInput({ onSend, disabled, lockedAgentName, agentName, quickActions, placeholder, readOnly = false, thinkingBudget, defaultThinkingBudget, onThinkingBudgetChange, compact = false }: ChatInputProps): React.ReactElement {
   const [value, setValue] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -137,6 +142,7 @@ export function ChatInput({ onSend, disabled, lockedAgentName, agentName, readOn
           {showQuickActions && (
             <QuickActions
               agentName={agentName}
+              actions={quickActions}
               onSelect={handleQuickAction}
               disabled={disabled}
               compact
@@ -156,6 +162,7 @@ export function ChatInput({ onSend, disabled, lockedAgentName, agentName, readOn
         {!compact && showQuickActions && (
           <QuickActions
             agentName={agentName}
+            actions={quickActions}
             onSelect={handleQuickAction}
             disabled={disabled}
           />
@@ -168,6 +175,8 @@ export function ChatInput({ onSend, disabled, lockedAgentName, agentName, readOn
           placeholder={
             readOnly
               ? 'This phase is complete — conversation is read-only'
+              : placeholder
+              ? placeholder
               : lockedAgentName
               ? `Message ${lockedAgentName}...`
               : 'Type a message...'

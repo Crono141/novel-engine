@@ -1,7 +1,7 @@
 import { access, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { bootstrap, ensureAgents, ensureUserGuide, needsBootstrap } from './bootstrap';
+import { SHIPPED_VERSIONS_FILE, bootstrap, ensureAgents, ensureUserGuide, hashAgentContent, needsBootstrap } from './bootstrap';
 import { cleanupTempDirs, makeTempDir } from '../test/tempDir';
 
 let userDataPath: string;
@@ -123,6 +123,104 @@ describe('ensureAgents', () => {
 
     expect(warn).toHaveBeenCalledWith('[bootstrap] Agent source directory not found:', expect.stringContaining('no-such-dir'));
     expect(await readdir(agentsDir)).toEqual([]); // dir created, nothing copied
+  });
+});
+
+describe('ensureAgents — updating existing installs', () => {
+  const agentsDir = () => path.join(userDataPath, 'custom-agents');
+
+  async function install(name: string, content: string): Promise<void> {
+    await mkdir(agentsDir(), { recursive: true });
+    await writeFile(path.join(agentsDir(), name), content, 'utf-8');
+  }
+
+  async function ship(versions: Record<string, string[]>): Promise<void> {
+    const hashed = Object.fromEntries(
+      Object.entries(versions).map(([name, contents]) => [name, contents.map(hashAgentContent)]),
+    );
+    await writeFile(path.join(agentsSourceDir, SHIPPED_VERSIONS_FILE), JSON.stringify(hashed), 'utf-8');
+  }
+
+  const installed = (name: string) => readFile(path.join(agentsDir(), name), 'utf-8');
+
+  it('replaces an untouched earlier default with the new bundled prompt', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    await install('SPARK.md', 'spark v1');
+    await ship({ 'spark.md': ['spark v1', 'spark prompt'] });
+
+    await ensureAgents(agentsDir(), agentsSourceDir);
+
+    expect(await installed('SPARK.md')).toBe('spark prompt');
+    expect(log).toHaveBeenCalledWith('[bootstrap] Updated agent prompt SPARK.md to the new default.');
+  });
+
+  it('recognises an earlier default saved with Windows line endings', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    await install('SPARK.md', 'line one\r\nline two');
+    await ship({ 'spark.md': ['line one\nline two'] });
+
+    await ensureAgents(agentsDir(), agentsSourceDir);
+
+    expect(await installed('SPARK.md')).toBe('spark prompt');
+  });
+
+  it('keeps a prompt the user edited', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    await install('SPARK.md', 'my own spark');
+    await ship({ 'spark.md': ['spark v1', 'spark prompt'] });
+
+    await ensureAgents(agentsDir(), agentsSourceDir);
+
+    expect(await installed('SPARK.md')).toBe('my own spark');
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('Keeping customised agent prompt SPARK.md'));
+  });
+
+  it('copies new prompts in and leaves current ones as they are', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    await writeFile(path.join(agentsSourceDir, 'STORY-PLANNING.md'), 'planning prompt', 'utf-8');
+    await install('SPARK.md', 'spark prompt');
+    await ship({ 'spark.md': ['spark prompt'] });
+
+    await ensureAgents(agentsDir(), agentsSourceDir);
+
+    expect(await installed('STORY-PLANNING.md')).toBe('planning prompt');
+    expect(await installed('SPARK.md')).toBe('spark prompt');
+    expect(log).not.toHaveBeenCalled();
+    expect(await readdir(agentsDir())).not.toContain(SHIPPED_VERSIONS_FILE);
+  });
+
+  it('never replaces existing prompts when the version list is missing or malformed', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await install('SPARK.md', 'spark v1');
+
+    await ensureAgents(agentsDir(), agentsSourceDir); // missing
+    expect(await installed('SPARK.md')).toBe('spark v1');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Could not read shipped-versions.json'), expect.anything());
+
+    await writeFile(path.join(agentsSourceDir, SHIPPED_VERSIONS_FILE), '["not", "an", "object"]', 'utf-8');
+    await ensureAgents(agentsDir(), agentsSourceDir); // malformed
+    expect(await installed('SPARK.md')).toBe('spark v1');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('is not an object'));
+
+    await writeFile(path.join(agentsSourceDir, SHIPPED_VERSIONS_FILE), '{"spark.md": "not-a-list"}', 'utf-8');
+    await ensureAgents(agentsDir(), agentsSourceDir); // wrong value type
+    expect(await installed('SPARK.md')).toBe('spark v1');
+  });
+});
+
+describe('agents/shipped-versions.json (the bundled list)', () => {
+  it('contains the current version of every bundled prompt — run scripts/agent-shipped-versions.mjs after editing agents/', async () => {
+    const repoAgents = path.resolve(process.cwd(), 'agents');
+    const shipped = JSON.parse(
+      await readFile(path.join(repoAgents, SHIPPED_VERSIONS_FILE), 'utf-8'),
+    ) as Record<string, string[]>;
+    const prompts = (await readdir(repoAgents)).filter((f) => f.toLowerCase().endsWith('.md'));
+
+    expect(prompts.length).toBeGreaterThan(10);
+    for (const name of prompts) {
+      const current = hashAgentContent(await readFile(path.join(repoAgents, name), 'utf-8'));
+      expect(shipped[name.toLowerCase()], `${name} is missing from ${SHIPPED_VERSIONS_FILE}`).toContain(current);
+    }
   });
 });
 

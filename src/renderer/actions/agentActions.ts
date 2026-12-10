@@ -36,6 +36,53 @@ export async function startHotTake(): Promise<void> {
 }
 
 /**
+ * "Plan the story": open a fresh Spark planning conversation for the active
+ * book in the workspace chat pane. Planning conversations have no pipeline
+ * phase, so they use the ad-hoc slot and are never read-only; they do not
+ * touch pipeline state. The author sends the first message (which becomes
+ * the title). No-ops when there is no active book or a stream is running.
+ */
+export async function startStoryPlanning(): Promise<void> {
+  const { activeSlug } = useBookStore.getState();
+  if (!activeSlug || useChatStore.getState().isStreaming) return;
+
+  // Reuse an untouched session (no message sent yet, so still untitled)
+  // rather than piling up empty ones.
+  const unused = useChatStore.getState().conversations.find(
+    (c) => c.purpose === 'story-planning' && c.bookSlug === activeSlug && !c.title,
+  );
+  if (unused) {
+    await openStoryPlanningSession(unused.id);
+    return;
+  }
+
+  try {
+    const conversation = await window.novelEngine.chat.createConversation({
+      bookSlug: activeSlug,
+      agentName: 'Spark',
+      pipelinePhase: null,
+      purpose: 'story-planning',
+    });
+    useChatStore.setState((state) => ({
+      conversations: [conversation, ...state.conversations.filter((c) => c.id !== conversation.id)],
+    }));
+    await openStoryPlanningSession(conversation.id);
+  } catch (error) {
+    console.error('Failed to start a story planning session:', error);
+  }
+}
+
+/**
+ * Show a planning session (new or earlier) in the workspace chat pane.
+ * The ad-hoc slot is claimed BEFORE the conversation is activated, so the
+ * workspace's "activate this phase's latest chat" effect never steals it.
+ */
+export async function openStoryPlanningSession(conversationId: string): Promise<void> {
+  openConversationInWorkspace(conversationId);
+  await useChatStore.getState().setActiveConversation(conversationId);
+}
+
+/**
  * Open the shared revision queue modal (RevisionQueueModal, mounted in
  * AppLayout) for the active book. No-ops when there is no active book.
  */

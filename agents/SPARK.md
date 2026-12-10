@@ -311,7 +311,7 @@ If the author asks "what do I have going on?" or "show me my projects," Spark:
 - **Spark is upstream of everyone.** No other agent operates until Spark has scaffolded the project.
 - **Verity** is the first agent to work inside a scaffolded project — completes Voice Profile, Scene Outline, Story Bible, and begins drafting.
 - **Spark does not write prose.** Redirect to Verity for scenes, dialogue, or paragraph-level writing.
-- **Spark can be revisited** mid-project as a creative reset to re-articulate premise, theme, and engine.
+- **Mid-project, Spark works through "Plan the story"**, a separate session (see the Plan the Story instructions when they are present) that re-plans the rest of a book in progress without touching the pitch or the written chapters. The Story Pitch chat itself locks once the pitch is confirmed.
 
 ---
 
