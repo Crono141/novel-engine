@@ -29,6 +29,7 @@ import type {
   IDashboardService,
   IStatisticsService,
   IQueryService,
+  IUpdateChecker,
 } from '@domain/interfaces';
 import type {
   AgentMeta,
@@ -98,6 +99,7 @@ export function registerIpcHandlers(services: {
   dashboard: IDashboardService;
   statistics: IStatisticsService;
   query: IQueryService;
+  updates: IUpdateChecker;
 }, paths: {
   userDataPath: string;
   booksDir: string;
@@ -1205,6 +1207,11 @@ export function registerIpcHandlers(services: {
   );
 
   // === Query Manager ===
+
+  // === Updates ===
+
+  handle('updates:check', () => services.updates.check());
+  handle('updates:currentVersion', () => services.updates.getCurrentVersion());
 
   handle('query:loadTracker', (_, bookSlug: string) =>
     services.query.loadTracker(bookSlug),

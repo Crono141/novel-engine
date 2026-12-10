@@ -8,6 +8,8 @@ import { ProviderSection } from './ProviderSection';
 import { useProviderStore } from '../../stores/providerStore';
 import { useTourStore } from '../../stores/tourStore';
 import { useViewStore } from '../../stores/viewStore';
+import { useUpdateStore } from '../../stores/updateStore';
+import { PROJECT_URL, RELEASES_URL } from '@domain/constants';
 
 function SectionDivider(): React.ReactElement {
   return <div className="border-b border-zinc-200 dark:border-zinc-800" />;
@@ -709,34 +711,75 @@ function AuthorProfileSection(): React.ReactElement {
 }
 
 function AboutSection(): React.ReactElement {
+  const { settings, update } = useSettingsStore();
+  const { result, checking, check } = useUpdateStore();
+  const [version, setVersion] = useState<string | null>(null);
+  const autoCheck = settings?.checkForUpdates ?? true;
+
+  useEffect(() => {
+    window.novelEngine.updates
+      .currentVersion()
+      .then(setVersion)
+      .catch((err: unknown) => console.error('Failed to read app version:', err));
+  }, []);
+
+  let status: React.ReactNode = null;
+  if (checking) status = 'Checking…';
+  else if (result?.error) status = `Couldn't check for updates: ${result.error}`;
+  else if (result?.updateAvailable) {
+    status = (
+      <>
+        Version {result.latestVersion} is available.{' '}
+        <button
+          onClick={() => void window.novelEngine.shell.openExternal(result.releaseUrl ?? RELEASES_URL)}
+          className="text-blue-600 underline dark:text-blue-400"
+        >
+          Download
+        </button>
+      </>
+    );
+  } else if (result) status = `You're up to date (v${result.currentVersion}).`;
+
   return (
     <section className="space-y-3">
       <SectionHeading>About</SectionHeading>
       <div className="space-y-2">
         <p className="text-sm text-zinc-700 dark:text-zinc-300">
-          <span className="font-medium">Novel Engine</span> v0.1.0
+          <span className="font-medium">Novel Engine</span> {version ? `v${version}` : ''} — community fork
         </p>
         <HelpText>Powered by selectable AI backends: Claude CLI, Codex CLI, Ollama CLI, llama-server, and OpenAI-compatible providers.</HelpText>
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => void check()}
+            disabled={checking}
+            className="rounded-md border border-zinc-300 px-3 py-1 text-sm text-zinc-700 transition-colors hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-600 dark:text-zinc-300 dark:hover:bg-zinc-800"
+          >
+            Check for updates
+          </button>
+          {status && <span className="text-sm text-zinc-600 dark:text-zinc-400">{status}</span>}
+        </div>
+        <label className="flex cursor-pointer items-center gap-3">
+          <input
+            type="checkbox"
+            checked={autoCheck}
+            onChange={(e) => update({ checkForUpdates: e.target.checked })}
+            className="h-4 w-4 rounded border-zinc-300 dark:border-zinc-600 bg-zinc-100 dark:bg-zinc-800 text-blue-500 focus:ring-2 focus:ring-blue-500 focus:ring-offset-0"
+          />
+          <span className="text-sm text-zinc-700 dark:text-zinc-300">Check for updates when Novel Engine starts</span>
+        </label>
+        <HelpText>Asks GitHub whether a newer release has been published. Nothing about you or your writing is sent.</HelpText>
         <div className="flex gap-4">
           <button
-            onClick={() =>
-              window.novelEngine.shell.openExternal(
-                'https://github.com/novel-engine/novel-engine',
-              )
-            }
+            onClick={() => void window.novelEngine.shell.openExternal(PROJECT_URL)}
             className="text-sm text-blue-600 dark:text-blue-400 underline decoration-blue-600/30 dark:decoration-blue-400/30 transition-colors hover:text-blue-600 dark:hover:text-blue-300"
           >
             GitHub
           </button>
           <button
-            onClick={() =>
-              window.novelEngine.shell.openExternal(
-                'https://docs.anthropic.com/en/docs/claude-code',
-              )
-            }
+            onClick={() => void window.novelEngine.shell.openExternal(RELEASES_URL)}
             className="text-sm text-blue-600 dark:text-blue-400 underline decoration-blue-600/30 dark:decoration-blue-400/30 transition-colors hover:text-blue-600 dark:hover:text-blue-300"
           >
-            Claude Code Docs
+            Releases
           </button>
         </div>
       </div>

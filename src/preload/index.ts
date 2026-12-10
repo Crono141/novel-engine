@@ -26,6 +26,7 @@ import type {
   QueryStatus,
   QueryTarget,
   QueryTracker,
+  UpdateCheckResult,
   QueryLetter,
   QueryResearchResult,
   QueryFieldFillResult,
@@ -501,6 +502,12 @@ const api = {
       ipcRenderer.invoke('helper:abort', conversationId),
     reset: (): Promise<void> =>
       ipcRenderer.invoke('helper:reset'),
+  },
+
+  // Updates — the fork's GitHub releases
+  updates: {
+    check: (): Promise<UpdateCheckResult> => ipcRenderer.invoke('updates:check'),
+    currentVersion: (): Promise<string> => ipcRenderer.invoke('updates:currentVersion'),
   },
 
   // Query Manager

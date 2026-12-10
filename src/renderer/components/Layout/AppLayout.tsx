@@ -19,6 +19,7 @@ import { StatisticsView } from '../Statistics/StatisticsView';
 import { ChatModal } from '../Chat/ChatModal';
 import { CliActivityListener } from '../CliActivity/CliActivityPanel';
 import { StatusBar } from '../StatusBar/StatusBar';
+import { UpdateNotice } from './UpdateNotice';
 import { ActivityDrawer } from '../StatusBar/ActivityDrawer';
 import { GuidedTourOverlay } from '../common/GuidedTourOverlay';
 import { HelperPanel } from '../Helper/HelperPanel';
@@ -219,6 +220,7 @@ export function AppLayout(): React.ReactElement {
   return (
     <div className="flex h-screen w-screen flex-col bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
       <TitleBar />
+      <UpdateNotice />
       <StreamManager />
       <BookDataManager />
       <div className="flex min-h-0 flex-1 overflow-hidden">
