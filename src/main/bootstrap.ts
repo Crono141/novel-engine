@@ -1,8 +1,47 @@
-import { mkdir, readdir, copyFile, writeFile, access, rename, stat } from 'node:fs/promises';
+import { mkdir, readdir, copyFile, readFile, writeFile, access, rename, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 
 const INITIALIZED_FLAG = '.initialized';
+
+/**
+ * Bundled alongside the agent prompts: lower-case file name -> SHA-256 of
+ * every version of that prompt ever shipped. Regenerate with
+ * `node scripts/agent-shipped-versions.mjs` after editing anything in agents/.
+ */
+export const SHIPPED_VERSIONS_FILE = 'shipped-versions.json';
+
+type ShippedVersions = Record<string, string[]>;
+
+/** SHA-256 of an agent prompt, with CRLF normalized so checkouts on Windows hash the same. */
+export function hashAgentContent(content: string): string {
+  return createHash('sha256').update(content.replace(/\r\n/g, '\n'), 'utf8').digest('hex');
+}
+
+async function loadShippedVersions(agentsSourceDir: string): Promise<ShippedVersions | null> {
+  const file = path.join(agentsSourceDir, SHIPPED_VERSIONS_FILE);
+  try {
+    const parsed: unknown = JSON.parse(await readFile(file, 'utf-8'));
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      console.warn(`[bootstrap] ${SHIPPED_VERSIONS_FILE} is not an object; agent prompts will not be updated.`);
+      return null;
+    }
+    const result: ShippedVersions = {};
+    for (const [name, hashes] of Object.entries(parsed as Record<string, unknown>)) {
+      if (Array.isArray(hashes)) {
+        result[name.toLowerCase()] = hashes.filter((h): h is string => typeof h === 'string');
+      }
+    }
+    return result;
+  } catch (err: unknown) {
+    console.warn(
+      `[bootstrap] Could not read ${SHIPPED_VERSIONS_FILE}; existing agent prompts will not be updated:`,
+      err instanceof Error ? err.message : err,
+    );
+    return null;
+  }
+}
 
 const AUTHOR_PROFILE_TEMPLATE = `# Author Profile
 
@@ -25,10 +64,17 @@ export async function needsBootstrap(userDataPath: string): Promise<boolean> {
 }
 
 /**
- * Copy any missing agent `.md` files from `agentsSourceDir` into the user's
- * `custom-agents/` directory. Runs on every startup — idempotent and
- * non-destructive (COPYFILE_EXCL ensures user customisations are never
- * overwritten).
+ * Bring the user's `custom-agents/` directory up to date with the bundled
+ * agent `.md` files in `agentsSourceDir`. Runs on every startup, idempotent.
+ *
+ * - A missing file is copied in (new prompts reach existing installs).
+ * - An existing file that is byte-for-byte a version the app once shipped
+ *   (per `shipped-versions.json`) is an untouched default, so it is replaced
+ *   with the current bundled version (edited prompts reach existing installs).
+ * - Any other existing file was edited by the user and is left alone.
+ *
+ * Without a readable `shipped-versions.json`, existing files are never
+ * replaced (the old behaviour).
  *
  * This is intentionally separate from the one-time bootstrap so that users
  * who ran the app before the source directory was properly populated can
@@ -68,20 +114,34 @@ export async function ensureAgents(agentsDir: string, agentsSourceDir: string): 
   const SKIP_FILES = new Set(['VERITY-LEGACY.md']);
 
   const mdFiles = entries.filter((f) => (f.endsWith('.md') || f.endsWith('.MD')) && !SKIP_FILES.has(f));
+  const shipped = await loadShippedVersions(agentsSourceDir);
 
   await Promise.all(
     mdFiles.map(async (filename) => {
       const src = path.join(agentsSourceDir, filename);
       const dest = path.join(agentsDir, filename);
       try {
-        // COPYFILE_EXCL: silently skip files the user already has (preserves customisations).
+        // COPYFILE_EXCL: only copies when the user does not have the file yet.
         await copyFile(src, dest, fsConstants.COPYFILE_EXCL);
+        return;
       } catch (err: unknown) {
-        if (err instanceof Error && 'code' in err && (err as NodeJS.ErrnoException).code === 'EEXIST') {
-          return; // User already has this file — leave it alone.
+        if (!(err instanceof Error && 'code' in err && (err as NodeJS.ErrnoException).code === 'EEXIST')) {
+          throw err;
         }
-        throw err;
       }
+
+      // The user already has this file. Replace it only if it is an untouched
+      // earlier default; anything else is a customisation and stays.
+      if (!shipped) return;
+      const [installed, bundled] = await Promise.all([readFile(dest, 'utf-8'), readFile(src, 'utf-8')]);
+      const installedHash = hashAgentContent(installed);
+      if (installedHash === hashAgentContent(bundled)) return; // already current
+      if (!(shipped[filename.toLowerCase()] ?? []).includes(installedHash)) {
+        console.log(`[bootstrap] Keeping customised agent prompt ${filename} (not updated to the new default).`);
+        return;
+      }
+      await copyFile(src, dest);
+      console.log(`[bootstrap] Updated agent prompt ${filename} to the new default.`);
     }),
   );
 }

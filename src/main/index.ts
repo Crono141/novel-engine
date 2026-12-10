@@ -500,7 +500,8 @@ async function initializeApp(): Promise<void> {
 
   // 1b. Always ensure agent files are present — recovers installations where
   //     bootstrap ran before the source directory was correctly populated.
-  //     Idempotent: COPYFILE_EXCL never overwrites user customisations.
+  //     Also refreshes prompts the user never edited to the new bundled
+  //     defaults (see shipped-versions.json); edited prompts are left alone.
   await ensureAgents(path.join(userDataPath, 'custom-agents'), agentsSourceDir);
 
   // 1c. Copy user guide for the Helper agent (always overwrite to keep current)
