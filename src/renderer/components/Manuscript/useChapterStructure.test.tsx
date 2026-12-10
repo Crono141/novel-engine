@@ -86,7 +86,7 @@ describe('useChapterStructure', () => {
     expect(bridge.motifLedger.load).toHaveBeenCalledWith('book');
     expect(useFileChangeStore.getState().revision).toBe(1);
     expect(hook.current.notice).toEqual({
-      text: 'Chapters reordered The outline may still use the old chapter numbers.',
+      text: 'Chapters reordered. The outline may still use the old chapter numbers.',
       tone: 'info',
       action: 'undo',
     });
@@ -122,7 +122,7 @@ describe('useChapterStructure', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { result: hook } = renderHook(() => useChapterStructure('book'));
     await act(() => hook.current.rename('02-a', 'X'));
-    expect(hook.current.notice?.text).toBe("Chapter renamed Couldn't update chapter names in the motif ledger.");
+    expect(hook.current.notice?.text).toBe("Chapter renamed. Couldn't update chapter names in the motif ledger.");
     await act(() => hook.current.archive('02-a'));
     expect(hook.current.notice).toEqual({ text: 'An agent is working on this book right now.', tone: 'error', action: null });
     act(() => hook.current.dismissNotice());

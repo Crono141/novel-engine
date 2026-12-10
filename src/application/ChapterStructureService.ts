@@ -570,7 +570,8 @@ export class ChapterStructureService implements IChapterStructureService {
       phase: 1,
       moves: moves.map((m, i) => ({
         from: m.from,
-        temp: `${RESTRUCTURE_TEMP_PREFIX}${stamp}-${++this.tempCounter}-${i}-${m.to}`,
+        // Named after the chapter it holds, so someone looking at the disk can tell.
+        temp: `${RESTRUCTURE_TEMP_PREFIX}${stamp}-${++this.tempCounter}-${i}-${m.from}`,
         to: m.to,
         at: 'from',
       })),

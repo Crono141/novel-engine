@@ -146,10 +146,12 @@ export function useChapterStructure(
           return;
         }
         apply(result);
-        const hint = kind === 'change' && /reordered|inserted/i.test(result.label) ? ` ${OUTLINE_NUMBERS_HINT}` : '';
-        const extra = `${hint}${result.warnings.length > 0 ? ` ${result.warnings.join(' ')}` : ''}`;
+        const extras = [
+          ...(kind === 'change' && /reordered|inserted/i.test(result.label) ? [OUTLINE_NUMBERS_HINT] : []),
+          ...result.warnings,
+        ];
         setNotice({
-          text: `${result.label}${extra}`,
+          text: extras.length > 0 ? `${result.label}. ${extras.join(' ')}` : result.label,
           tone: 'info',
           action: kind === 'undo' ? (result.canRedo ? 'redo' : null) : result.canUndo ? 'undo' : null,
         });
