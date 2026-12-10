@@ -30,6 +30,8 @@ function fakeProseView(heights: number[], scrollTop: number) {
     root.appendChild(el);
   });
   scroller.getBoundingClientRect = () => ({ top: 0 } as DOMRect);
+  Object.defineProperty(scroller, 'clientWidth', { value: 600 });
+  Object.defineProperty(scroller, 'clientHeight', { value: 400 });
   scroller.scrollTop = scrollTop;
   return view;
 }

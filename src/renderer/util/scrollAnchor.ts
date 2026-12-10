@@ -165,6 +165,9 @@ export function applyScrollAnchor(view: HTMLElement | null, anchor: ScrollAnchor
     return true;
   }
 
+  // Not laid out yet (first frame after a switch): measuring now would be wrong.
+  if (scroller.clientWidth === 0 || scroller.clientHeight === 0) return false;
+
   if (scroller instanceof HTMLTextAreaElement) {
     if (!scroller.value) return false;
     const starts = markdownBlockStartLines(scroller.value);
@@ -181,6 +184,7 @@ export function applyScrollAnchor(view: HTMLElement | null, anchor: ScrollAnchor
   const blocks = proseBlocks(view);
   if (blocks.length === 0) return false;
   const el = blocks[targetBlock(anchor, blocks.length)];
+  if (el.getBoundingClientRect().height === 0) return false;
   const rect = el.getBoundingClientRect();
   scroller.scrollTop += rect.top - scroller.getBoundingClientRect().top + anchor.fraction * rect.height;
   return true;
