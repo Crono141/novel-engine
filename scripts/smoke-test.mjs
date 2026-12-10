@@ -156,7 +156,14 @@ try {
   stopApp();
 }
 const appOutput = readFileSync(logPath, 'utf-8');
-if (!flag('keep')) rmSync(profileDir, { recursive: true, force: true });
+if (!flag('keep')) {
+  // Windows can hold files in the profile for a moment after the app exits.
+  try {
+    rmSync(profileDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+  } catch (err) {
+    console.warn(`(could not remove the temporary profile ${profileDir}: ${err instanceof Error ? err.message : err})`);
+  }
+}
 
 console.log(`Novel Engine smoke test: ${app}${useWine ? ' (Wine)' : ''}`);
 for (const line of results) console.log(`  ${line}`);

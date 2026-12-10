@@ -12,6 +12,10 @@ on:
         description: 'Create a draft GitHub release (otherwise build and test only)'
         type: boolean
         default: false
+      include_macos:
+        description: 'Also build macOS (unsigned; held by default — runner capacity is unreliable)'
+        type: boolean
+        default: false
 
 # Cancel any in-progress runs for the same ref
 concurrency:
@@ -47,16 +51,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-latest, target: linux-x64 }
-          - { os: ubuntu-24.04-arm, target: linux-arm64 }
-          - { os: windows-latest, target: win32-x64 }
-          - { os: macos-latest, target: darwin-arm64 }
+        # macOS is held unless requested (workflow_dispatch include_macos).
+        include: ${{ fromJSON(inputs.include_macos && '[{"os":"ubuntu-latest","target":"linux-x64"},{"os":"ubuntu-24.04-arm","target":"linux-arm64"},{"os":"windows-latest","target":"win32-x64"},{"os":"macos-latest","target":"darwin-arm64"}]' || '[{"os":"ubuntu-latest","target":"linux-x64"},{"os":"ubuntu-24.04-arm","target":"linux-arm64"},{"os":"windows-latest","target":"win32-x64"}]') }}
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -112,15 +113,15 @@ jobs:
           APP=$(ls -d out/*-darwin-arm64/*.app/Contents/MacOS/* | head -1)
           node scripts/smoke-test.mjs --app "$APP"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: installers-${{ matrix.target }}
           path: dist-installers/*
           if-no-files-found: error
 
   # ── Create a draft GitHub Release ──────────────────────────────
-  # Runs even if a platform failed or never got a runner (macOS capacity is
-  # often short); the Linux and Windows installers are required below.
+  # Runs even if a platform failed or never got a runner (macOS is held by
+  # default anyway); the Linux and Windows installers are required below.
   release:
     needs: [resolve-version, build]
     if: always() && needs.resolve-version.result == 'success' && (github.event_name == 'push' || inputs.publish)
@@ -128,7 +129,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Create the tag if it doesn't exist (workflow_dispatch case)
       - name: Ensure tag exists
@@ -139,7 +140,7 @@ jobs:
             git push origin "$TAG"
           fi
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: all-artifacts/
 
@@ -162,7 +163,7 @@ jobs:
           ls -la
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.resolve-version.outputs.tag }}
           name: Novel Engine ${{ needs.resolve-version.outputs.tag }}
