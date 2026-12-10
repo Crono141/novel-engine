@@ -278,10 +278,19 @@ export function ManuscriptView(): React.ReactElement {
   }, []);
 
   /** Switching Editor ⇄ RAW carries unsaved work across (saved first, like leaving the editor). */
+  /** "Chapter 3" above the text, in the Reader and the Editor alike. */
+  const chapterLabel =
+    selectedChapter?.kind === 'body' ? (
+      <div className="mx-auto mb-3 max-w-[68ch] font-ne-ui text-[13px] font-semibold uppercase tracking-[0.1em] text-ne-brass">
+        Chapter {selectedChapter.number}
+      </div>
+    ) : null;
+
   const handleModeChange = async (next: Mode): Promise<void> => {
     if (next === mode) return;
     const place = captureScrollAnchor(viewRef.current);
     if (editing && next !== 'reader') await editorRef.current?.prepareModeSwitch();
+    if (editing && next === 'reader') await editorRef.current?.hideRibbon();
     setMode(next);
     restoreScrollAnchor(() => viewRef.current, place);
   };
@@ -483,11 +492,7 @@ export function ManuscriptView(): React.ReactElement {
               <div className="pt-8 text-center text-sm text-ne-ink-faint">Loading…</div>
             ) : (
               <>
-                {selectedChapter?.kind === 'body' && (
-                  <div className="mx-auto mb-3 max-w-[68ch] font-ne-ui text-[13px] font-semibold uppercase tracking-[0.1em] text-ne-brass">
-                    Chapter {selectedChapter.number}
-                  </div>
-                )}
+                {chapterLabel}
                 <ProseViewer content={chapterFile.content} wide />
               </>
             )}
@@ -519,9 +524,18 @@ export function ManuscriptView(): React.ReactElement {
               mode={mode === 'raw' ? 'raw' : 'editor'}
               chapterTitle={selectedChapter?.title ?? selectedSlug ?? ''}
               onPathChange={handleEditorPathChange}
+              leading={fileOverride ? undefined : chapterLabel}
               onClose={() => {
-                setFileOverride(null);
+                // Close slides the ribbon away first (in the editor); keep the
+                // place when it's the chapter itself that was open.
+                if (fileOverride) {
+                  setFileOverride(null);
+                  setMode('reader');
+                  return;
+                }
+                const place = captureScrollAnchor(viewRef.current);
                 setMode('reader');
+                restoreScrollAnchor(() => viewRef.current, place);
               }}
             />
           ) : (

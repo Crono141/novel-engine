@@ -1,9 +1,10 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { renderMarkdown } from '../../util/renderMarkdown';
 import { useBookStore } from '../../stores/bookStore';
 import { useUnsavedTextStore } from '../../stores/unsavedTextStore';
 import { VersionHistoryPanel } from './VersionHistoryPanel';
 import type { EditorApi } from '../Editor/WysiwygEditor';
+import { RibbonHeader, type RibbonHost } from '../Editor/ribbon';
 
 type FileEditorProps = {
   filePath: string;
@@ -22,7 +23,7 @@ type FileEditorProps = {
   baseContent?: string;
   /** After reverting to an older version from the history panel (the new file content). */
   onReverted?: (content: string) => void;
-};
+} & RibbonHost;
 
 function countWords(text: string): number {
   return text.split(/\s+/).filter((w) => w.length > 0).length;
@@ -37,7 +38,10 @@ export function FileEditor({
   onApi,
   baseContent,
   onReverted,
+  ribbonSlot,
+  topInset = 0,
 }: FileEditorProps): React.ReactElement {
+  const host: RibbonHost = { ribbonSlot };
   const { activeSlug } = useBookStore();
   /** The book this editor opened in (a book switch unmounts it after activeSlug has already changed). */
   const bookAtMountRef = useRef(activeSlug);
@@ -159,9 +163,19 @@ export function FileEditor({
   const wordCount = countWords(content);
   const previewHtml = showPreview ? renderMarkdown(content) : '';
 
+  // The text stays put while the ribbon above it changes height.
+  const insetRef = useRef(0);
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    const delta = topInset - insetRef.current;
+    insetRef.current = topInset;
+    if (el && delta !== 0) el.scrollTop += delta;
+  }, [topInset]);
+
   return (
     <div className="flex h-full flex-col">
       {/* Toolbar */}
+      <RibbonHeader host={host}>
       <div className="shrink-0 flex items-center justify-between border-b border-ne-line-soft px-6 py-2">
         <div className="flex items-center gap-2 text-sm text-ne-ink-dim">
           <span className="text-ne-ink font-medium">{fileName}</span>
@@ -228,6 +242,7 @@ export function FileEditor({
           </button>
         </div>
       </div>
+      </RibbonHeader>
 
       {/* Editor area + optional history panel */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
@@ -238,6 +253,8 @@ export function FileEditor({
             <div className={`flex-1 min-w-0 ${showPreview ? 'border-r border-ne-line-soft' : ''}`}>
               <textarea
                 data-scroll-root
+                data-scroll-inset={topInset}
+                style={{ paddingTop: 24 + topInset, scrollPaddingTop: topInset + 16 }}
                 ref={textareaRef}
                 value={content}
                 onChange={(e) => setContent(e.target.value)}
@@ -250,7 +267,7 @@ export function FileEditor({
 
             {/* Preview pane */}
             {showPreview && (
-              <div className="flex-1 min-w-0 overflow-y-auto p-6">
+              <div className="flex-1 min-w-0 overflow-y-auto p-6" style={{ paddingTop: 24 + topInset }}>
                 <div
                   className="prose max-w-none [--tw-prose-body:var(--ne-ink)] [--tw-prose-headings:var(--ne-ink)] [--tw-prose-bold:var(--ne-ink)] [--tw-prose-links:var(--ne-quill)] [--tw-prose-code:var(--ne-ink-dim)] [--tw-prose-quotes:var(--ne-ink-dim)] [--tw-prose-quote-borders:var(--ne-line)] [--tw-prose-counters:var(--ne-ink-dim)] [--tw-prose-bullets:var(--ne-ink-faint)] [--tw-prose-hr:var(--ne-line)] [--tw-prose-pre-bg:var(--ne-bg2)] [--tw-prose-pre-code:var(--ne-ink-dim)] [--tw-prose-th-borders:var(--ne-line)] [--tw-prose-td-borders:var(--ne-line-soft)]"
                   dangerouslySetInnerHTML={{ __html: previewHtml }}
@@ -262,7 +279,7 @@ export function FileEditor({
 
         {/* Version history panel */}
         {showHistory && activeSlug && (
-          <div className="w-1/2 border-l border-ne-line">
+          <div className="w-1/2 border-l border-ne-line" style={{ paddingTop: topInset }}>
             <VersionHistoryPanel
               bookSlug={activeSlug}
               filePath={filePath}

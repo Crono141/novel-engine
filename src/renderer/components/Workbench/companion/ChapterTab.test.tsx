@@ -378,4 +378,22 @@ describe('ChapterTab editing (the Manuscript editor, in the Workspace)', () => {
     });
     expect(useChapterSelectionStore.getState().held).toBeNull();
   });
+
+  it('puts the editor header in a ribbon over the text, and slides it away before showing the Reader again', async () => {
+    const files = fakeDisk({ [BURGER]: 'First paragraph here.' });
+    renderApp(<ChapterTab />, { stores: [seedBook()], bridge: { files } });
+    await screen.findByText('First paragraph here.');
+    fireEvent.click(screen.getByRole('button', { name: 'Editor' }));
+    await screen.findByLabelText('Chapter editor');
+    const ribbon = document.querySelector('[data-editor-ribbon]') as HTMLElement;
+    expect(ribbon).toContainElement(screen.getByRole('button', { name: 'Save' }));
+    expect(ribbon).toContainElement(screen.getByRole('button', { name: 'Close' }));
+    // The text's scroll area is not below the ribbon in the layout: the ribbon floats over it.
+    expect(ribbon.contains(document.querySelector('[data-scroll-root]'))).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reader' }));
+    await waitFor(() => expect(ribbon.className).toContain('ne-ribbon-out'));
+    expect(await screen.findByText('First paragraph here.')).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector('[data-editor-ribbon]')).toBeNull());
+  });
 });

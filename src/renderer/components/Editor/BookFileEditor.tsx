@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { normalizeBookPath } from '@domain/bookPaths';
 import { useEditingLocked } from '../../hooks/useAgentBusy';
 import { useFileChangeStore } from '../../stores/fileChangeStore';
@@ -32,7 +32,25 @@ export type BookFileEditorHandle = {
   /** Save unsaved work through the editor; throws if it couldn't. */
   save: () => Promise<void>;
   isDirty: () => boolean;
+  /** Slide the header ribbon away (before switching to the Reader); resolves when it's gone. */
+  hideRibbon: () => Promise<void>;
 };
+
+/** How long the header ribbon takes to slide in or out. */
+export const RIBBON_MS = 160;
+
+/**
+ * Where the text sits in each surface's Reader, so the editor's text lines up
+ * with it exactly (same margins, same line width — no jump when switching).
+ */
+export const SURFACE_LAYOUT: Record<EditorSurface, { padTop: number; padClass: string; widthClass: string }> = {
+  manuscript: { padTop: 48, padClass: 'px-10 pb-24', widthClass: 'max-w-[68ch]' },
+  workspace: { padTop: 24, padClass: 'px-8 pb-14', widthClass: 'max-w-[62ch]' },
+};
+
+function prefersReducedMotion(): boolean {
+  return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
 
 type Props = {
   /** Which surface this editor belongs to (one open editor per file across surfaces). */
@@ -45,6 +63,8 @@ type Props = {
   /** The file was moved/renamed (new path) or archived (null) from under the editor. */
   onPathChange: (next: string | null) => void;
   onClose: () => void;
+  /** Shown above the text in the Editor, as the Reader shows it (e.g. the "Chapter 3" label). */
+  leading?: React.ReactNode;
 };
 
 /**
@@ -62,11 +82,36 @@ type Props = {
  * - A file is open in only one editor at a time; elsewhere it says where.
  */
 export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function BookFileEditor(
-  { surface, bookSlug, filePath, mode, chapterTitle, onPathChange, onClose },
+  { surface, bookSlug, filePath, mode, chapterTitle, onPathChange, onClose, leading },
   ref,
 ) {
   const path = normalizeBookPath(filePath);
   const isTrackedDraft = isVerityDraft(path);
+
+  // ── Header ribbon: floats over the top of the text instead of pushing it
+  // down, so the text stays where the Reader had it. Editors portal their
+  // header rows into `ribbonSlot`; the text gets room above it (topInset).
+  const ribbonRef = useRef<HTMLDivElement>(null);
+  const [ribbonSlot, setRibbonSlot] = useState<HTMLDivElement | null>(null);
+  const [ribbonHeight, setRibbonHeight] = useState(0);
+  const [ribbonLeaving, setRibbonLeaving] = useState(false);
+  useLayoutEffect(() => {
+    const h = ribbonRef.current?.offsetHeight ?? 0;
+    if (h !== ribbonHeight) setRibbonHeight(h);
+  });
+  useEffect(() => {
+    const el = ribbonRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => setRibbonHeight(el.offsetHeight));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const hideRibbon = useCallback((): Promise<void> => {
+    if (prefersReducedMotion()) return Promise.resolve();
+    setRibbonLeaving(true);
+    return new Promise((resolve) => setTimeout(resolve, RIBBON_MS));
+  }, []);
+  const layout = SURFACE_LAYOUT[surface];
   const locked = useEditingLocked(bookSlug);
   const [showUserEdits, setShowUserEdits] = useState(false);
 
@@ -273,9 +318,14 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
         await editorApiRef.current?.save();
       },
       isDirty: () => editorApiRef.current?.isDirty() ?? false,
+      hideRibbon,
     }),
-    [locked, saveContent, contentKey, lastDiskContent],
+    [locked, saveContent, contentKey, lastDiskContent, hideRibbon],
   );
+
+  const closeWithRibbon = (): void => {
+    void hideRibbon().then(onClose);
+  };
 
   const reloadFromDisk = (): void => {
     setExternalChange(false);
@@ -305,7 +355,15 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
   }
 
   return (
-    <div data-editor-pane className="flex min-h-0 flex-1 flex-col">
+    <div data-editor-pane className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      {/* The ribbon: banners + the editor's own header rows, over the text. */}
+      <div
+        ref={ribbonRef}
+        data-editor-ribbon
+        className={`absolute inset-x-0 top-0 z-20 bg-ne-bg1 shadow-[0_6px_14px_-8px_rgba(0,0,0,0.45)] ${
+          ribbonLeaving ? 'ne-ribbon-out' : 'ne-ribbon-in'
+        }`}
+      >
       {(isTrackedDraft || locked) && (
         <div className="flex shrink-0 items-center gap-2 border-b border-ne-spark/30 bg-ne-spark/10 px-6 py-2">
           {locked ? (
@@ -350,6 +408,8 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
           </button>
         </div>
       )}
+        <div ref={setRibbonSlot} />
+      </div>
       {content !== null ? (
         mode === 'editor' ? (
           <WysiwygEditor
@@ -360,8 +420,12 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
             disabled={locked}
             onSave={saveContent}
             onApi={setEditorApi}
-            onClose={onClose}
+            onClose={closeWithRibbon}
             onReverted={adoptRevertedVersion}
+            ribbonSlot={ribbonSlot}
+            topInset={ribbonHeight}
+            layout={layout}
+            leading={leading}
           />
         ) : (
           <FileEditor
@@ -372,8 +436,11 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
             disabled={locked}
             onSave={saveContent}
             onApi={setEditorApi}
-            onClose={onClose}
+            onClose={closeWithRibbon}
             onReverted={adoptRevertedVersion}
+            ribbonSlot={ribbonSlot}
+            topInset={ribbonHeight}
+            layout={layout}
           />
         )
       ) : (

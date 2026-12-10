@@ -115,6 +115,7 @@ export function ChapterTab(): React.ReactElement {
     if (next === mode) return;
     const place = captureScrollAnchor(viewRef.current);
     if (mode !== 'reader' && next !== 'reader') await editorRef.current?.prepareModeSwitch();
+    if (mode !== 'reader' && next === 'reader') await editorRef.current?.hideRibbon();
     setMode(next);
     restoreScrollAnchor(() => viewRef.current, place);
   };
@@ -269,7 +270,12 @@ export function ChapterTab(): React.ReactElement {
           mode={mode}
           chapterTitle={chapterLabel(selected)}
           onPathChange={handlePathChange}
-          onClose={() => setMode('reader')}
+          onClose={() => {
+            // The ribbon has already slid away (in the editor); keep the place.
+            const place = captureScrollAnchor(viewRef.current);
+            setMode('reader');
+            restoreScrollAnchor(() => viewRef.current, place);
+          }}
         />
       ) : (
         /* Typeset draft */

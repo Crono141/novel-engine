@@ -126,3 +126,12 @@
 ::highlight(chat-selection) {
   background-color: rgba(201, 162, 92, 0.32);
 }
+
+/* The editor's header ribbon slides down over the text, and back up before the Reader returns. */
+@keyframes ne-ribbon-in { from { transform: translateY(-100%); } to { transform: translateY(0); } }
+@keyframes ne-ribbon-out { from { transform: translateY(0); } to { transform: translateY(-100%); } }
+.ne-ribbon-in { animation: ne-ribbon-in 160ms ease-out; }
+.ne-ribbon-out { animation: ne-ribbon-out 160ms ease-in forwards; }
+@media (prefers-reduced-motion: reduce) {
+  .ne-ribbon-in, .ne-ribbon-out { animation: none; }
+}

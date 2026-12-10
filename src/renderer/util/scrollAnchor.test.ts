@@ -59,4 +59,14 @@ describe('captureScrollAnchor / applyScrollAnchor (prose views)', () => {
     expect(captureScrollAnchor(fakeProseView([100, 100], 0))).toEqual({ block: 0, blocks: 1, fraction: 0 });
     expect(applyScrollAnchor(fakeProseView([], 0), { block: 3, blocks: 5, fraction: 0.5 })).toBe(false);
   });
+
+  it("treats an editor's room for the header ribbon as its top, so the text lines up with the Reader's", () => {
+    const editor = fakeProseView([100, 100], 120);
+    const scroller = editor.querySelector('[data-scroll-root]') as HTMLElement;
+    scroller.dataset.scrollInset = '120';
+    expect(captureScrollAnchor(editor)).toEqual({ block: 0, blocks: 1, fraction: 0 }); // scrolled by just the ribbon: the top
+    scroller.scrollTop = 0;
+    applyScrollAnchor(editor, { block: 0, blocks: 1, fraction: 0 });
+    expect(scroller.scrollTop).toBe(120);
+  });
 });
