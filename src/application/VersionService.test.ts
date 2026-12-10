@@ -180,3 +180,39 @@ describe('pruning', () => {
     expect((await service.getHistory('book', 'a.md')).map((v) => v.id).length).toBe(2);
   });
 });
+
+describe('history follows moves', () => {
+  it('re-keys relative and absolute stored paths, including folder contents', async () => {
+    await service.snapshotContent('book', 'chapters/03-a/draft.md', 'draft', 'agent');
+    await service.snapshotContent('book', 'chapters/03-a/notes.md', 'notes', 'user');
+    await service.snapshotContent('book', '/fake/books/book/chapters/03-a/draft.md', 'abs', 'agent');
+    await service.snapshotContent('book', 'chapters/03-ab/draft.md', 'other', 'agent');
+
+    expect(await service.moveHistory('book', 'chapters/03-a', '_archive/chapters/03-a')).toBe(3);
+
+    expect(await service.getVersionCount('book', '_archive/chapters/03-a/draft.md')).toBe(1);
+    expect(await service.getVersionCount('book', '_archive/chapters/03-a/notes.md')).toBe(1);
+    expect(await service.getVersionCount('book', '/fake/books/book/_archive/chapters/03-a/draft.md')).toBe(1);
+    expect(await service.getVersionCount('book', 'chapters/03-ab/draft.md')).toBe(1);
+    expect(await service.moveHistory('book', 'x.md', 'x.md')).toBe(0);
+  });
+
+  it('deletes history for a path in both forms', async () => {
+    await service.snapshotContent('book', '_archive/a.md', 'a', 'user');
+    await service.snapshotContent('book', '/fake/books/book/_archive/a.md', 'a', 'user');
+    expect(await service.deleteHistory('book', '_archive/a.md')).toBe(2);
+  });
+
+  it('stores Windows-style relative keys with forward slashes, and moves legacy backslash rows too', async () => {
+    const v = await service.snapshotContent('book', 'chapters\\03-a\\notes.md', 'n', 'agent');
+    expect(v?.filePath).toBe('chapters/03-a/notes.md');
+    db.insertFileVersion({ bookSlug: 'book', filePath: 'chapters\\03-a\\draft.md', content: 'd', contentHash: 'h', byteSize: 1, source: 'agent' });
+    await service.moveHistory('book', 'chapters/03-a', 'chapters/04-a');
+    expect(await service.getVersionCount('book', 'chapters/04-a/notes.md')).toBe(1);
+    expect(await service.getVersionCount('book', 'chapters\\04-a\\draft.md')).toBe(1);
+  });
+
+  it('never versions the archive index', async () => {
+    expect(await service.snapshotContent('book', '_archive/.archive-index.json', '{}', 'agent')).toBeNull();
+  });
+});

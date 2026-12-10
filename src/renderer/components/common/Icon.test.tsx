@@ -7,6 +7,7 @@ const ALL_NAMES: IconName[] = [
   'statistics', 'settings', 'search', 'send', 'check',
   'chevronDown', 'chevronRight', 'chevronUp', 'plus', 'bulb',
   'play', 'eye', 'pencil', 'download', 'x', 'history', 'sparkles', 'mail',
+  'more', 'grip', 'archive', 'folder', 'copy', 'external', 'undo', 'arrowUp', 'arrowDown',
 ];
 
 describe('Icon', () => {

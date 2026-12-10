@@ -1,5 +1,6 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { BOOK_ARCHIVE_DIR } from '@domain/bookPaths';
 
 /** Result of an emulated Bash command. */
 export type BashResult = {
@@ -155,6 +156,7 @@ export class BashEmulator {
     const target = paths[0] ?? '.';
     const entries = await fs.readdir(this.resolvePath(target), { withFileTypes: true });
     const listing = entries
+      .filter((e) => e.name !== BOOK_ARCHIVE_DIR) // archived files are out of the agents' view
       .map((e) => (e.isDirectory() ? `${e.name}/` : e.name))
       .sort()
       .join('\n');
@@ -269,6 +271,7 @@ export class BashEmulator {
           truncated = true;
           return;
         }
+        if (entry.name === BOOK_ARCHIVE_DIR) continue; // archived files are out of the agents' view
         const rel = path.join(relDir, entry.name);
         const isDir = entry.isDirectory();
         const typeOk = !typeFilter || (typeFilter === 'd') === isDir;

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { structuredPatch } from 'diff';
 import type { IDatabaseService, IFileSystemService, IVersionService } from '@domain/interfaces';
+import { ARCHIVE_INDEX_PATH } from '@domain/bookPaths';
 import type {
   ChapterEditStatus,
   DiffHunk,
@@ -47,6 +48,9 @@ export class VersionService implements IVersionService {
     source: FileVersionSource,
   ): Promise<FileVersion | null> {
     if (!this.isVersionable(filePath)) return null;
+    // One key per file: book-relative paths always use '/', even when the
+    // file watcher reports Windows backslashes.
+    if (!this.isAbsolute(filePath)) filePath = filePath.replace(/\\/g, '/');
 
     const contentHash = this.hashContent(content);
     const byteSize = Buffer.byteLength(content, 'utf-8');
@@ -212,6 +216,44 @@ export class VersionService implements IVersionService {
     };
   }
 
+  async moveHistory(bookSlug: string, oldPath: string, newPath: string): Promise<number> {
+    if (oldPath === newPath) return 0;
+    // History is stored under the book-relative path, but some agent tools
+    // report absolute paths, and older Windows snapshots used backslashes —
+    // rewrite every stored form so nothing is orphaned.
+    let moved = 0;
+    for (const [from, to, sep] of this.keyForms(bookSlug, oldPath, newPath)) {
+      moved += this.db.renameFileVersionPaths(bookSlug, from, to, sep);
+    }
+    return moved;
+  }
+
+  async deleteHistory(bookSlug: string, filePath: string): Promise<number> {
+    let deleted = 0;
+    for (const [path, , sep] of this.keyForms(bookSlug, filePath, filePath)) {
+      deleted += this.db.deleteFileVersionsUnder(bookSlug, path, sep);
+    }
+    return deleted;
+  }
+
+  /** [old, new, separator] for each way a path may be stored (relative/absolute, `/` and `\\`). */
+  private keyForms(bookSlug: string, oldPath: string, newPath: string): [string, string, string][] {
+    const absOld = this.fs.getAbsolutePath(bookSlug, oldPath);
+    const absNew = this.fs.getAbsolutePath(bookSlug, newPath);
+    const forms: [string, string, string][] = [
+      [oldPath, newPath, '/'],
+      [oldPath.replace(/\//g, '\\'), newPath.replace(/\//g, '\\'), '\\'],
+      [absOld, absNew, this.separatorOf(absOld)],
+      [absOld.replace(/\\/g, '/'), absNew.replace(/\\/g, '/'), '/'],
+    ];
+    const seen = new Set<string>();
+    return forms.filter(([from]) => {
+      if (seen.has(from)) return false;
+      seen.add(from);
+      return true;
+    });
+  }
+
   async getChapterEditStatuses(bookSlug: string): Promise<ChapterEditStatus[]> {
     let entries;
     try {
@@ -310,8 +352,18 @@ export class VersionService implements IVersionService {
   // ── Private Helpers ───────────────────────────────────────────────
 
   private isVersionable(filePath: string): boolean {
+    if (filePath.replace(/\\/g, '/').endsWith(ARCHIVE_INDEX_PATH)) return false; // app bookkeeping, not writing
     const ext = filePath.slice(filePath.lastIndexOf('.'));
     return VERSIONABLE_EXTENSIONS.has(ext.toLowerCase());
+  }
+
+  private isAbsolute(p: string): boolean {
+    return p.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(p) || p.startsWith('\\\\');
+  }
+
+  /** Absolute paths use the OS separator; detect it from the path itself (Windows paths carry '\'). */
+  private separatorOf(absolutePath: string): string {
+    return absolutePath.includes('\\') && !absolutePath.includes('/') ? '\\' : '/';
   }
 
   private hashContent(content: string): string {

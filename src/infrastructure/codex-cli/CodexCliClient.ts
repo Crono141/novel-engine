@@ -15,6 +15,7 @@ import {
   CODEX_STREAM_RETRY_MAX,
 } from '@domain/constants';
 import { StreamSessionTracker } from '../claude-cli/StreamSessionTracker';
+import { BOOK_ARCHIVE_DIR } from '@domain/bookPaths';
 
 const execFileAsync = promisify(execFile);
 
@@ -26,7 +27,8 @@ const BATCH_FLUSH_INTERVAL_MS = 100;
 const BATCH_MAX_SIZE = 20;
 const CRITICAL_EVENT_TYPES = new Set(['done', 'error', 'callStart', 'filesChanged']);
 const WORKSPACE_SNAPSHOT_MAX_FILES = 5000;
-const WORKSPACE_SNAPSHOT_SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'out', '.vite']);
+// The book's _archive/ holds files the author set aside — agents ignore it.
+const WORKSPACE_SNAPSHOT_SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'out', '.vite', BOOK_ARCHIVE_DIR]);
 
 export class CodexCliClient implements IModelProvider {
   readonly providerId: ProviderId = CODEX_CLI_PROVIDER_ID;

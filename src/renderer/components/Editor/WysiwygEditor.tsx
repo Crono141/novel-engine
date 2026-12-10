@@ -8,11 +8,18 @@ import { VersionHistoryPanel } from '../Files/VersionHistoryPanel';
 import { editorExtensions } from '../../editor/editorExtensions';
 import { parseMarkdown, serializeMarkdown, SourceMap, type ParsedMarkdown } from '../../editor/markdownDoc';
 import { EditorToolbar } from './EditorToolbar';
+import { useUnsavedTextStore } from '../../stores/unsavedTextStore';
 
 /** Lets the Manuscript view carry unsaved work across an Editor ⇄ RAW switch. */
 export type EditorApi = {
   getMarkdown: () => string;
   isDirty: () => boolean;
+  /**
+   * Save unsaved work through the editor itself (clears its dirty flag).
+   * Resolves when there's nothing to save or the save succeeded; rejects when
+   * the work couldn't be saved (write failed, or the editor is read-only).
+   */
+  save: () => Promise<void>;
 };
 
 type WysiwygEditorProps = {
@@ -42,6 +49,12 @@ export function WysiwygEditor({
   onApi,
 }: WysiwygEditorProps): React.ReactElement {
   const { activeSlug } = useBookStore();
+  /**
+   * Where this editor's text belongs, captured when it opened: the book (a book
+   * switch unmounts it after activeSlug has already changed) and the file
+   * content the text is based on (updated on every successful save).
+   */
+  const originRef = useRef({ bookSlug: activeSlug, base: initialContent });
   const parsedRef = useRef<ParsedMarkdown>(parseMarkdown(initialContent));
   const sourceRef = useRef<SourceMap | null>(null);
   const docRef = useRef<PMNode | null>(null);
@@ -110,25 +123,41 @@ export function WysiwygEditor({
     editor?.setEditable(!disabled);
   }, [editor, disabled]);
 
+  const saveRef = useRef<() => Promise<boolean>>(async () => true);
+
   useEffect(() => {
-    onApi?.({ getMarkdown, isDirty: () => dirtyRef.current });
+    onApi?.({
+      getMarkdown,
+      isDirty: () => dirtyRef.current,
+      save: async () => {
+        if (!(await saveRef.current())) throw new Error(`Couldn't save your changes to ${filePath}.`);
+      },
+    });
     return () => onApi?.(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onApi, getMarkdown]);
 
-  const handleSave = useCallback(async () => {
-    if (disabled || !dirtyRef.current) return;
+  /** True when everything is saved (or nothing needed saving); false when unsaved work remains. */
+  const handleSave = useCallback(async (): Promise<boolean> => {
+    if (!dirtyRef.current) return true;
+    if (disabled) return false;
     setSaveStatus('saving');
     try {
-      await onSave(getMarkdown());
+      const markdown = getMarkdown();
+      await onSave(markdown);
+      originRef.current.base = markdown;
       setDirty(false);
       setSaveStatus('saved');
       if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
       saveTimeoutRef.current = setTimeout(() => setSaveStatus('idle'), 2000);
+      return true;
     } catch (err) {
       console.error('Failed to save file:', err);
       setSaveStatus('idle');
+      return false;
     }
   }, [disabled, getMarkdown, onSave]);
+  saveRef.current = handleSave;
 
   // Ctrl/Cmd+S
   useEffect(() => {
@@ -149,9 +178,18 @@ export function WysiwygEditor({
     () => () => {
       if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
       const { onSave: save, disabled: isDisabled, getMarkdown: markdown } = latest.current;
-      if (!isDisabled && dirtyRef.current) {
-        save(markdown()).catch((err: unknown) => console.error('Auto-save failed:', err));
+      if (!dirtyRef.current) return;
+      const text = markdown();
+      const { bookSlug, base } = originRef.current;
+      const keep = (): void => void useUnsavedTextStore.getState().keep(bookSlug, filePath, text, base);
+      if (isDisabled) {
+        keep(); // can't save while the book is locked — keep the text rather than lose it
+        return;
       }
+      save(text).catch((err: unknown) => {
+        console.error('Auto-save failed:', err);
+        keep();
+      });
     },
     [],
   );

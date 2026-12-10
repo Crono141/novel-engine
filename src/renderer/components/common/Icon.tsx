@@ -7,7 +7,8 @@ export type IconName =
   | 'logo' | 'library' | 'workspace' | 'manuscript' | 'exports'
   | 'statistics' | 'settings' | 'search' | 'send' | 'check'
   | 'chevronDown' | 'chevronRight' | 'chevronUp' | 'plus' | 'bulb'
-  | 'play' | 'eye' | 'pencil' | 'download' | 'x' | 'history' | 'sparkles' | 'mail';
+  | 'play' | 'eye' | 'pencil' | 'download' | 'x' | 'history' | 'sparkles' | 'mail'
+  | 'more' | 'grip' | 'archive' | 'folder' | 'copy' | 'external' | 'undo' | 'arrowUp' | 'arrowDown';
 
 const ICON_PATHS: Record<IconName, React.ReactElement> = {
   logo: (
@@ -99,6 +100,42 @@ const ICON_PATHS: Record<IconName, React.ReactElement> = {
       <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
     </>
   ),
+  more: (
+    <>
+      <circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none" />
+    </>
+  ),
+  grip: (
+    <>
+      <circle cx="9" cy="6" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="6" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="9" cy="12" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="12" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="9" cy="18" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="18" r="1.3" fill="currentColor" stroke="none" />
+    </>
+  ),
+  archive: (
+    <>
+      <rect x="2" y="3" width="20" height="5" rx="1" />
+      <path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4" />
+    </>
+  ),
+  folder: (
+    <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+  ),
+  copy: (
+    <>
+      <rect x="8" y="8" width="14" height="14" rx="2" />
+      <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+    </>
+  ),
+  external: <path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />,
+  undo: <path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />,
+  arrowUp: <path d="m5 12 7-7 7 7M12 19V5" />,
+  arrowDown: <path d="M12 5v14M19 12l-7 7-7-7" />,
 };
 
 type IconProps = {

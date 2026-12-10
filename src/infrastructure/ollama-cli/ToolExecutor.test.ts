@@ -126,8 +126,10 @@ describe('ToolExecutor dispatch + sandbox', () => {
     await fs.mkdir(path.join(tempDir, 'chapters'));
     await fs.writeFile(path.join(tempDir, 'about.json'), '{}', 'utf-8');
 
+    await fs.mkdir(path.join(tempDir, '_archive'));
+
     const result = await call('LS', { path: '.' });
-    expect(result.content).toBe('about.json\nchapters/');
+    expect(result.content).toBe('about.json\nchapters/'); // the archive folder stays hidden
   });
 
   it('Bash dispatches to the emulator with the sandbox applied', async () => {

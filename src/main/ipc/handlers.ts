@@ -1,4 +1,4 @@
-import { ipcMain, BrowserWindow, dialog, nativeTheme, shell } from 'electron';
+import { ipcMain, BrowserWindow, clipboard, dialog, nativeTheme, shell } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { randomUUID } from 'node:crypto';
 import * as fsPromises from 'node:fs/promises';
@@ -13,6 +13,8 @@ import type {
   IAgentService,
   IDatabaseService,
   IFileSystemService,
+  IFileOrganizerService,
+  IUnsavedTextService,
   IPipelineService,
   IBuildService,
   IRevisionQueueService,
@@ -100,6 +102,8 @@ export function registerIpcHandlers(services: {
   statistics: IStatisticsService;
   query: IQueryService;
   updates: IUpdateChecker;
+  fileOrganizer: IFileOrganizerService;
+  unsavedText: IUnsavedTextService;
 }, paths: {
   userDataPath: string;
   booksDir: string;
@@ -404,6 +408,61 @@ export function registerIpcHandlers(services: {
 
   handle('files:delete', (_, bookSlug: string, relativePath: string) =>
     services.fs.deletePath(bookSlug, relativePath),
+  );
+
+  handle('files:rename', (_, bookSlug: string, relativePath: string, newName: string) =>
+    services.fileOrganizer.rename(bookSlug, relativePath, newName),
+  );
+
+  handle('files:move', (_, bookSlug: string, relativePath: string, destFolder: string) =>
+    services.fileOrganizer.move(bookSlug, relativePath, destFolder),
+  );
+
+  handle('files:duplicate', (_, bookSlug: string, relativePath: string) =>
+    services.fileOrganizer.duplicate(bookSlug, relativePath),
+  );
+
+  handle('files:archive', (_, bookSlug: string, relativePath: string) =>
+    services.fileOrganizer.archive(bookSlug, relativePath),
+  );
+
+  handle('files:listArchive', (_, bookSlug: string) =>
+    services.fileOrganizer.listArchive(bookSlug),
+  );
+
+  handle('files:restore', (_, bookSlug: string, archivedPath: string) =>
+    services.fileOrganizer.restore(bookSlug, archivedPath),
+  );
+
+  handle('files:deleteArchived', (_, bookSlug: string, archivedPath: string) =>
+    services.fileOrganizer.deleteArchived(bookSlug, archivedPath),
+  );
+
+  // === Kept editor text (unsaved-text safety net) ===
+
+  handle('unsaved:list', () => services.unsavedText.list());
+
+  handle('unsaved:keep', (_, bookSlug: string, path: string, text: string, baseContent: string) =>
+    services.unsavedText.keep(bookSlug, path, text, baseContent),
+  );
+
+  handle('unsaved:discard', (_, id: string) => services.unsavedText.discard(id));
+
+  handle('unsaved:saveAgain', (_, id: string) => services.unsavedText.saveAgain(id));
+
+  handle('unsaved:saveAsCopy', (_, id: string) => services.unsavedText.saveAsCopy(id));
+
+  handle('unsaved:showInFolder', async (_, id: string) =>
+    shell.showItemInFolder(await services.unsavedText.recoveryFile(id)),
+  );
+
+  // getAbsolutePath confines the path to the book folder (throws on escape).
+  handle('files:showInFolder', (_, bookSlug: string, relativePath: string) =>
+    shell.showItemInFolder(services.fs.getAbsolutePath(bookSlug, relativePath)),
+  );
+
+  handle('files:copyPath', (_, bookSlug: string, relativePath: string) =>
+    clipboard.writeText(services.fs.getAbsolutePath(bookSlug, relativePath)),
   );
 
   // === Versions ===

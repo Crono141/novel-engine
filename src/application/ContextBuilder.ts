@@ -7,6 +7,7 @@ import type {
   MessageRole,
   ProjectManifest,
 } from '@domain/types';
+import { BOOK_ARCHIVE_DIR } from '@domain/bookPaths';
 import {
   AGENT_READ_GUIDANCE,
   AGENT_RESPONSE_BUFFER,
@@ -140,6 +141,10 @@ export class ContextBuilder {
         lines.push(`| \`${file.path}\` | ${file.wordCount.toLocaleString()} |`);
       }
     }
+    lines.push('');
+    lines.push(
+      `The \`${BOOK_ARCHIVE_DIR}/\` folder holds material the author has set aside. It is not part of the book: never read, edit, or cite anything inside it.`,
+    );
 
     return lines.join('\n');
   }

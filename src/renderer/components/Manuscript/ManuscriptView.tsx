@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { normalizeBookPath } from '@domain/bookPaths';
 import type { ManuscriptAssembly } from '@domain/types';
 import { useBookStore } from '../../stores/bookStore';
-import { useCliActivityStore } from '../../stores/cliActivityStore';
 import { useFileChangeStore } from '../../stores/fileChangeStore';
 import { usePaletteStore } from '../../stores/paletteStore';
 import { useViewStore } from '../../stores/viewStore';
+import { remapMovedPath, useOpenEditorStore } from '../../stores/openEditorStore';
 import { useChapterDeepDive } from '../../hooks/useChapterDeepDive';
+import { useAgentBusy } from '../../hooks/useAgentBusy';
 import { FileEditor } from '../Files/FileEditor';
 import { WysiwygEditor, type EditorApi } from '../Editor/WysiwygEditor';
 import { FindReplaceModal } from '../Files/FindReplaceModal';
@@ -14,10 +16,11 @@ import { ProseViewer, useBookFile } from '../common/ProseViewer';
 import { VersionHistoryModal } from '../common/VersionHistoryModal';
 import { ChapterRail, useChapterList } from './ChapterRail';
 import { UserEditsDiffModal } from './UserEditsDiffModal';
+import { UnsavedTextBanner } from './UnsavedTextBanner';
 
 /** Verity-authored chapter drafts (body chapters 02+) get tracked-edit UI: every change is versioned and surfaced to Verity. */
 function isVerityDraft(path: string): boolean {
-  const match = path.match(/^chapters\/(\d+)-[^/]+\/draft\.md$/);
+  const match = normalizeBookPath(path).match(/^chapters\/(\d+)-[^/]+\/draft\.md$/);
   return match !== null && parseInt(match[1], 10) >= 2;
 }
 
@@ -152,8 +155,9 @@ export function ManuscriptView(): React.ReactElement {
       setScope('chapter');
     }
     if (payload.filePath) {
-      setFileOverride(payload.filePath);
-      const chapter = payload.filePath.match(/^chapters\/([^/]+)\//)?.[1];
+      const filePath = normalizeBookPath(payload.filePath);
+      setFileOverride(filePath);
+      const chapter = filePath.match(/^chapters\/([^/]+)\//)?.[1];
       if (chapter) setSelectedSlug(chapter);
     }
     if (payload.manuscriptMode) setMode(payload.manuscriptMode);
@@ -270,9 +274,7 @@ export function ManuscriptView(): React.ReactElement {
 
   // Agent-activity guard: while any CLI call is active for this book, tracked
   // drafts fall back to read-only so user saves can't race agent writes.
-  const agentBusy = useCliActivityStore((s) =>
-    Object.values(s.calls).some((c) => c.isActive && c.callMeta.bookSlug === activeSlug),
-  );
+  const agentBusy = useAgentBusy(activeSlug);
 
   /** Last content known to match disk (load or self-save) — staleness baseline, per file. */
   const lastDiskRef = useRef<{ key: string; content: string } | null>(null);
@@ -354,6 +356,32 @@ export function ManuscriptView(): React.ReactElement {
     editorApiRef.current = api;
   }, []);
 
+  // Let the Explorer save this file before moving it, and follow it afterwards.
+  useEffect(() => {
+    if (!editing || !editorPath || !activeSlug) return;
+    const store = useOpenEditorStore.getState();
+    store.register(activeSlug, editorPath, async () => {
+      await editorApiRef.current?.save();
+    });
+    return () => useOpenEditorStore.getState().unregister(editorPath);
+  }, [editing, editorPath, activeSlug]);
+
+  const moved = useOpenEditorStore((s) => s.moved);
+  const handledMoveRef = useRef(0);
+  useEffect(() => {
+    if (!moved || moved.seq === handledMoveRef.current || !editorPath) return;
+    handledMoveRef.current = moved.seq;
+    const next = remapMovedPath(editorPath, moved);
+    if (next === editorPath) return;
+    if (next === null) {
+      // Archived from under the editor — close it rather than recreate the file on the next save.
+      setFileOverride(null);
+      setMode('reader');
+    } else {
+      setFileOverride(next);
+    }
+  }, [moved, editorPath]);
+
   /** Switching Editor ⇄ RAW carries unsaved work across (saved first, like leaving the editor). */
   const handleModeChange = async (next: Mode): Promise<void> => {
     if (next === mode) return;
@@ -414,6 +442,7 @@ export function ManuscriptView(): React.ReactElement {
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
+        <UnsavedTextBanner bookSlug={activeSlug} />
         {/* Toolbar */}
         <div className="flex shrink-0 items-center gap-3.5 border-b border-ne-line-soft px-5 py-2.5">
           <Segmented<Mode>

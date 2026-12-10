@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { normalizeBookPath } from '@domain/bookPaths';
 import { useBookStore } from '../../../stores/bookStore';
 import { useViewStore } from '../../../stores/viewStore';
 import { FileBrowser } from '../../Files/FileBrowser';
@@ -8,7 +9,7 @@ import { VersionHistoryModal } from '../../common/VersionHistoryModal';
 
 /** Verity-authored chapter drafts (body chapters 02+) are read-only in the UI. */
 function isVerityDraft(path: string): boolean {
-  const match = path.match(/^chapters\/(\d+)-[^/]+\/draft\.md$/);
+  const match = normalizeBookPath(path).match(/^chapters\/(\d+)-[^/]+\/draft\.md$/);
   return match !== null && parseInt(match[1], 10) >= 2;
 }
 

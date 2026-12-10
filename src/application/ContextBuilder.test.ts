@@ -99,6 +99,8 @@ describe('system prompt assembly', () => {
 
     expect(result.systemPrompt).not.toContain('## Context Loading Guidance');
     expect(result.systemPrompt).toContain('*No files yet — this is a new book.*');
+    // Agents are told to leave the author's archive alone.
+    expect(result.systemPrompt).toContain('`_archive/` folder holds material the author has set aside');
   });
 
   it('reports diagnostics for files and turn compaction', () => {

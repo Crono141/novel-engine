@@ -605,6 +605,45 @@ export type FileEntry = {
   children?: FileEntry[];
 };
 
+/** One item in a book's `_archive/` folder, as listed by the Explorer's Archive group. */
+export type ArchivedItem = {
+  /** Where the item lives now, e.g. `_archive/source/old-notes.md`. */
+  archivedPath: string;
+  /** Where it came from (and where Restore puts it back), e.g. `source/old-notes.md`. */
+  originalPath: string;
+  isDirectory: boolean;
+  /** ISO timestamp of when it was archived. */
+  archivedAt: string;
+};
+
+/**
+ * Editor text that couldn't be saved when its editor closed, kept in a
+ * recovery file under the app's data folder until the writer saves or
+ * discards it.
+ */
+export type KeptText = {
+  id: string;
+  bookSlug: string;
+  /** Book-relative path the text was being edited for. */
+  path: string;
+  text: string;
+  /** ISO time it was kept. */
+  keptAt: string;
+  /** Absolute path of the recovery file holding the text. */
+  recoveryFile: string;
+};
+
+/** Outcome of "Save again" for kept text. */
+export type SaveKeptTextResult =
+  | { saved: true; path: string }
+  | {
+      saved: false;
+      /** One plain sentence on why the original wasn't overwritten. */
+      reason: string;
+      /** True when "Save as a copy" next to the original is possible. */
+      canSaveCopy: boolean;
+    };
+
 // === Version Control ===
 
 export type FileVersionSource = 'user' | 'agent' | 'revert';
