@@ -30,6 +30,14 @@ type WysiwygEditorProps = {
   /** Read-only while an agent is writing this book. */
   disabled?: boolean;
   onApi?: (api: EditorApi | null) => void;
+  /**
+   * The on-disk text the content is based on, when it differs from
+   * initialContent (unsaved work carried over from the other editor): the
+   * editor then starts with unsaved changes, so they're saved or kept.
+   */
+  baseContent?: string;
+  /** After reverting to an older version from the history panel (the new file content). */
+  onReverted?: (content: string) => void;
 };
 
 function countWords(doc: PMNode): number {
@@ -47,6 +55,8 @@ export function WysiwygEditor({
   onClose,
   disabled = false,
   onApi,
+  baseContent,
+  onReverted,
 }: WysiwygEditorProps): React.ReactElement {
   const { activeSlug } = useBookStore();
   /**
@@ -54,12 +64,13 @@ export function WysiwygEditor({
    * switch unmounts it after activeSlug has already changed) and the file
    * content the text is based on (updated on every successful save).
    */
-  const originRef = useRef({ bookSlug: activeSlug, base: initialContent });
+  const originRef = useRef({ bookSlug: activeSlug, base: baseContent ?? initialContent });
+  const startsDirty = baseContent !== undefined && baseContent !== initialContent;
   const parsedRef = useRef<ParsedMarkdown>(parseMarkdown(initialContent));
   const sourceRef = useRef<SourceMap | null>(null);
   const docRef = useRef<PMNode | null>(null);
-  const dirtyRef = useRef(false);
-  const [dirty, setDirtyState] = useState(false);
+  const dirtyRef = useRef(startsDirty);
+  const [dirty, setDirtyState] = useState(startsDirty);
   const [wordCount, setWordCount] = useState(0);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [showHistory, setShowHistory] = useState(false);
@@ -146,7 +157,8 @@ export function WysiwygEditor({
       const markdown = getMarkdown();
       await onSave(markdown);
       originRef.current.base = markdown;
-      setDirty(false);
+      // Anything typed while the save was in flight is still unsaved.
+      setDirty(getMarkdown() !== markdown);
       setSaveStatus('saved');
       if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
       saveTimeoutRef.current = setTimeout(() => setSaveStatus('idle'), 2000);
@@ -252,7 +264,11 @@ export function WysiwygEditor({
               onReverted={() => {
                 window.novelEngine.files
                   .read(activeSlug, filePath)
-                  .then(loadMarkdown)
+                  .then((reverted) => {
+                    loadMarkdown(reverted);
+                    originRef.current.base = reverted;
+                    onReverted?.(reverted);
+                  })
                   .catch((err: unknown) => console.error('Failed to reload after revert:', err));
               }}
             />

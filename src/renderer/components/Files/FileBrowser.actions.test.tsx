@@ -148,10 +148,10 @@ describe('FileBrowser ⋯ menu', () => {
     fireEvent.change(box, { target: { value: 'brainstorm.md' } });
     fireEvent.keyDown(box, { key: 'Enter' });
     await waitFor(() => expect(order).toEqual(['save', 'rename']));
-    expect(useOpenEditorStore.getState().moves.at(-1)).toMatchObject({ from: 'source/ideas.md', to: 'source/brainstorm.md' });
+    expect(useOpenEditorStore.getState().moves.at(-1)?.moves).toEqual([{ from: 'source/ideas.md', to: 'source/brainstorm.md' }]);
 
     fireEvent.click(within(await openMenuFor('ideas.md')).getByRole('menuitem', { name: 'Archive' }));
-    await waitFor(() => expect(useOpenEditorStore.getState().moves.at(-1)).toMatchObject({ from: 'source/ideas.md', to: null }));
+    await waitFor(() => expect(useOpenEditorStore.getState().moves.at(-1)?.moves).toEqual([{ from: 'source/ideas.md', to: null }]));
     expect(order).toEqual(['save', 'rename', 'save']);
   });
 

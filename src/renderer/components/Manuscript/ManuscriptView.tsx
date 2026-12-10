@@ -301,10 +301,10 @@ export function ManuscriptView(): React.ReactElement {
       });
       setFileOverride((prev) => remapChapterPath(prev, renamed));
       // Let an editor open elsewhere (the Workspace) follow its chapter too.
-      const openEditors = useOpenEditorStore.getState();
-      for (const [from, to] of Object.entries(renamed)) {
-        openEditors.notifyMoved(activeSlug, `chapters/${from}`, `chapters/${to}`);
-      }
+      useOpenEditorStore.getState().notifyMovedBatch(
+        activeSlug,
+        Object.entries(renamed).map(([from, to]) => ({ from: `chapters/${from}`, to: `chapters/${to}` })),
+      );
     },
   });
 

@@ -14,6 +14,14 @@ type FileEditorProps = {
   disabled?: boolean;
   /** Lets the Manuscript view carry unsaved work across an Editor ⇄ RAW switch. */
   onApi?: (api: EditorApi | null) => void;
+  /**
+   * The on-disk text the content is based on, when it differs from
+   * initialContent (unsaved work carried over from the other editor): the
+   * difference counts as unsaved, so it's saved or kept, never dropped.
+   */
+  baseContent?: string;
+  /** After reverting to an older version from the history panel (the new file content). */
+  onReverted?: (content: string) => void;
 };
 
 function countWords(text: string): number {
@@ -27,12 +35,16 @@ export function FileEditor({
   onClose,
   disabled = false,
   onApi,
+  baseContent,
+  onReverted,
 }: FileEditorProps): React.ReactElement {
   const { activeSlug } = useBookStore();
   /** The book this editor opened in (a book switch unmounts it after activeSlug has already changed). */
   const bookAtMountRef = useRef(activeSlug);
   const [content, setContent] = useState(initialContent);
-  const [savedContent, setSavedContent] = useState(initialContent);
+  const [savedContent, setSavedContent] = useState(baseContent ?? initialContent);
+  const baseContentRef = useRef(baseContent);
+  baseContentRef.current = baseContent;
   const [showPreview, setShowPreview] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -44,7 +56,7 @@ export function FileEditor({
   // Reset content and close history when file changes
   useEffect(() => {
     setContent(initialContent);
-    setSavedContent(initialContent);
+    setSavedContent(baseContentRef.current ?? initialContent);
     setSaveStatus('idle');
     setShowHistory(false);
   }, [initialContent, filePath]);
@@ -258,6 +270,7 @@ export function FileEditor({
                 window.novelEngine.files.read(activeSlug, filePath).then((newContent) => {
                   setContent(newContent);
                   setSavedContent(newContent);
+                  onReverted?.(newContent);
                 }).catch((err) => console.error('Failed to reload after revert:', err));
               }}
             />

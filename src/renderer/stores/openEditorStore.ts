@@ -29,8 +29,12 @@ export type OpenEditor = {
  */
 type OpenEditorState = {
   editors: OpenEditor[];
-  /** Moves/archives that touched an open file, oldest first (editors follow them by seq). */
-  moves: Array<MovedPath & { bookSlug: string }>;
+  /**
+   * Moves/archives that touched an open file, oldest first (editors follow
+   * them by seq). One entry per operation: a chapter restructure renames
+   * several folders at once, and they apply together, not one after another.
+   */
+  moves: MoveBatch[];
   /** Book whose chapters are being rearranged right now (editors pause). */
   restructuring: string | null;
 
@@ -51,8 +55,19 @@ type OpenEditorState = {
   hasUnsaved: (bookSlug: string) => boolean;
   /** Tell editors `from` moved to `to` (null = archived). */
   notifyMoved: (bookSlug: string, from: string, to: string | null) => void;
+  /** Tell editors about several moves made at once (a restructure); each path follows at most one. */
+  notifyMovedBatch: (bookSlug: string, moves: Array<{ from: string; to: string | null }>) => void;
   setRestructuring: (bookSlug: string | null) => void;
 };
+
+/** Moves made by one operation, applied together. */
+export type MoveBatch = { bookSlug: string; seq: number; moves: Array<{ from: string; to: string | null }> };
+
+/** Where `path` ends up after a batch: the first move that contains it applies; null if archived. */
+export function remapThroughBatch(path: string, moves: Array<{ from: string; to: string | null }>): string | null {
+  const move = moves.find((m) => isAtOrInside(path, m.from));
+  return move ? remapMovedPath(path, move) : path;
+}
 
 /** True when `path` is `prefix` itself or lies inside it. */
 export function isAtOrInside(path: string, prefix: string): boolean {
@@ -111,13 +126,14 @@ export const useOpenEditorStore = create<OpenEditorState>((set, get) => ({
     }
   },
   hasUnsaved: (bookSlug) => get().editors.some((e) => e.bookSlug === bookSlug && e.isDirty()),
-  notifyMoved: (bookSlug, from, to) => {
-    const affected = get().editors.some((e) => e.bookSlug === bookSlug && isAtOrInside(e.path, from));
+  notifyMoved: (bookSlug, from, to) => get().notifyMovedBatch(bookSlug, [{ from, to }]),
+  notifyMovedBatch: (bookSlug, moves) => {
+    const normalized = moves.map((m) => ({ from: normalizeBookPath(m.from), to: m.to === null ? null : normalizeBookPath(m.to) }));
+    const affected = get().editors.some((e) => e.bookSlug === bookSlug && normalized.some((m) => isAtOrInside(e.path, m.from)));
     if (!affected) return;
-    set((s) => {
-      const seq = (s.moves.at(-1)?.seq ?? 0) + 1;
-      const entry = { bookSlug, from: normalizeBookPath(from), to: to === null ? null : normalizeBookPath(to), seq };
-      return { moves: [...s.moves, entry].slice(-MAX_MOVES) };
+    set((st) => {
+      const seq = (st.moves.at(-1)?.seq ?? 0) + 1;
+      return { moves: [...st.moves, { bookSlug, seq, moves: normalized }].slice(-MAX_MOVES) };
     });
   },
   setRestructuring: (bookSlug) => set({ restructuring: bookSlug }),

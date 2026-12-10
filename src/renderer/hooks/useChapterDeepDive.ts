@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import { useChatStore } from '../stores/chatStore';
 import { openConversationInWorkspace } from '../stores/workspaceStore';
-import { runBookTurnUntilCallEnds } from '../stores/bookTurnStore';
+import { runBookTurn } from '../stores/bookTurnStore';
 
 /**
  * Chapter Deep Dive — triggers a scoped Lumen analysis of a chapter draft.
@@ -37,15 +37,14 @@ export function useChapterDeepDive(activeSlug: string): {
 
         // Fire and forget — stream events arrive via chat:streamEvent broadcast.
         // The book stays locked (editors saved first) until Lumen's call ends.
-        void runBookTurnUntilCallEnds(activeSlug, async () => {
-          void window.novelEngine.chat.deepDive({
+        void runBookTurn(activeSlug, () =>
+          window.novelEngine.chat.deepDive({
             bookSlug: activeSlug,
             chapterSlug,
             conversationId,
             callId,
-          });
-          return { callId };
-        });
+          }),
+        ).catch((err: unknown) => console.error('[DeepDive] Failed:', err));
       } catch (err) {
         console.error('[DeepDive] Failed:', err);
       } finally {

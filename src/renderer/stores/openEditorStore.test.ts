@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { isAtOrInside, remapMovedPath, useOpenEditorStore, type OpenEditor } from './openEditorStore';
+import { isAtOrInside, remapMovedPath, remapThroughBatch, useOpenEditorStore, type OpenEditor } from './openEditorStore';
 import { resetStoresBeforeEach } from '../../test/resetStores';
 
 resetStoresBeforeEach(useOpenEditorStore);
@@ -46,21 +46,24 @@ describe('openEditorStore', () => {
     store.notifyMoved('book', 'source/x.md', 'source/y.md');
     expect(useOpenEditorStore.getState().moves).toEqual([]);
     store.notifyMoved('book', 'research', 'ideas');
-    expect(useOpenEditorStore.getState().moves).toEqual([{ bookSlug: 'book', from: 'research', to: 'ideas', seq: 1 }]);
+    expect(useOpenEditorStore.getState().moves).toEqual([{ bookSlug: 'book', seq: 1, moves: [{ from: 'research', to: 'ideas' }] }]);
     store.notifyMoved('book', 'research/notes.md', null);
     expect(useOpenEditorStore.getState().moves.at(-1)?.seq).toBe(2);
   });
 
-  it('keeps every move of a restructure that renames several folders at once', () => {
+  it('applies a restructure as one batch, so each file follows at most one rename', () => {
     const store = useOpenEditorStore.getState();
-    store.register(editor({ owner: 'workspace', path: 'chapters/03-c/draft.md' }));
-    store.notifyMoved('book', 'chapters/03-c', 'chapters/04-c');
-    store.register(editor({ owner: 'workspace', path: 'chapters/04-c/draft.md' }));
-    store.notifyMoved('book', 'chapters/04-c', 'chapters/05-c');
-    expect(useOpenEditorStore.getState().moves.map((m) => [m.from, m.to])).toEqual([
-      ['chapters/03-c', 'chapters/04-c'],
-      ['chapters/04-c', 'chapters/05-c'],
+    store.register(editor({ owner: 'workspace', path: 'chapters/02-untitled/draft.md' }));
+    // Inserting before chapter 2 shifts 02 → 03 and 03 → 04 in one go.
+    store.notifyMovedBatch('book', [
+      { from: 'chapters/02-untitled', to: 'chapters/03-untitled' },
+      { from: 'chapters/03-untitled', to: 'chapters/04-untitled' },
     ]);
+    const batch = useOpenEditorStore.getState().moves.at(-1)!;
+    expect(batch.moves).toHaveLength(2);
+    expect(remapThroughBatch('chapters/02-untitled/draft.md', batch.moves)).toBe('chapters/03-untitled/draft.md');
+    expect(remapThroughBatch('chapters/03-untitled/notes.md', batch.moves)).toBe('chapters/04-untitled/notes.md');
+    expect(remapThroughBatch('source/other.md', batch.moves)).toBe('source/other.md');
   });
 
   it('unregisters only the owner it is asked to', () => {
@@ -105,7 +108,7 @@ describe('openEditorStore', () => {
     await store.saveIfAffected('book', 'chapters/03-a');
     expect(draftNotes.save).toHaveBeenCalledTimes(1);
     store.notifyMoved('book', 'chapters\\03-a', 'chapters/04-a');
-    expect(useOpenEditorStore.getState().moves.at(-1)).toMatchObject({ from: 'chapters/03-a', to: 'chapters/04-a' });
+    expect(useOpenEditorStore.getState().moves.at(-1)?.moves).toEqual([{ from: 'chapters/03-a', to: 'chapters/04-a' }]);
     expect(remapMovedPath('chapters\\03-a\\notes.md', { from: 'chapters/03-a', to: 'chapters/04-a' })).toBe('chapters/04-a/notes.md');
     expect(isAtOrInside('chapters\\03-a\\notes.md', 'chapters/03-a')).toBe(true);
   });

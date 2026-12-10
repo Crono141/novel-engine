@@ -195,12 +195,12 @@ describe('ChapterTab editing (the Manuscript editor, in the Workspace)', () => {
     files.disk[BURGER] = 'Verity rewrote this.'; // written behind the editor's back
 
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('This file changed outside the editor.')).toBeInTheDocument();
+    expect(await screen.findByText(/changed outside the editor/)).toBeInTheDocument();
     expect(files.disk[BURGER]).toBe('Verity rewrote this.');
 
     // Keep mine is the explicit choice to replace it.
     fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
-    await waitFor(() => expect(screen.queryByText('This file changed outside the editor.')).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/changed outside the editor/)).toBeNull());
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(files.disk[BURGER]).toBe('My edit.'));
   });
@@ -234,5 +234,66 @@ describe('ChapterTab editing (the Manuscript editor, in the Workspace)', () => {
 
     act(() => useOpenEditorStore.getState().notifyMoved('book-a', 'chapters/03-the-burger', null));
     await waitFor(() => expect(screen.queryByPlaceholderText('Start writing...')).toBeNull());
+  });
+
+  it('keeps unsaved RAW text when switching to the Editor while locked (review #1)', async () => {
+    const files = fakeDisk({ [BURGER]: 'Burger prose.' });
+    const box = await openRaw(files);
+    fireEvent.change(box, { target: { value: 'Unsaved while locked.' } });
+    act(() => useBookTurnStore.getState().begin('book-a')); // locked without a save first
+    fireEvent.click(screen.getByRole('button', { name: 'Editor' }));
+    expect(await screen.findByLabelText('Chapter editor')).toHaveTextContent('Unsaved while locked.');
+    // Still counts as unsaved, so it will be saved (or kept), never dropped.
+    expect(useOpenEditorStore.getState().editorFor('book-a', BURGER)?.isDirty()).toBe(true);
+    act(() => useBookTurnStore.getState().end('book-a'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(files.disk[BURGER]).toBe('Unsaved while locked.'));
+  });
+
+  it('loads the latest version when the other view lets go of the file (review #2)', async () => {
+    useOpenEditorStore.getState().register({
+      owner: 'manuscript', bookSlug: 'book-a', path: BURGER,
+      save: async () => undefined, isDirty: () => false, keepUnsaved: () => undefined,
+    });
+    const files = fakeDisk({ [BURGER]: 'Burger prose.' });
+    renderApp(<ChapterTab />, { stores: [seedBook()], bridge: { files } });
+    await screen.findByText('Burger prose.');
+    fireEvent.click(screen.getByRole('button', { name: 'RAW' }));
+    await screen.findByText(/open for editing in the Manuscript/);
+
+    files.disk[BURGER] = 'Saved in the Manuscript.';
+    act(() => useOpenEditorStore.getState().unregister('manuscript'));
+    await waitFor(() => expect(screen.getByPlaceholderText('Start writing...')).toHaveValue('Saved in the Manuscript.'));
+  });
+
+  it('stays on the followed chapter while the chapter list catches up after a reorder (review #3)', async () => {
+    const files = fakeDisk({ [BURGER]: 'Burger prose.', 'chapters/03-the-burger/draft.md': 'Burger prose.' });
+    await openRaw(files);
+    act(() => useOpenEditorStore.getState().notifyMovedBatch('book-a', [{ from: 'chapters/02-the-burger', to: 'chapters/03-the-burger' }]));
+    await waitFor(() => expect(files.read).toHaveBeenCalledWith('book-a', 'chapters/03-the-burger/draft.md'));
+    act(() => useBookStore.setState({ chapters: [...CHAPTERS.slice(0, 2), { slug: '03-the-burger', wordCount: 900 }] }));
+    await waitFor(() => expect(screen.getByTitle('Select chapter')).toHaveValue('03-the-burger'));
+    expect(files.read).not.toHaveBeenCalledWith('book-a', 'chapters/01-opening/draft.md');
+  });
+
+  it('shows a new version straight away when there are no unsaved edits (review #5)', async () => {
+    const files = fakeDisk({ [BURGER]: 'Burger prose.' });
+    await openRaw(files);
+    files.disk[BURGER] = 'Verity revised it.';
+    act(() => useFileChangeStore.getState().notifyChange());
+    await waitFor(() => expect(screen.getByPlaceholderText('Start writing...')).toHaveValue('Verity revised it.'));
+    expect(screen.queryByText(/changed outside the editor/)).toBeNull();
+  });
+
+  it('never recreates a file that was moved or removed from under the editor (review #7)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const files = fakeDisk({ [BURGER]: 'Burger prose.' });
+    const box = await openRaw(files);
+    fireEvent.change(box, { target: { value: 'Edit after the move.' } });
+    delete files.disk[BURGER];
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(BURGER in files.disk).toBe(false);
+    expect(files.write).not.toHaveBeenCalled();
   });
 });

@@ -6,6 +6,7 @@ import { Icon } from '../../common/Icon';
 import { ProseViewer, useBookFile } from '../../common/ProseViewer';
 import { VersionHistoryModal } from '../../common/VersionHistoryModal';
 import { BookFileEditor, type BookFileEditorHandle } from '../../Editor/BookFileEditor';
+import { UnsavedTextBanner } from '../../Manuscript/UnsavedTextBanner';
 
 type Mode = 'reader' | 'editor' | 'raw';
 const MODES: { id: Mode; label: string }[] = [
@@ -63,18 +64,37 @@ export function ChapterTab(): React.ReactElement {
     setMode(next);
   };
 
+  /**
+   * A chapter the editor followed to its new name, until the chapter list
+   * catches up (it refreshes a moment after a restructure) — the default
+   * selection below mustn't jump to another chapter meanwhile.
+   */
+  const awaitedSlugRef = useRef<string | null>(null);
+
   /** The chapter was renamed/moved (follow it) or archived (back to the reader). */
   const handlePathChange = useCallback((next: string | null) => {
     const slug = next?.match(/^chapters\/([^/]+)\/draft\.md$/)?.[1];
-    if (slug) setSelected(slug);
-    else setMode('reader');
+    if (slug) {
+      awaitedSlugRef.current = slug;
+      // Never wait forever (e.g. if the list refresh fails).
+      setTimeout(() => {
+        if (awaitedSlugRef.current === slug) awaitedSlugRef.current = null;
+      }, 5000);
+      setSelected(slug);
+    } else {
+      setMode('reader');
+    }
   }, []);
 
   // Default: the most recently modified chapter draft (dashboard recent files,
   // kept fresh by the always-mounted LibraryView), else the last written chapter.
   useEffect(() => {
     if (chapters.length === 0) return;
-    if (selected !== null && chapters.some((c) => c.slug === selected)) return;
+    if (selected !== null && chapters.some((c) => c.slug === selected)) {
+      if (awaitedSlugRef.current === selected) awaitedSlugRef.current = null;
+      return;
+    }
+    if (selected !== null && awaitedSlugRef.current === selected) return; // list still catching up
 
     let fallback: string | null = null;
     if (dashboardData?.bookSlug === activeSlug) {
@@ -106,6 +126,7 @@ export function ChapterTab(): React.ReactElement {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {activeSlug && <UnsavedTextBanner bookSlug={activeSlug} />}
       {/* Chapter select + scrubber */}
       <div className="flex shrink-0 items-center gap-3 border-b border-ne-line-soft px-3 py-2">
         <select

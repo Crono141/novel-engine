@@ -2,7 +2,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import { normalizeBookPath } from '@domain/bookPaths';
 import { useEditingLocked } from '../../hooks/useAgentBusy';
 import { useFileChangeStore } from '../../stores/fileChangeStore';
-import { remapMovedPath, useOpenEditorStore } from '../../stores/openEditorStore';
+import { remapThroughBatch, useOpenEditorStore } from '../../stores/openEditorStore';
 import { useUnsavedTextStore } from '../../stores/unsavedTextStore';
 import { FileEditor } from '../Files/FileEditor';
 import { UserEditsDiffModal } from '../Manuscript/UserEditsDiffModal';
@@ -105,10 +105,12 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
     };
   }, [bookSlug, path, contentKey]);
 
-  // ── External changes (agent write, revert from another surface) ────────────
+  // ── External changes (agent write, save from the other surface, revert) ───
   const revision = useFileChangeStore((s) => s.revision);
   const [externalChange, setExternalChange] = useState(false);
   useEffect(() => setExternalChange(false), [bookSlug, path, reloadKey]);
+  /** The editor (set below) — declared early so change detection can ask whether it has unsaved work. */
+  const editorApiRef = useRef<EditorApi | null>(null);
   useEffect(() => {
     const baseline = lastDiskContent();
     if (baseline === null) return;
@@ -116,7 +118,14 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
     window.novelEngine.files
       .read(bookSlug, path)
       .then((disk) => {
-        if (!cancelled && disk !== baseline) setExternalChange(true);
+        if (cancelled || disk === baseline) return;
+        // Nothing unsaved here: just show the new version. With unsaved
+        // work, the writer chooses (Reload / Keep mine).
+        if (editorApiRef.current?.isDirty()) setExternalChange(true);
+        else {
+          setLoadedContent(null);
+          setReloadKey((k) => k + 1);
+        }
       })
       .catch(() => {
         // Deleted on disk — a save will recreate it; ignore.
@@ -146,8 +155,13 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
       }
       // Never silently overwrite a version written since this editor loaded
       // the file (e.g. by an agent): the writer picks Reload or Keep mine first.
+      // And never recreate a file that was moved or archived from under the
+      // editor (a new, still-empty file is fine to create).
       if (baseline !== null) {
         const disk = await window.novelEngine.files.read(bookSlug, path).catch(() => null);
+        if (disk === null && baseline !== '') {
+          throw new Error(`${path} was moved or removed, so this save was skipped rather than recreate it.`);
+        }
         if (disk !== null && disk !== baseline) {
           setExternalChange(true);
           throw new Error(`${path} changed outside the editor since you opened it — choose Reload or Keep mine first.`);
@@ -156,17 +170,28 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
       const key = contentKey;
       await window.novelEngine.files.write(bookSlug, path, text);
       lastDiskRef.current = { key, content: text };
+      // Let an editor of the same file elsewhere (if any) notice the new version.
+      useFileChangeStore.getState().notifyChange();
     },
     [bookSlug, path, contentKey, lastDiskContent],
   );
 
-  const editorApiRef = useRef<EditorApi | null>(null);
   const setEditorApi = useCallback((api: EditorApi | null) => {
     editorApiRef.current = api;
   }, []);
 
   // ── One editor per file: register with the open-editor list ────────────────
   const holder = useOpenEditorStore((s) => s.editors.find((e) => e.owner !== surface && e.bookSlug === bookSlug && e.path === path)?.owner);
+  // When the other surface lets go of the file, load it afresh: it may have
+  // saved changes there since this editor read it.
+  const hadHolderRef = useRef(holder);
+  useEffect(() => {
+    if (hadHolderRef.current && !holder) {
+      setLoadedContent(null);
+      setReloadKey((k) => k + 1);
+    }
+    hadHolderRef.current = holder;
+  }, [holder]);
   useEffect(() => {
     if (holder) return;
     const registered = useOpenEditorStore.getState().register({
@@ -192,11 +217,11 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
   const handledSeqRef = useRef(useOpenEditorStore.getState().moves.at(-1)?.seq ?? 0);
   useEffect(() => {
     let current: string | null = path;
-    for (const move of moves) {
-      if (move.seq <= handledSeqRef.current) continue;
-      handledSeqRef.current = move.seq;
-      if (move.bookSlug !== bookSlug || current === null) continue;
-      current = remapMovedPath(current, move);
+    for (const batch of moves) {
+      if (batch.seq <= handledSeqRef.current) continue;
+      handledSeqRef.current = batch.seq;
+      if (batch.bookSlug !== bookSlug || current === null) continue;
+      current = remapThroughBatch(current, batch.moves);
     }
     if (current !== path) onPathChange(current);
   }, [moves, bookSlug, path, onPathChange]);
@@ -231,6 +256,12 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
     setExternalChange(false);
     setLoadedContent(null);
     setReloadKey((k) => k + 1);
+  };
+
+  /** A revert from the editor's own history panel wrote this version: it's what's on disk now. */
+  const adoptRevertedVersion = (reverted: string): void => {
+    lastDiskRef.current = { key: contentKey, content: reverted };
+    setExternalChange(false);
   };
 
   /** Keep mine: accept the current disk version as the baseline, so the next save replaces it on purpose. */
@@ -277,7 +308,9 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
       )}
       {externalChange && (
         <div className="flex shrink-0 items-center gap-2 border-b border-ne-brass/30 bg-ne-brass/10 px-6 py-2">
-          <p className="min-w-0 flex-1 text-xs text-ne-ink-dim">This file changed outside the editor.</p>
+          <p className="min-w-0 flex-1 text-xs text-ne-ink-dim">
+            This file changed outside the editor while you had unsaved changes. Reload discards yours; Keep mine replaces the other version when you save.
+          </p>
           <button
             onClick={reloadFromDisk}
             className="shrink-0 rounded-md border border-ne-brass/40 bg-ne-bg2 px-2.5 py-1 text-[11px] font-semibold text-ne-brass transition-colors hover:bg-ne-brass/15"
@@ -298,20 +331,24 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
             key={`wysiwyg:${path}:${reloadKey}`}
             filePath={path}
             initialContent={content}
+            baseContent={lastDiskContent() ?? undefined}
             disabled={locked}
             onSave={saveContent}
             onApi={setEditorApi}
             onClose={onClose}
+            onReverted={adoptRevertedVersion}
           />
         ) : (
           <FileEditor
             key={`raw:${path}:${reloadKey}`}
             filePath={path}
             initialContent={content}
+            baseContent={lastDiskContent() ?? undefined}
             disabled={locked}
             onSave={saveContent}
             onApi={setEditorApi}
             onClose={onClose}
+            onReverted={adoptRevertedVersion}
           />
         )
       ) : (
