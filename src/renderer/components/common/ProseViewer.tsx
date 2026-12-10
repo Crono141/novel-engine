@@ -43,6 +43,7 @@ export function ProseViewer({ content, raw = false, wide = false }: ProseViewerP
   const html = renderMarkdown(content);
   return (
     <div
+      data-prose-root
       className={`${PROSE_CLASS} ${wide ? 'max-w-[68ch]' : 'max-w-[62ch]'}`}
       dangerouslySetInnerHTML={{ __html: html }}
     />

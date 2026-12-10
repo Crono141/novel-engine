@@ -237,6 +237,7 @@ export function FileEditor({
             {/* Textarea */}
             <div className={`flex-1 min-w-0 ${showPreview ? 'border-r border-ne-line-soft' : ''}`}>
               <textarea
+                data-scroll-root
                 ref={textareaRef}
                 value={content}
                 onChange={(e) => setContent(e.target.value)}
