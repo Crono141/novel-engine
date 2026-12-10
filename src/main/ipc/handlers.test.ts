@@ -334,6 +334,7 @@ describe('files + versions namespaces', () => {
     ['chapters:restore', 'restoreArchived', ['book-a', '_archive/chapters/02-b']],
     ['chapters:undo', 'undo', ['book-a']],
     ['chapters:recover', 'recover', ['book-a']],
+    ['chapters:takeStartupNotes', 'takeStartupNotes', ['book-a']],
     ['chapters:redo', 'redo', ['book-a']],
   ] as const)('%s delegates to chapterStructure.%s', async (channel, method, args) => {
     svc.chapterStructure[method].mockResolvedValue({ label: 'ok' });

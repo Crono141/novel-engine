@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ChapterStructureResult } from '@domain/interfaces';
 import { remapChapterPath, structuralUndoKey, useChapterStructure } from './useChapterStructure';
 import { useFileChangeStore } from '../../stores/fileChangeStore';
@@ -192,6 +192,12 @@ describe('useChapterStructure', () => {
     await act(() => typedDuringSave.result.current.reorder('body', ['a']));
     expect(bridge.chapters.reorder).not.toHaveBeenCalled();
     expect(typedDuringSave.result.current.notice?.text).toMatch(/You typed while your changes were being saved/);
+  });
+
+  it('shows what startup recovery did in this book', async () => {
+    installNovelEngineMock({ chapters: { takeStartupNotes: vi.fn(async () => ['Put chapter "01-a" back from a leftover folder.']) } });
+    const { result: hook } = renderHook(() => useChapterStructure('book'));
+    await waitFor(() => expect(hook.current.notice?.text).toBe('Put chapter "01-a" back from a leftover folder.'));
   });
 });
 

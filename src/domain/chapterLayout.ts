@@ -35,10 +35,12 @@ export const RESTRUCTURE_TEMP_PREFIX = '.restructure-';
 export function chapterNameFromTempFolder(name: string): string | null {
   if (!name.startsWith(RESTRUCTURE_TEMP_PREFIX)) return null;
   const rest = name.slice(RESTRUCTURE_TEMP_PREFIX.length);
+  // Real chapter folders start with a two-digit number or zN- (00-N-…, NN-…, zN-…).
+  const looksLikeFolder = (folder: string): boolean => /^(\d{2,}|z\d+)-/i.test(folder) && parseChapterFolder(folder) !== null;
   const current = /^[0-9a-z]+-\d+-(?:0|[1-9]\d*)-(.+)$/.exec(rest);
-  if (current && parseChapterFolder(current[1])) return current[1];
+  if (current && looksLikeFolder(current[1])) return current[1];
   const early = /^[0-9a-z]+-\d+-(.+)$/.exec(rest);
-  if (early && parseChapterFolder(early[1])) return early[1];
+  if (early && looksLikeFolder(early[1])) return early[1];
   return null;
 }
 

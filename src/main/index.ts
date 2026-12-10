@@ -861,7 +861,11 @@ runStartup({
   relaunch: (target) => spawn(target, [...process.argv.slice(1), X11_SWITCH], { detached: true, stdio: 'ignore' }),
   initialize: initializeApp,
   focusExisting: () => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      // macOS keeps running with no windows open — a second launch should open one.
+      if (app.isReady()) createWindow();
+      return;
+    }
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
     mainWindow.focus();

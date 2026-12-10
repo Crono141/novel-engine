@@ -95,6 +95,18 @@ export function useChapterStructure(
 
   useEffect(() => {
     setNotice(null);
+    if (!activeSlug) return;
+    // Tell the writer if startup had to repair an interrupted chapter change in this book.
+    let cancelled = false;
+    window.novelEngine.chapters
+      .takeStartupNotes(activeSlug)
+      .then((notes) => {
+        if (!cancelled && notes.length > 0) setNotice({ text: notes.join(' '), tone: 'info', action: null });
+      })
+      .catch((err: unknown) => console.error('Could not read chapter recovery notes:', err));
+    return () => {
+      cancelled = true;
+    };
   }, [activeSlug]);
 
   useEffect(() => {

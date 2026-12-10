@@ -140,6 +140,9 @@ describe('chapterNameFromTempFolder', () => {
     expect(chapterNameFromTempFolder('.restructure-mxh4nixc-1-00-2-epigraph')).toBe('00-2-epigraph');
     expect(chapterNameFromTempFolder('.restructure-mxh4nixc-1-z0-afterword')).toBe('z0-afterword');
     expect(chapterNameFromTempFolder('.restructure-mxh4nixc-1-10-tenth')).toBe('10-tenth');
+    // "12-3-body-count" is an early-format destination, not current-format i=12 + "3-body-count".
+    expect(chapterNameFromTempFolder('.restructure-s-1-12-3-body-count')).toBe('12-3-body-count');
+    expect(chapterNameFromTempFolder('.restructure-s-1-0-01-dedication')).toBe('01-dedication');
     expect(chapterNameFromTempFolder('.restructure-what')).toBeNull();
     expect(chapterNameFromTempFolder('03-the-storm')).toBeNull();
   });

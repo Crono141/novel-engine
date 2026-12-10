@@ -493,6 +493,8 @@ export function registerIpcHandlers(services: {
 
   handle('chapters:recover', (_, bookSlug: string) => services.chapterStructure.recover(bookSlug));
 
+  handle('chapters:takeStartupNotes', (_, bookSlug: string) => services.chapterStructure.takeStartupNotes(bookSlug));
+
   // The renderer-driven auto-draft loop reports itself so restructuring stays blocked between its agent calls.
   handle('books:setAutoDraftActive', (_, bookSlug: string, running: boolean) =>
     services.bookActivity.set(bookSlug, 'auto-draft', running),

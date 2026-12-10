@@ -1042,6 +1042,8 @@ export interface IChapterStructureService {
    * archive stray temporary folders). Returns what was done, in plain words.
    */
   recover(bookSlug: string): Promise<string[]>;
+  /** What startup recovery did for this book (returned once), so the chapter list can tell the writer. */
+  takeStartupNotes(bookSlug: string): Promise<string[]>;
   /** Undo the last structural change for the book; null when there's nothing to undo. */
   undo(bookSlug: string): Promise<ChapterStructureResult | null>;
   redo(bookSlug: string): Promise<ChapterStructureResult | null>;

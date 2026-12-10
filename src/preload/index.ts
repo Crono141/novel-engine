@@ -207,6 +207,9 @@ const api = {
     /** Finish an interrupted chapter change; returns what was done. */
     recover: (bookSlug: string): Promise<string[]> =>
       ipcRenderer.invoke('chapters:recover', bookSlug),
+    /** What startup recovery did for this book (returned once). */
+    takeStartupNotes: (bookSlug: string): Promise<string[]> =>
+      ipcRenderer.invoke('chapters:takeStartupNotes', bookSlug),
     undo: (bookSlug: string): Promise<ChapterStructureResult | null> =>
       ipcRenderer.invoke('chapters:undo', bookSlug),
     redo: (bookSlug: string): Promise<ChapterStructureResult | null> =>

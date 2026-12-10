@@ -132,6 +132,7 @@ describe('the editor never shows or saves another file\'s text', () => {
 
     // Still editing Gamma, with Gamma's text.
     await waitFor(() => expect(rawBox()).toHaveValue('Gamma prose.'));
+    await waitFor(() => expect(rawBox()).not.toHaveAttribute('readonly'));
     fireEvent.change(rawBox(), { target: { value: 'Gamma prose. more' } });
     fireEvent.keyDown(window, { key: 's', ctrlKey: true });
     await waitFor(() => expect(book.drafts.get('03-gamma')).toBe('Gamma prose. more'));
@@ -156,6 +157,7 @@ describe('the editor never shows or saves another file\'s text', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
 
     await waitFor(() => expect(rawBox()).toHaveValue(''));
+    await waitFor(() => expect(rawBox()).not.toHaveAttribute('readonly')); // the change has finished
     fireEvent.change(rawBox(), { target: { value: 'Fresh words.' } });
     fireEvent.keyDown(window, { key: 's', ctrlKey: true });
     await waitFor(() => expect(book.drafts.get('02-new')).toBe('Fresh words.'));
@@ -178,6 +180,7 @@ describe('the editor never shows or saves another file\'s text', () => {
     });
     menu('Opening', 'Move down');
     await waitFor(() => expect(rawBox()).toHaveValue('# Chapter Two\n\nOpening prose.'));
+    await waitFor(() => expect(rawBox()).not.toHaveAttribute('readonly'));
 
     fireEvent.change(rawBox(), { target: { value: '# Chapter Two\n\nOpening prose. more' } });
     fireEvent.keyDown(window, { key: 's', ctrlKey: true });
@@ -254,6 +257,7 @@ describe('the same, in the WYSIWYG Editor', () => {
     fireEvent.change(input, { target: { value: 'New' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(surface()).not.toHaveTextContent('Opening prose.'));
+    await waitFor(() => expect(surface()).toHaveAttribute('contenteditable', 'true'));
     typeAtStart('Fresh words.');
     fireEvent.keyDown(window, { key: 's', ctrlKey: true });
     await waitFor(() => expect(book.drafts.get('02-new')).toBe('Fresh words.'));
@@ -274,6 +278,7 @@ describe('the same, in the WYSIWYG Editor', () => {
     });
     menu('Opening', 'Move down');
     await waitFor(() => expect(surface()).toHaveTextContent('Chapter Two'));
+    await waitFor(() => expect(surface()).toHaveAttribute('contenteditable', 'true'));
     typeAtStart('X ');
     fireEvent.keyDown(window, { key: 's', ctrlKey: true });
     await waitFor(() => expect(book.drafts.get('02-opening')).toMatch(/^# X Chapter Two/));

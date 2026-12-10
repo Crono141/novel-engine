@@ -338,6 +338,7 @@ export function installNovelEngineMock(overrides: BridgeOverrides = {}): NovelEn
       archive: notStubbed('chapters.archive'),
       restore: notStubbed('chapters.restore'),
       recover: vi.fn(async () => []),
+      takeStartupNotes: vi.fn(async () => []),
       undo: vi.fn(async () => null),
       redo: vi.fn(async () => null),
     },

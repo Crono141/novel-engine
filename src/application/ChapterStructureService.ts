@@ -686,12 +686,24 @@ export class ChapterStructureService implements IChapterStructureService {
     });
   }
 
+  /** What startup recovery did per book, until the chapter list shows it (takeStartupNotes). */
+  private startupNotes = new Map<string, string[]>();
+
+  async takeStartupNotes(bookSlug: string): Promise<string[]> {
+    const notes = this.startupNotes.get(bookSlug) ?? [];
+    this.startupNotes.delete(bookSlug);
+    return notes;
+  }
+
   /** Recover every book (at startup, before any agent can be running). Failures are logged, not thrown. */
   async recoverAll(bookSlugs: string[]): Promise<void> {
     for (const slug of bookSlugs) {
       try {
         const notes = await this.organizer.runExclusive(slug, () => this.recoverUnlocked(slug));
-        if (notes.length > 0) console.log(`[ChapterStructure] Recovered "${slug}":`, notes.join(' '));
+        if (notes.length > 0) {
+          console.log(`[ChapterStructure] Recovered "${slug}":`, notes.join(' '));
+          this.startupNotes.set(slug, notes);
+        }
       } catch (err) {
         console.error(`[ChapterStructure] Recovery failed for "${slug}":`, err);
       }
@@ -709,7 +721,9 @@ export class ChapterStructureService implements IChapterStructureService {
       console.error('[ChapterStructure] Damaged chapter-change journal:', err);
       const aside = `${RESTRUCTURE_JOURNAL_PATH.replace(/\.json$/, '')}.damaged-${Date.now()}.json`;
       await this.fs.movePath(bookSlug, RESTRUCTURE_JOURNAL_PATH, aside);
-      notes.push(`The record of an interrupted chapter change was damaged (kept as ${aside}).`);
+      notes.push(
+        `The record of an interrupted chapter change was damaged, so the chapters were put back using their folder names — please check the chapter order. (The damaged record is kept as ${aside}.)`,
+      );
       this.history.delete(bookSlug);
     }
     if (journal?.completed) {

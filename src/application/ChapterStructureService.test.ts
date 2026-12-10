@@ -446,7 +446,8 @@ describe('interrupted moves (journal + recovery)', () => {
     await lib.service.movePath('book', 'chapters/01-arrival', 'chapters/.restructure-k-1-0-01-arrival');
     await lib.service.writeFile('book', '_archive/.restructure-journal.json', '');
     const notes = await service.recover('book');
-    expect(notes[0]).toMatch(/record of an interrupted chapter change was damaged \(kept as _archive\/\.restructure-journal\.damaged-\d+\.json\)/);
+    expect(notes[0]).toMatch(/was damaged, so the chapters were put back using their folder names — please check the chapter order/);
+    expect(notes[0]).toMatch(/kept as _archive\/\.restructure-journal\.damaged-\d+\.json/);
     expect(notes[1]).toBe('Put chapter "01-arrival" back from a leftover folder.');
     expect(await lib.service.fileExists('book', '_archive/.restructure-journal.json')).toBe(false);
     // Unsafe names count as damage too, and changes keep working afterwards.
@@ -487,12 +488,14 @@ describe('interrupted moves (journal + recovery)', () => {
     expect(await folders()).toEqual(['00-0-copyright', '00-1-dedication', '01-arrival', '02-the-map', '03-the-storm', 'z0-afterword']);
   });
 
-  it('recoverAll logs instead of throwing, and ignores the busy check (startup)', async () => {
+  it('recoverAll logs instead of throwing, ignores the busy check (startup), and keeps its notes for the chapter list once', async () => {
     busy = true;
     await lib.service.movePath('book', 'chapters/01-arrival', 'chapters/.restructure-k-1-0-01-arrival');
     await expect(service.recoverAll(['book', 'missing'])).resolves.toBeUndefined();
     expect(await folders()).toContain('01-arrival');
     busy = false;
+    expect(await service.takeStartupNotes('book')).toEqual(['Put chapter "01-arrival" back from a leftover folder.']);
+    expect(await service.takeStartupNotes('book')).toEqual([]);
   });
 });
 
