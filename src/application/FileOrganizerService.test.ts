@@ -218,6 +218,22 @@ describe('archive, restore and delete permanently', () => {
   });
 });
 
+describe('chapter folder contents survive the automatic chapter tidy-up', () => {
+  it('duplicates and restores drafts/notes under draft-… / notes-… names', async () => {
+    expect(await service.duplicate('book', 'chapters/02-one/draft.md')).toBe('chapters/02-one/draft-copy.md');
+    expect(await service.duplicate('book', 'chapters/02-one/draft.md')).toBe('chapters/02-one/draft-copy-2.md');
+    const archived = await service.archive('book', 'chapters/02-one/draft.md');
+    await lib.service.writeFile('book', 'chapters/02-one/draft.md', 'A new draft.');
+    expect(await service.restore('book', archived)).toBe('chapters/02-one/draft-2.md');
+  });
+
+  it('refuses renames the tidy-up would undo', async () => {
+    await lib.service.writeFile('book', 'chapters/02-one/ideas.md', 'x');
+    await expect(service.rename('book', 'chapters/02-one/ideas.md', 'draft2.md')).rejects.toThrow(/tidied up automatically/);
+    expect(await service.rename('book', 'chapters/02-one/ideas.md', 'draft-ideas.md')).toBe('chapters/02-one/draft-ideas.md');
+  });
+});
+
 describe('serialization', () => {
   it('runs operations on one book one after another', async () => {
     const results = await Promise.all([

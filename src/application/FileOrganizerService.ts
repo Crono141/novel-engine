@@ -9,7 +9,8 @@ import {
   isSameOrInside,
   isValidMoveDestination,
   normalizeBookPath,
-  splitExtension,
+  isTidiedChapterFileName,
+  variantName,
   validateEntryName,
 } from '@domain/bookPaths';
 
@@ -97,10 +98,10 @@ export class FileOrganizerService implements IFileOrganizerService {
         throw new Error(`"${baseName(from)}" can't be duplicated here.`);
       }
       const folder = parentOf(from);
-      const { base, ext } = isDirectory ? { base: baseName(from), ext: '' } : splitExtension(baseName(from));
-      let to = joinPath(folder, `${base} (copy)${ext}`);
+      const name = baseName(from);
+      let to = joinPath(folder, variantName(folder, name, isDirectory, { kind: 'copy', n: 1 }));
       for (let n = 2; (await this.fs.getPathKind(bookSlug, to)) !== null; n++) {
-        to = joinPath(folder, `${base} (copy ${n})${ext}`);
+        to = joinPath(folder, variantName(folder, name, isDirectory, { kind: 'copy', n }));
       }
       await this.fs.copyPath(bookSlug, from, to);
       return to;
@@ -234,9 +235,8 @@ export class FileOrganizerService implements IFileOrganizerService {
   async uniquePath(bookSlug: string, p: string, isDirectory: boolean): Promise<string> {
     if ((await this.fs.getPathKind(bookSlug, p)) === null) return p;
     const folder = parentOf(p);
-    const { base, ext } = isDirectory ? { base: baseName(p), ext: '' } : splitExtension(baseName(p));
     for (let n = 2; ; n++) {
-      const candidate = joinPath(folder, `${base} (${n})${ext}`);
+      const candidate = joinPath(folder, variantName(folder, baseName(p), isDirectory, { kind: 'numbered', n }));
       if ((await this.fs.getPathKind(bookSlug, candidate)) === null) return candidate;
     }
   }
@@ -249,6 +249,11 @@ export class FileOrganizerService implements IFileOrganizerService {
   }
 
   private assertNotReservedTarget(bookSlug: string, to: string): void {
+    if (isTidiedChapterFileName(to)) {
+      throw new Error(
+        'Inside a chapter folder, names starting with draft, notes, chapter or section get tidied up automatically. Pick another name (draft-… and notes-… are fine).',
+      );
+    }
     if (isAgentCriticalPath(to, bookSlug)) {
       throw new Error(`"${baseName(to)}" is a name the app uses for its own file there. Pick another name.`);
     }

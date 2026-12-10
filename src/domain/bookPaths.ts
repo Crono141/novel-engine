@@ -186,6 +186,47 @@ export function splitExtension(name: string): { base: string; ext: string } {
   return { base: name.slice(0, dot), ext: name.slice(dot) };
 }
 
+const CHAPTER_CONTENT_RE = /^chapters\/[^/]+\/(.+\/)?[^/]+$/;
+
+/**
+ * True for a file inside a chapter folder whose name the automatic chapter
+ * tidy-up (ChapterValidator, run after each Verity turn) would rename to
+ * draft.md/notes.md — or delete as a duplicate. It leaves `draft.md`,
+ * `notes.md`, `draft-*.md` and `notes-*.md` alone.
+ */
+export function isTidiedChapterFileName(p: string): boolean {
+  const n = normalizeBookPath(p);
+  if (!CHAPTER_CONTENT_RE.test(n)) return false;
+  const lower = n.slice(n.lastIndexOf('/') + 1).toLowerCase();
+  if (!lower.endsWith('.md') || !/^(draft|notes|chapter|section)/.test(lower)) return false;
+  return !(lower === 'draft.md' || lower === 'notes.md' || lower.startsWith('draft-') || lower.startsWith('notes-'));
+}
+
+/**
+ * A copy or numbered variant of `name` for `folder`: "pitch (copy).md",
+ * "pitch (copy 2).md", "pitch (2).md". Inside chapter folders, drafts and
+ * notes get hyphenated names ("draft-copy.md", "draft-2.md") so the chapter
+ * tidy-up doesn't rename or delete them.
+ */
+export function variantName(
+  folder: string,
+  name: string,
+  isDirectory: boolean,
+  variant: { kind: 'copy' | 'numbered'; n: number },
+): string {
+  const { base, ext } = isDirectory ? { base: name, ext: '' } : splitExtension(name);
+  const inChapter =
+    !isDirectory &&
+    (isChapterFolderPath(folder) || normalizeBookPath(folder).startsWith('chapters/')) &&
+    ext.toLowerCase() === '.md' &&
+    /^(draft|notes)/i.test(base);
+  if (variant.kind === 'copy') {
+    if (inChapter) return variant.n <= 1 ? `${base}-copy${ext}` : `${base}-copy-${variant.n}${ext}`;
+    return variant.n <= 1 ? `${base} (copy)${ext}` : `${base} (copy ${variant.n})${ext}`;
+  }
+  return inChapter ? `${base}-${variant.n}${ext}` : `${base} (${variant.n})${ext}`;
+}
+
 /**
  * Validate a new file or folder name typed by the user. Returns a
  * plain-language problem, or null when the name is usable.

@@ -7,6 +7,8 @@ import {
   isArchivePath,
   isChapterFolderPath,
   isProtectedFolder,
+  isTidiedChapterFileName,
+  variantName,
   isSameOrInside,
   isValidMoveDestination,
   normalizeBookPath,
@@ -127,5 +129,29 @@ describe('validateEntryName', () => {
     expect(validateEntryName('what?')).toMatch(/character/);
     expect(validateEntryName('_archive-old')).toMatch(/reserved/);
     expect(validateEntryName('x'.repeat(201))).toMatch(/too long/);
+  });
+});
+
+describe('chapter tidy-up safe names', () => {
+  it('spots names the chapter tidy-up would rename or delete', () => {
+    expect(isTidiedChapterFileName('chapters/02-a/draft (copy).md')).toBe(true);
+    expect(isTidiedChapterFileName('chapters/02-a/chapter-two.md')).toBe(true);
+    expect(isTidiedChapterFileName('chapters/02-a/sub/notes2.md')).toBe(true);
+    expect(isTidiedChapterFileName('chapters/02-a/draft-copy.md')).toBe(false);
+    expect(isTidiedChapterFileName('chapters/02-a/notes.md')).toBe(false);
+    expect(isTidiedChapterFileName('chapters/02-a/ideas.md')).toBe(false);
+    expect(isTidiedChapterFileName('chapters/02-a/draft.txt')).toBe(false);
+    expect(isTidiedChapterFileName('source/draft (copy).md')).toBe(false);
+    expect(isTidiedChapterFileName('_archive/chapters/02-a/draft (2).md')).toBe(false);
+  });
+
+  it('builds copy and numbered names that survive the tidy-up', () => {
+    expect(variantName('chapters/02-a', 'draft.md', false, { kind: 'copy', n: 1 })).toBe('draft-copy.md');
+    expect(variantName('chapters/02-a', 'notes.md', false, { kind: 'copy', n: 3 })).toBe('notes-copy-3.md');
+    expect(variantName('chapters/02-a', 'draft.md', false, { kind: 'numbered', n: 2 })).toBe('draft-2.md');
+    expect(variantName('chapters/02-a', 'ideas.md', false, { kind: 'copy', n: 1 })).toBe('ideas (copy).md');
+    expect(variantName('source', 'pitch.md', false, { kind: 'copy', n: 2 })).toBe('pitch (copy 2).md');
+    expect(variantName('source', 'pitch.md', false, { kind: 'numbered', n: 2 })).toBe('pitch (2).md');
+    expect(variantName('', 'research', true, { kind: 'copy', n: 1 })).toBe('research (copy)');
   });
 });
