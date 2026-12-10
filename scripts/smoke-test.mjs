@@ -48,7 +48,16 @@ if (process.platform === 'linux' && !useWine) appArgs.push('--ozone-platform=x11
 
 const command = useWine ? 'wine' : app;
 const commandArgs = useWine ? [app, ...appArgs] : appArgs;
-const env = { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1', ...(useWine ? { WINEDEBUG: '-all' } : {}) };
+// The AppImage unpacks itself (about 470 MB) under TMPDIR and, as the app is
+// stopped with a kill, never removes it: give it a folder we delete at the end,
+// so runs don't pile up in /tmp (which is often a small RAM disk).
+const extractDir = mkdtempSync(path.join(tmpdir(), 'novel-engine-smoke-extract-'));
+const env = {
+  ...process.env,
+  APPIMAGE_EXTRACT_AND_RUN: '1',
+  TMPDIR: extractDir,
+  ...(useWine ? { WINEDEBUG: '-all' } : {}),
+};
 
 // App output goes to a file: under Wine, Electron's Node cannot open a pipe as stdout (EISDIR).
 const logPath = path.join(profileDir, 'smoke-app.log');
@@ -160,6 +169,7 @@ if (!flag('keep')) {
   // Windows can hold files in the profile for a moment after the app exits.
   try {
     rmSync(profileDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+    rmSync(extractDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
   } catch (err) {
     console.warn(`(could not remove the temporary profile ${profileDir}: ${err instanceof Error ? err.message : err})`);
   }
