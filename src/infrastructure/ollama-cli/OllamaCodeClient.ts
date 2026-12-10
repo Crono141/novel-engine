@@ -104,6 +104,13 @@ export class OllamaCodeClient implements IModelProvider {
 
   /** Cached model context window sizes (from /api/show). */
   private contextWindowCache: Map<string, number> = new Map();
+  /**
+   * Cached model capabilities from /api/show (e.g. ['completion', 'tools',
+   * 'thinking']); absent when this Ollama doesn't report them.
+   */
+  private capabilitiesCache: Map<string, string[]> = new Map();
+  /** Features Ollama refused for a model at runtime (fallback when capabilities are unknown). */
+  private refusedFeatures: Map<string, Set<'thinking' | 'tools'>> = new Map();
 
   constructor(
     private booksDir: string,
@@ -331,9 +338,15 @@ export class OllamaCodeClient implements IModelProvider {
     // Build message array for the Ollama /api/chat endpoint
     const apiMessages = this.buildChatMessages(systemPrompt, messages);
 
-    // Determine if thinking should be enabled:
-    // Enabled by default unless thinkingBudget is explicitly 0
-    const thinkingEnabled = params.thinkingBudget !== 0;
+    // Look up model context window (and capabilities) before building the request
+    const rawContextWindow = await this.getModelContextWindow(model);
+
+    // Thinking is on by default unless thinkingBudget is explicitly 0 — but
+    // only for models that can think: Ollama rejects `think: true` for the
+    // rest (e.g. llama3.2), which failed every chat with those models.
+    // Likewise tools are only sent to models that support them.
+    const thinkingEnabled = params.thinkingBudget !== 0 && this.modelSupports(model, 'thinking');
+    const toolsEnabled = this.modelSupports(model, 'tools');
 
     // Resolve working directory for tool execution
     const bookDir = bookSlug
@@ -344,7 +357,7 @@ export class OllamaCodeClient implements IModelProvider {
     const _totalChars = apiMessages.reduce((s, m) => s + m.content.length, 0);
     console.log(
       `[OllamaCodeClient] Streaming: model=${model}, think=${thinkingEnabled}, ` +
-      `tools=${OLLAMA_TOOLS.length}, maxTurns=${maxTurns}, msgs=${apiMessages.length}, ` +
+      `tools=${toolsEnabled ? OLLAMA_TOOLS.length : 0}, maxTurns=${maxTurns}, msgs=${apiMessages.length}, ` +
       `~${Math.ceil(_totalChars / 3.5).toLocaleString()} est tokens (${_totalChars.toLocaleString()} chars), ` +
       `conversationId=${conversationId}`,
     );
@@ -367,8 +380,7 @@ export class OllamaCodeClient implements IModelProvider {
     let totalInputTokens = 0;
     let totalOutputTokens = 0;
 
-    // Look up model context window for num_ctx, capped at the global ceiling
-    const rawContextWindow = await this.getModelContextWindow(model);
+    // Model context window for num_ctx, capped at the global ceiling
     const contextWindow = rawContextWindow
       ? Math.min(rawContextWindow, MAX_CALL_CONTEXT_TOKENS)
       : MAX_CALL_CONTEXT_TOKENS;
@@ -427,6 +439,7 @@ export class OllamaCodeClient implements IModelProvider {
           model,
           apiMessages,
           thinkingEnabled,
+          toolsEnabled,
           contextWindow,
           controller,
           tracker,
@@ -666,33 +679,52 @@ export class OllamaCodeClient implements IModelProvider {
     model: string;
     apiMessages: OllamaMessage[];
     thinkingEnabled: boolean;
+    toolsEnabled: boolean;
     contextWindow?: number;
     controller: AbortController;
     tracker: StreamSessionTracker;
     wrappedOnEvent: (event: StreamEvent) => void;
     turn: number;
   }): Promise<TurnResult> {
-    const { model, apiMessages, thinkingEnabled, contextWindow, controller, tracker, wrappedOnEvent, turn } = params;
+    const { model, apiMessages, contextWindow, controller, tracker, wrappedOnEvent, turn } = params;
 
-    const response = await fetch(`${this.baseUrl}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model,
-        messages: apiMessages,
-        stream: true,
-        think: thinkingEnabled,
-        tools: OLLAMA_TOOLS,
-        ...(contextWindow ? { options: { num_ctx: contextWindow } } : {}),
-      }),
-      signal: controller.signal,
-      // @ts-expect-error -- undici dispatcher is valid for Node.js fetch but not in DOM types
-      dispatcher: ollamaDispatcher,
-    });
+    // When this Ollama doesn't report capabilities, a feature the model lacks
+    // is only discovered when the request is refused ("does not support
+    // thinking" / "tools"): remember it and retry without it.
+    let response: Response;
+    for (;;) {
+      const think = params.thinkingEnabled && this.modelSupports(model, 'thinking');
+      const tools = params.toolsEnabled && this.modelSupports(model, 'tools');
+      response = await fetch(`${this.baseUrl}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          messages: apiMessages,
+          stream: true,
+          think,
+          ...(tools ? { tools: OLLAMA_TOOLS } : {}),
+          ...(contextWindow ? { options: { num_ctx: contextWindow } } : {}),
+        }),
+        signal: controller.signal,
+        // @ts-expect-error -- undici dispatcher is valid for Node.js fetch but not in DOM types
+        dispatcher: ollamaDispatcher,
+      });
+      if (response.ok) break;
 
-    if (!response.ok) {
       const errorText = await response.text().catch(() => 'Unknown error');
-      throw new Error(`Ollama API error ${response.status}: ${errorText}`);
+      const refused = response.status === 400
+        ? (think && /does not support thinking/i.test(errorText) ? 'thinking'
+          : tools && /does not support tools/i.test(errorText) ? 'tools'
+          : null)
+        : null;
+      if (!refused) {
+        throw new Error(`Ollama API error ${response.status}: ${errorText}`);
+      }
+      console.warn(`[OllamaCodeClient] ${model} does not support ${refused} — retrying without it`);
+      const set = this.refusedFeatures.get(model) ?? new Set<'thinking' | 'tools'>();
+      set.add(refused);
+      this.refusedFeatures.set(model, set);
     }
 
     if (!response.body) {
@@ -887,7 +919,18 @@ export class OllamaCodeClient implements IModelProvider {
   }
 
   /**
-   * Look up a model's context window size via /api/show, then local CLI fallback.
+   * Whether the model supports a feature: per its /api/show capabilities when
+   * Ollama reported them, otherwise unless Ollama has refused it for this model.
+   */
+  private modelSupports(model: string, feature: 'thinking' | 'tools'): boolean {
+    if (this.refusedFeatures.get(model)?.has(feature)) return false;
+    const capabilities = this.capabilitiesCache.get(model);
+    return capabilities ? capabilities.includes(feature) : true;
+  }
+
+  /**
+   * Look up a model's context window size via /api/show (caching its
+   * capabilities from the same reply), then local CLI fallback.
    * Cached per model for the session lifetime.
    */
   private async getModelContextWindow(model: string): Promise<number | undefined> {
@@ -897,11 +940,14 @@ export class OllamaCodeClient implements IModelProvider {
       const resp = await fetch(`${this.baseUrl}/api/show`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: model }),
+        body: JSON.stringify({ model, name: model }),
         signal: AbortSignal.timeout(5_000),
       });
       if (resp.ok) {
         const data = await resp.json() as Record<string, unknown>;
+        if (Array.isArray(data.capabilities)) {
+          this.capabilitiesCache.set(model, data.capabilities.filter((c): c is string => typeof c === 'string'));
+        }
         const info = data.model_info as Record<string, unknown> | undefined;
         if (info) {
           for (const [key, value] of Object.entries(info)) {

@@ -406,3 +406,78 @@ describe('isAvailable on a local server', () => {
     expect(cli.startServe).not.toHaveBeenCalled();
   });
 });
+
+describe('model capabilities', () => {
+  const show = (capabilities?: string[]) => () =>
+    new Response(JSON.stringify({ model_info: { 'llama.context_length': 131_072 }, ...(capabilities ? { capabilities } : {}) }), { status: 200 });
+  const chatBodies = (calls: { url: string; init?: RequestInit }[]) =>
+    calls.filter((c) => c.url.endsWith('/api/chat')).map((c) => chatBody(c));
+
+  it('does not ask a model that cannot think for thinking (llama3.2: completion + tools)', async () => {
+    const { stub, calls } = makeOllamaFetchStub({
+      chatQueue: [() => chatResponse([contentChunk('OK'), doneChunk(5, 1)])],
+      showResponse: show(['completion', 'tools']),
+    });
+    vi.stubGlobal('fetch', stub);
+
+    await send(makeClient());
+
+    const [body] = chatBodies(calls);
+    expect(body.think).toBe(false);
+    expect((body.tools as unknown[]).length).toBe(6);
+    expect(events.at(-1)).toMatchObject({ type: 'done' });
+  });
+
+  it('leaves tools out for a model without tool support', async () => {
+    const { stub, calls } = makeOllamaFetchStub({
+      chatQueue: [() => chatResponse([contentChunk('OK'), doneChunk(5, 1)])],
+      showResponse: show(['completion']),
+    });
+    vi.stubGlobal('fetch', stub);
+
+    await send(makeClient());
+
+    expect(chatBodies(calls)[0]).not.toHaveProperty('tools');
+  });
+
+  it('still asks a thinking model to think', async () => {
+    const { stub, calls } = makeOllamaFetchStub({
+      chatQueue: [() => chatResponse([contentChunk('OK'), doneChunk(5, 1)])],
+      showResponse: show(['completion', 'tools', 'thinking']),
+    });
+    vi.stubGlobal('fetch', stub);
+
+    await send(makeClient());
+
+    expect(chatBodies(calls)[0].think).toBe(true);
+  });
+
+  it('retries without thinking when an Ollama that reports no capabilities refuses it', async () => {
+    const { stub, calls } = makeOllamaFetchStub({
+      chatQueue: [
+        () => new Response('{"error":"\\"llama3.2:latest\\" does not support thinking"}', { status: 400 }),
+        () => chatResponse([contentChunk('OK'), doneChunk(5, 1)]),
+      ],
+      showResponse: show(),
+    });
+    vi.stubGlobal('fetch', stub);
+
+    await send(makeClient());
+
+    expect(chatBodies(calls).map((b) => b.think)).toEqual([true, false]);
+    expect(events.some((e) => e.type === 'error')).toBe(false);
+    expect(events.at(-1)).toMatchObject({ type: 'done' });
+  });
+
+  it('still reports other request errors', async () => {
+    const { stub } = makeOllamaFetchStub({
+      chatQueue: [() => new Response('{"error":"model not found"}', { status: 404 })],
+      showResponse: show(['completion']),
+    });
+    vi.stubGlobal('fetch', stub);
+
+    await send(makeClient());
+
+    expect(events.find((e) => e.type === 'error')).toMatchObject({ message: expect.stringContaining('model not found') });
+  });
+});
