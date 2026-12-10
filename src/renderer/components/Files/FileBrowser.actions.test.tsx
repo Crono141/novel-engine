@@ -148,6 +148,17 @@ describe('FileBrowser ⋯ menu', () => {
     expect(order).toEqual(['save', 'rename', 'save']);
   });
 
+  it('does nothing (and says why) when the open file can\'t be saved first', async () => {
+    const { bridge } = renderBrowser('source');
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    useOpenEditorStore.getState().register('book-a', 'source/ideas.md', async () => {
+      throw new Error('EIO');
+    });
+    fireEvent.click(within(await openMenuFor('ideas.md')).getByRole('menuitem', { name: 'Archive' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn't be saved first, so nothing was moved/);
+    expect(bridge.files.archive).not.toHaveBeenCalled();
+  });
+
   it('renames inline: Enter commits, Escape cancels', async () => {
     const { bridge } = renderBrowser('source');
     let menu = await openMenuFor('ideas.md');

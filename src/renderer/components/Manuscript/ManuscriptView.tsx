@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { normalizeBookPath } from '@domain/bookPaths';
 import type { ManuscriptAssembly } from '@domain/types';
 import { useBookStore } from '../../stores/bookStore';
 import { useFileChangeStore } from '../../stores/fileChangeStore';
@@ -16,10 +17,11 @@ import { VersionHistoryModal } from '../common/VersionHistoryModal';
 import { ChapterRail, useChapterList } from './ChapterRail';
 import { remapChapterPath, structuralUndoKey, useChapterStructure } from './useChapterStructure';
 import { UserEditsDiffModal } from './UserEditsDiffModal';
+import { UnsavedTextBanner } from './UnsavedTextBanner';
 
 /** Verity-authored chapter drafts (body chapters 02+) get tracked-edit UI: every change is versioned and surfaced to Verity. */
 function isVerityDraft(path: string): boolean {
-  const match = path.match(/^chapters\/(\d+)-[^/]+\/draft\.md$/);
+  const match = normalizeBookPath(path).match(/^chapters\/(\d+)-[^/]+\/draft\.md$/);
   return match !== null && parseInt(match[1], 10) >= 2;
 }
 
@@ -159,8 +161,9 @@ export function ManuscriptView(): React.ReactElement {
       setScope('chapter');
     }
     if (payload.filePath) {
-      setFileOverride(payload.filePath);
-      const chapter = payload.filePath.match(/^chapters\/([^/]+)\//)?.[1];
+      const filePath = normalizeBookPath(payload.filePath);
+      setFileOverride(filePath);
+      const chapter = filePath.match(/^chapters\/([^/]+)\//)?.[1];
       if (chapter) setSelectedSlug(chapter);
     }
     if (payload.manuscriptMode) setMode(payload.manuscriptMode);
@@ -514,6 +517,7 @@ export function ManuscriptView(): React.ReactElement {
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
+        <UnsavedTextBanner bookSlug={activeSlug} />
         {/* Toolbar */}
         <div className="flex shrink-0 items-center gap-3.5 border-b border-ne-line-soft px-5 py-2.5">
           <Segmented<Mode>

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { renderMarkdown } from '../../util/renderMarkdown';
 import { useBookStore } from '../../stores/bookStore';
+import { useUnsavedTextStore } from '../../stores/unsavedTextStore';
 import { VersionHistoryPanel } from './VersionHistoryPanel';
 import type { EditorApi } from '../Editor/WysiwygEditor';
 
@@ -47,8 +48,10 @@ export function FileEditor({
   }, [initialContent, filePath]);
 
   // Save handler
-  const handleSave = useCallback(async () => {
-    if (disabled || !hasUnsavedChanges) return;
+  /** True when everything is saved (or nothing needed saving); false when unsaved work remains. */
+  const handleSave = useCallback(async (): Promise<boolean> => {
+    if (!hasUnsavedChanges) return true;
+    if (disabled) return false;
 
     setSaveStatus('saving');
     try {
@@ -63,9 +66,11 @@ export function FileEditor({
       saveTimeoutRef.current = setTimeout(() => {
         setSaveStatus('idle');
       }, 2000);
+      return true;
     } catch (err) {
       console.error('Failed to save file:', err);
       setSaveStatus('idle');
+      return false;
     }
   }, [content, hasUnsavedChanges, onSave, disabled]);
 
@@ -100,12 +105,16 @@ export function FileEditor({
   onSaveRef.current = onSave;
   const handleSaveRef = useRef(handleSave);
   handleSaveRef.current = handleSave;
+  const filePathRef = useRef(filePath);
+  filePathRef.current = filePath;
 
   useEffect(() => {
     onApi?.({
       getMarkdown: () => contentRef.current,
       isDirty: () => contentRef.current !== savedContentRef.current,
-      save: () => handleSaveRef.current(),
+      save: async () => {
+        if (!(await handleSaveRef.current())) throw new Error(`Couldn't save your changes to ${filePathRef.current}.`);
+      },
     });
     return () => onApi?.(null);
   }, [onApi]);
@@ -115,9 +124,17 @@ export function FileEditor({
   // Goes through onSave so the owner can skip a write it already made.
   useEffect(() => {
     return () => {
-      if (!disabledRef.current && contentRef.current !== savedContentRef.current) {
-        onSaveRef.current(contentRef.current).catch((err) => console.error('Auto-save failed:', err));
+      if (contentRef.current === savedContentRef.current) return;
+      const text = contentRef.current;
+      const keep = (): void => useUnsavedTextStore.getState().keep(useBookStore.getState().activeSlug, filePath, text);
+      if (disabledRef.current) {
+        keep(); // can't save while the book is locked — keep the text rather than lose it
+        return;
       }
+      onSaveRef.current(text).catch((err) => {
+        console.error('Auto-save failed:', err);
+        keep();
+      });
     };
   }, [filePath]);
 
