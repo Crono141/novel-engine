@@ -1,6 +1,6 @@
 import { app, BrowserWindow, ipcMain, nativeTheme, protocol, net, shell } from 'electron';
 import path from 'node:path';
-import { readFileSync } from 'node:fs';
+import { accessSync, constants as fsConstants, existsSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { execFile as execFileCb, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -50,7 +50,7 @@ if (squirrelStartup) {
 
 // Linux: prefer X11 over native Wayland (GPU crashes on some drivers); the
 // AppImage cannot pass the flag itself, so it relaunches once with it.
-import { hasOzoneArg, x11RelaunchTarget, X11_SWITCH } from './linuxDisplay';
+import { cleanRelaunchCommand, hasOzoneArg, x11RelaunchTarget, X11_SWITCH } from './linuxDisplay';
 import { runStartup } from './startup';
 const x11Relaunch = x11RelaunchTarget({
   platform: process.platform,
@@ -849,6 +849,15 @@ async function initializeApp(): Promise<void> {
   createWindow();
 }
 
+function isExecutable(file: string): boolean {
+  try {
+    accessSync(file, fsConstants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // ── App Lifecycle ──────────────────────────────────────────────────
 
 runStartup({
@@ -857,8 +866,16 @@ runStartup({
   // Not app.relaunch(): its relauncher helper runs from the AppImage's FUSE
   // mount, which is torn down when this process exits, so the new copy never
   // starts. Run the AppImage file again instead (it gets its own mount), and
-  // exit only once that process has started.
-  relaunch: (target) => spawn(target, [...process.argv.slice(1), X11_SWITCH], { detached: true, stdio: 'ignore' }),
+  // exit only once that process has started. It goes through bash so it
+  // carries none of this process's open files: one of them keeps the first
+  // AppImage launcher (and its mount) alive for as long as the new copy runs.
+  relaunch: (target) => {
+    const cmd = cleanRelaunchCommand(target, [...process.argv.slice(1), X11_SWITCH], {
+      bash: existsSync('/bin/bash') ? '/bin/bash' : null,
+      targetIsExecutable: isExecutable(target),
+    });
+    return spawn(cmd.file, cmd.args, { detached: true, stdio: 'ignore' });
+  },
   initialize: initializeApp,
   focusExisting: () => {
     if (!mainWindow || mainWindow.isDestroyed()) {
