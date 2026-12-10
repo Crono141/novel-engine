@@ -10,6 +10,8 @@ import type {
 
 type FindReplaceModalProps = {
   onClose: () => void;
+  /** Start with this search (from the chapter's find bar: "Search whole book"). */
+  initialQuery?: string;
 };
 
 type Phase = 'input' | 'preview' | 'result';
@@ -256,11 +258,11 @@ function ResultSection({ result }: { result: FindReplaceApplyResult }): React.Re
 
 // ─── Main Modal Component ───────────────────────────────────────────
 
-export function FindReplaceModal({ onClose }: FindReplaceModalProps): React.ReactElement {
+export function FindReplaceModal({ onClose, initialQuery = '' }: FindReplaceModalProps): React.ReactElement {
   const { activeSlug } = useBookStore();
 
   // Input phase state
-  const [searchTerm, setSearchTerm] = useState('');
+  const [searchTerm, setSearchTerm] = useState(initialQuery);
   const [replacement, setReplacement] = useState('');
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [useRegex, setUseRegex] = useState(false);

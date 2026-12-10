@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import { EditorState } from '@tiptap/pm/state';
 import { Node as PMNode } from '@tiptap/pm/model';
@@ -8,6 +8,8 @@ import { VersionHistoryPanel } from '../Files/VersionHistoryPanel';
 import { editorExtensions } from '../../editor/editorExtensions';
 import { parseMarkdown, serializeMarkdown, SourceMap, type ParsedMarkdown } from '../../editor/markdownDoc';
 import { EditorToolbar } from './EditorToolbar';
+import { RibbonHeader, type RibbonHost } from './ribbon';
+import { proseFindAdapter, type FindAdapter, type TiptapLike } from '../../util/find';
 import { useUnsavedTextStore } from '../../stores/unsavedTextStore';
 
 /** Lets the Manuscript view carry unsaved work across an Editor ⇄ RAW switch. */
@@ -20,6 +22,8 @@ export type EditorApi = {
    * the work couldn't be saved (write failed, or the editor is read-only).
    */
   save: () => Promise<void>;
+  /** Find (and replace) in this editor's text; null until it's ready. */
+  findAdapter?: () => FindAdapter | null;
 };
 
 type WysiwygEditorProps = {
@@ -38,7 +42,7 @@ type WysiwygEditorProps = {
   baseContent?: string;
   /** After reverting to an older version from the history panel (the new file content). */
   onReverted?: (content: string) => void;
-};
+} & RibbonHost;
 
 function countWords(doc: PMNode): number {
   return doc.textBetween(0, doc.content.size, ' ', ' ').split(/\s+/).filter((w) => w.length > 0).length;
@@ -57,7 +61,12 @@ export function WysiwygEditor({
   onApi,
   baseContent,
   onReverted,
+  ribbonSlot,
+  topInset = 0,
+  layout,
+  leading,
 }: WysiwygEditorProps): React.ReactElement {
+  const host: RibbonHost = { ribbonSlot };
   const { activeSlug } = useBookStore();
   /**
    * Where this editor's text belongs, captured when it opened: the book (a book
@@ -97,7 +106,8 @@ export function WysiwygEditor({
       editable: !disabled,
       editorProps: {
         attributes: {
-          class: `${PROSE_CLASS} max-w-[68ch] min-h-full outline-none`,
+          // pre-wrap, not ProseMirror's break-spaces: lines wrap exactly as in the Reader.
+          class: `${PROSE_CLASS} ${layout?.widthClass ?? 'max-w-[68ch]'} min-h-full outline-none !whitespace-pre-wrap`,
           spellcheck: 'true',
           'aria-label': 'Chapter editor',
           'data-prose-root': 'true',
@@ -138,6 +148,8 @@ export function WysiwygEditor({
   }, [editor, disabled]);
 
   const saveRef = useRef<() => Promise<boolean>>(async () => true);
+  /** One find adapter per editor instance (it keeps the matches between calls). */
+  const findAdapterRef = useRef<() => FindAdapter | null>(() => null);
 
   useEffect(() => {
     onApi?.({
@@ -146,6 +158,7 @@ export function WysiwygEditor({
       save: async () => {
         if (!(await saveRef.current())) throw new Error(`Couldn't save your changes to ${filePath}.`);
       },
+      findAdapter: () => findAdapterRef.current(),
     });
     return () => onApi?.(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -211,8 +224,38 @@ export function WysiwygEditor({
 
   const fileName = filePath.split('/').pop() ?? filePath;
 
+  // The text stays put while the ribbon above it changes height (it opens,
+  // a banner comes or goes): the room above the text changes by the same
+  // amount as the scroll position. And keep the caret clear of the ribbon.
+  const scrollRootRef = useRef<HTMLDivElement>(null);
+  const insetRef = useRef(0);
+  useLayoutEffect(() => {
+    const el = scrollRootRef.current;
+    const delta = topInset - insetRef.current;
+    insetRef.current = topInset;
+    if (el && delta !== 0) el.scrollTop += delta;
+  }, [topInset]);
+  useEffect(() => {
+    let adapter: FindAdapter | null = null;
+    findAdapterRef.current = () => {
+      if (!editor || editor.isDestroyed || !scrollRootRef.current) return null;
+      adapter ??= proseFindAdapter(editor.view.dom, scrollRootRef.current, { editor: editor as unknown as TiptapLike });
+      return adapter;
+    };
+    return () => {
+      adapter?.clear();
+      findAdapterRef.current = () => null;
+    };
+  }, [editor]);
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    const margin = { top: topInset + 24, bottom: 24, left: 0, right: 0 };
+    editor.view.setProps({ scrollMargin: margin, scrollThreshold: margin });
+  }, [editor, topInset]);
+
   return (
     <div className="flex h-full min-h-0 flex-col">
+      <RibbonHeader host={host}>
       <div className="flex shrink-0 items-center justify-between border-b border-ne-line-soft px-6 py-2">
         <div className="flex items-center gap-2 text-sm text-ne-ink-dim">
           <span className="font-medium text-ne-ink">{fileName}</span>
@@ -247,11 +290,15 @@ export function WysiwygEditor({
       </div>
 
       {editor && <EditorToolbar editor={editor} disabled={disabled} />}
+      </RibbonHeader>
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div
+          ref={scrollRootRef}
           data-scroll-root
-          className={`min-h-0 overflow-y-auto px-10 py-12 pb-24 ${showHistory ? 'w-1/2' : 'flex-1'} ${disabled ? 'opacity-60' : ''}`}
+          data-scroll-inset={topInset}
+          style={{ paddingTop: (layout?.padTop ?? 48) + topInset, scrollPaddingTop: topInset + 16 }}
+          className={`min-h-0 overflow-y-auto ${layout?.padClass ?? 'px-10 pb-24'} ${showHistory ? 'w-1/2' : 'flex-1'} ${disabled ? 'opacity-60' : ''}`}
           onMouseDown={(e) => {
             marginPressRef.current = e.target === e.currentTarget;
           }}
@@ -269,10 +316,11 @@ export function WysiwygEditor({
             placeCaretNear(editor, e.clientX, e.clientY);
           }}
         >
+          {leading}
           <EditorContent editor={editor} className="h-full" />
         </div>
         {showHistory && activeSlug && (
-          <div className="w-1/2 border-l border-ne-line">
+          <div className="w-1/2 border-l border-ne-line" style={{ paddingTop: topInset }}>
             <VersionHistoryPanel
               bookSlug={activeSlug}
               filePath={filePath}

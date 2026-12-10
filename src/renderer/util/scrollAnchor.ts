@@ -75,16 +75,25 @@ function scrollRoot(view: HTMLElement): HTMLElement | null {
 const clamp01 = (n: number): number => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0);
 
 /** The place shown in `view` (the element containing one of the three views), or null if unknown. */
+/**
+ * Room an editor leaves above its text for the header ribbon that floats over
+ * it (0 in the Reader). Scrolled by exactly this much, the text sits where
+ * the Reader's does at the top.
+ */
+function topInset(scroller: HTMLElement): number {
+  return Number(scroller.dataset.scrollInset) || 0;
+}
+
 export function captureScrollAnchor(view: HTMLElement | null): ScrollAnchor | null {
   const scroller = view && scrollRoot(view);
   if (!scroller) return null;
-  if (scroller.scrollTop <= 0) return { block: 0, blocks: 1, fraction: 0 };
+  if (scroller.scrollTop <= topInset(scroller)) return { block: 0, blocks: 1, fraction: 0 };
 
   if (scroller instanceof HTMLTextAreaElement) {
     const starts = markdownBlockStartLines(scroller.value);
     if (starts.length === 0) return null;
     const tops = measureTextareaLineTops(scroller);
-    const y = scroller.scrollTop + (parseFloat(getComputedStyle(scroller).paddingTop) || 0);
+    const y = scroller.scrollTop + (parseFloat(getComputedStyle(scroller).paddingTop) || 0) - topInset(scroller);
     let line = 0;
     for (let i = 0; i < tops.length && tops[i] <= y; i++) line = i;
     const block = blockOfLine(starts, line);
@@ -113,7 +122,7 @@ export function applyScrollAnchor(view: HTMLElement | null, anchor: ScrollAnchor
   const scroller = view && scrollRoot(view);
   if (!scroller) return false;
   if (anchor.block === 0 && anchor.fraction === 0) {
-    scroller.scrollTop = 0;
+    scroller.scrollTop = topInset(scroller);
     return true;
   }
 
@@ -128,7 +137,7 @@ export function applyScrollAnchor(view: HTMLElement | null, anchor: ScrollAnchor
     const block = targetBlock(anchor, starts.length);
     const blockTop = tops[starts[block]] ?? 0;
     const blockBottom = block + 1 < starts.length ? tops[starts[block + 1]] : scroller.scrollHeight;
-    const padTop = parseFloat(getComputedStyle(scroller).paddingTop) || 0;
+    const padTop = (parseFloat(getComputedStyle(scroller).paddingTop) || 0) - topInset(scroller);
     scroller.scrollTop = Math.max(0, blockTop + anchor.fraction * (blockBottom - blockTop) - padTop);
     return true;
   }

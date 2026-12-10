@@ -10,6 +10,8 @@ import { captureScrollAnchor, restoreScrollAnchor } from '../../../util/scrollAn
 import { caretInside, readSelectedPassage, showHeldHighlight } from '../../../util/selectedPassage';
 import { useChapterSelectionStore } from '../../../stores/chapterSelectionStore';
 import { UnsavedTextBanner } from '../../Manuscript/UnsavedTextBanner';
+import { useChapterFind } from '../../Editor/useChapterFind';
+import { FindReplaceModal } from '../../Files/FindReplaceModal';
 
 type Mode = 'reader' | 'editor' | 'raw';
 const MODES: { id: Mode; label: string }[] = [
@@ -54,6 +56,15 @@ export function ChapterTab(): React.ReactElement {
   const editorRef = useRef<BookFileEditorHandle | null>(null);
   /** The area that shows the Reader, Editor or RAW (for keeping your place across a switch). */
   const viewRef = useRef<HTMLDivElement | null>(null);
+  const [bookSearch, setBookSearch] = useState<string | null>(null);
+  const find = useChapterFind({
+    viewRef,
+    surface: 'workspace',
+    mode,
+    targetKey: `${activeSlug}:${selected}`,
+    editorRef,
+    onSearchBook: setBookSearch,
+  });
 
   // Book switch → reset so the new book's default is adopted.
   useEffect(() => {
@@ -115,6 +126,7 @@ export function ChapterTab(): React.ReactElement {
     if (next === mode) return;
     const place = captureScrollAnchor(viewRef.current);
     if (mode !== 'reader' && next !== 'reader') await editorRef.current?.prepareModeSwitch();
+    if (mode !== 'reader' && next === 'reader') await editorRef.current?.hideRibbon();
     setMode(next);
     restoreScrollAnchor(() => viewRef.current, place);
   };
@@ -258,7 +270,8 @@ export function ChapterTab(): React.ReactElement {
           </button>
         </div>
       )}
-      <div ref={viewRef} className="flex min-h-0 flex-1 flex-col">
+      <div ref={viewRef} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      {find.overlay}
       {mode !== 'reader' && selected && activeSlug ? (
         <BookFileEditor
           key={`${activeSlug}:${selected}`}
@@ -266,10 +279,16 @@ export function ChapterTab(): React.ReactElement {
           surface="workspace"
           bookSlug={activeSlug}
           filePath={`chapters/${selected}/draft.md`}
+          ribbonExtra={find.ribbonBar}
           mode={mode}
           chapterTitle={chapterLabel(selected)}
           onPathChange={handlePathChange}
-          onClose={() => setMode('reader')}
+          onClose={() => {
+            // The ribbon has already slid away (in the editor); keep the place.
+            const place = captureScrollAnchor(viewRef.current);
+            setMode('reader');
+            restoreScrollAnchor(() => viewRef.current, place);
+          }}
         />
       ) : (
         /* Typeset draft */
@@ -299,6 +318,7 @@ export function ChapterTab(): React.ReactElement {
         </div>
       )}
 
+      {bookSearch !== null && <FindReplaceModal initialQuery={bookSearch} onClose={() => setBookSearch(null)} />}
       {historyPath && activeSlug && (
         <VersionHistoryModal
           bookSlug={activeSlug}

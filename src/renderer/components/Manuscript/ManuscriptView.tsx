@@ -14,6 +14,7 @@ import { useChapterSelectionStore } from '../../stores/chapterSelectionStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import type { SelectedPassage } from '@domain/selectedPassage';
 import { FindReplaceModal } from '../Files/FindReplaceModal';
+import { useChapterFind } from '../Editor/useChapterFind';
 import { Icon } from '../common/Icon';
 import { ProseViewer, useBookFile } from '../common/ProseViewer';
 import { VersionHistoryModal } from '../common/VersionHistoryModal';
@@ -278,10 +279,33 @@ export function ManuscriptView(): React.ReactElement {
   }, []);
 
   /** Switching Editor ⇄ RAW carries unsaved work across (saved first, like leaving the editor). */
+  /** "Chapter 3" above the text, in the Reader and the Editor alike. */
+  const chapterLabel =
+    selectedChapter?.kind === 'body' ? (
+      <div className="mx-auto mb-3 max-w-[68ch] font-ne-ui text-[13px] font-semibold uppercase tracking-[0.1em] text-ne-brass">
+        Chapter {selectedChapter.number}
+      </div>
+    ) : null;
+
+  // Ctrl+F / Ctrl+H: find (and replace) in the chapter or file on screen.
+  const [bookSearchSeed, setBookSearchSeed] = useState('');
+  const find = useChapterFind({
+    viewRef,
+    surface: 'manuscript',
+    mode,
+    targetKey: `${activeSlug}:${scope}:${editing ? editorPath : draftPath}`,
+    editorRef,
+    onSearchBook: (query) => {
+      setBookSearchSeed(query);
+      setShowFindReplace(true);
+    },
+  });
+
   const handleModeChange = async (next: Mode): Promise<void> => {
     if (next === mode) return;
     const place = captureScrollAnchor(viewRef.current);
     if (editing && next !== 'reader') await editorRef.current?.prepareModeSwitch();
+    if (editing && next === 'reader') await editorRef.current?.hideRibbon();
     setMode(next);
     restoreScrollAnchor(() => viewRef.current, place);
   };
@@ -472,7 +496,8 @@ export function ManuscriptView(): React.ReactElement {
         </div>
 
         {/* Body */}
-        <div ref={viewRef} className="flex min-h-0 flex-1 flex-col">
+        <div ref={viewRef} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        {find.overlay}
         {mode === 'reader' && scope === 'chapter' && (
           <div data-scroll-root className="min-h-0 flex-1 overflow-y-auto px-10 py-12 pb-24">
             {chapterFile.error || !selectedChapter?.hasDraft ? (
@@ -483,11 +508,7 @@ export function ManuscriptView(): React.ReactElement {
               <div className="pt-8 text-center text-sm text-ne-ink-faint">Loading…</div>
             ) : (
               <>
-                {selectedChapter?.kind === 'body' && (
-                  <div className="mx-auto mb-3 max-w-[68ch] font-ne-ui text-[13px] font-semibold uppercase tracking-[0.1em] text-ne-brass">
-                    Chapter {selectedChapter.number}
-                  </div>
-                )}
+                {chapterLabel}
                 <ProseViewer content={chapterFile.content} wide />
               </>
             )}
@@ -519,9 +540,19 @@ export function ManuscriptView(): React.ReactElement {
               mode={mode === 'raw' ? 'raw' : 'editor'}
               chapterTitle={selectedChapter?.title ?? selectedSlug ?? ''}
               onPathChange={handleEditorPathChange}
+              leading={fileOverride ? undefined : chapterLabel}
+              ribbonExtra={find.ribbonBar}
               onClose={() => {
-                setFileOverride(null);
+                // Close slides the ribbon away first (in the editor); keep the
+                // place when it's the chapter itself that was open.
+                if (fileOverride) {
+                  setFileOverride(null);
+                  setMode('reader');
+                  return;
+                }
+                const place = captureScrollAnchor(viewRef.current);
                 setMode('reader');
+                restoreScrollAnchor(() => viewRef.current, place);
               }}
             />
           ) : (
@@ -530,7 +561,15 @@ export function ManuscriptView(): React.ReactElement {
         </div>
       </div>
 
-      {showFindReplace && <FindReplaceModal onClose={() => setShowFindReplace(false)} />}
+      {showFindReplace && (
+        <FindReplaceModal
+          initialQuery={bookSearchSeed}
+          onClose={() => {
+            setShowFindReplace(false);
+            setBookSearchSeed('');
+          }}
+        />
+      )}
       {showHistoryModal && activeSlug && draftPath && (
         <VersionHistoryModal
           bookSlug={activeSlug}
