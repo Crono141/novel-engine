@@ -9,9 +9,11 @@ type MessageBubbleProps = {
   message: Message;
   toolActivity?: string[];  // file paths written during this message's generation
   conversationOverride?: Conversation;  // used by modal to bypass chatStore
+  /** Shown on the writer's last message when its turn did not finish: send it again. */
+  onRetry?: () => void;
 };
 
-export const MessageBubble = memo(function MessageBubble({ message, toolActivity, conversationOverride }: MessageBubbleProps): React.ReactElement {
+export const MessageBubble = memo(function MessageBubble({ message, toolActivity, conversationOverride, onRetry }: MessageBubbleProps): React.ReactElement {
   const isUser = message.role === 'user';
   const hasThinking = message.thinking.length > 0;
 
@@ -37,6 +39,16 @@ export const MessageBubble = memo(function MessageBubble({ message, toolActivity
           >
             Selection: {message.attachment.chapterTitle} {paragraphRange(message.attachment)}
           </div>
+        )}
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            title="The reply to this message didn't finish. Send it again."
+            className="mt-1 rounded px-2 py-0.5 text-[11px] text-blue-600 hover:bg-blue-600/10 dark:text-blue-400"
+          >
+            ↻ Try again
+          </button>
         )}
       </div>
     );

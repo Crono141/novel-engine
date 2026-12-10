@@ -128,4 +128,43 @@ describe('MessageList', () => {
     renderApp(<MessageList />);
     expect(document.querySelectorAll('.justify-end, .justify-start')).toHaveLength(0);
   });
+
+  it('offers Try again on the last message when its turn failed, and sends that message back', () => {
+    const onRetry = vi.fn();
+    renderApp(<MessageList onRetry={onRetry} />, {
+      stores: [
+        [
+          useChatStore,
+          {
+            messages: [
+              makeMessage({ id: 'm1', role: 'user', content: 'Earlier ask' }),
+              makeMessage({ id: 'm2', role: 'assistant', content: 'Fine.' }),
+              makeMessage({ id: 'temp-3', role: 'user', content: 'Move her to the tabletop' }),
+              makeMessage({ id: 'error-4', role: 'assistant', content: 'Error: terminated' }),
+            ],
+          },
+        ],
+      ],
+    });
+
+    const buttons = screen.getAllByRole('button', { name: /try again/i });
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]);
+    expect(onRetry).toHaveBeenCalledWith(expect.objectContaining({ content: 'Move her to the tabletop' }));
+  });
+
+  it('no Try again while a turn runs or after a finished reply', () => {
+    const messages = [
+      makeMessage({ id: 'm1', role: 'user', content: 'Ask' }),
+      makeMessage({ id: 'm2', role: 'assistant', content: 'Answer.' }),
+    ];
+    const { unmount } = renderApp(<MessageList onRetry={vi.fn()} />, { stores: [[useChatStore, { messages }]] });
+    expect(screen.queryByRole('button', { name: /try again/i })).toBeNull();
+    unmount();
+
+    renderApp(<MessageList onRetry={vi.fn()} />, {
+      stores: [[useChatStore, { messages: [makeMessage({ id: 'm1', role: 'user', content: 'Ask' })], isStreaming: true }]],
+    });
+    expect(screen.queryByRole('button', { name: /try again/i })).toBeNull();
+  });
 });

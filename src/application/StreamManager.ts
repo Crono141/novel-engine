@@ -1,5 +1,6 @@
 import type { IDatabaseService, IUsageService } from '@domain/interfaces';
 import type { ActiveStreamInfo, AgentName, FileTouchMap, ProgressStage, StreamEvent } from '@domain/types';
+import { STOPPED_BEFORE_REPLY, STOPPED_MARKER } from '@domain/constants';
 
 /**
  * Parameters needed to start a managed stream.
@@ -37,8 +38,7 @@ export type StreamOptions = {
  * Every CLI stream call in the app should use this instead of manually
  * managing buffers, active stream entries, and done/error cleanup.
  */
-/** Saved as the reply when the writer stopped a turn before any text arrived. */
-export const STOPPED_BEFORE_REPLY = '*[Stopped by the writer before a reply arrived.]*';
+export { STOPPED_BEFORE_REPLY } from '@domain/constants';
 
 export class StreamManager {
   private activeStreams: Map<string, ActiveStreamInfo> = new Map();
@@ -122,7 +122,7 @@ export class StreamManager {
       this.db.saveMessage({
         conversationId,
         role: 'assistant',
-        content: responseBuffer.trim() ? `${responseBuffer.trimEnd()}\n\n*[Stopped by the writer]*` : STOPPED_BEFORE_REPLY,
+        content: responseBuffer.trim() ? `${responseBuffer.trimEnd()}\n\n${STOPPED_MARKER}` : STOPPED_BEFORE_REPLY,
         thinking: thinkingBuffer,
         model,
       });

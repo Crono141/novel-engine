@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AGENT_REGISTRY, STORY_PLANNING_QUICK_ACTIONS } from '@domain/constants';
-import type { Conversation, CreativeAgentName, PipelinePhase } from '@domain/types';
+import type { Conversation, CreativeAgentName, Message, PipelinePhase } from '@domain/types';
 import { openStoryPlanningSession } from '../../actions/agentActions';
 import { useBookStore } from '../../stores/bookStore';
 import { useChatStore } from '../../stores/chatStore';
@@ -221,6 +221,15 @@ export function ChatPane({ phase }: { phase: PipelinePhase | null }): React.Reac
     [sendMessage, thinkingBudget, defaultThinkingBudget, activeSlug],
   );
 
+  // "Try again" on the writer's last message after an interrupted turn: send
+  // it again as-is, with the passage it carried (not whatever is selected now).
+  const handleRetry = useCallback(
+    (message: Message) => {
+      void sendMessage(message.content, defaultThinkingBudget, message.attachment ?? undefined);
+    },
+    [sendMessage, defaultThinkingBudget],
+  );
+
   return (
     <div data-tour="chat-view" className="flex h-full min-h-0 flex-col">
       {/* Pane header — conversation dropdown chip, or the ad-hoc banner */}
@@ -286,7 +295,7 @@ export function ChatPane({ phase }: { phase: PipelinePhase | null }): React.Reac
               </div>
             </div>
           ) : (
-            <MessageList hideStreaming={isReadOnly} />
+            <MessageList hideStreaming={isReadOnly} onRetry={isReadOnly ? undefined : handleRetry} />
           )}
           <ChatInput
             onSend={(content) => void handleSend(content)}

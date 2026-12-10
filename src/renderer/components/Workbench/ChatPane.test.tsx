@@ -9,7 +9,7 @@ import { useViewStore } from '../../stores/viewStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { renderApp } from '../../../test/renderWithState';
 import { resetStoresBeforeEach } from '../../../test/resetStores';
-import { makeAppSettings, makeConversation } from '../../../test/novelEngineMock';
+import { makeAppSettings, makeConversation, makeMessage } from '../../../test/novelEngineMock';
 import { useChapterSelectionStore } from '../../stores/chapterSelectionStore';
 
 resetStoresBeforeEach(
@@ -209,6 +209,46 @@ describe('ChatPane', () => {
 
     fireEvent.click(screen.getByText('Other convo'));
     expect(setActiveConversation).toHaveBeenCalledWith('b');
+  });
+
+  it('Try again resends the interrupted message with the passage it carried, not the current selection', () => {
+    const sendMessage = vi.fn(async () => undefined);
+    const attachment = {
+      path: 'chapters/03-saturation/draft.md', chapterTitle: 'Ch 3', startBlock: 2, endBlock: 2, blockCount: 9,
+      selectedText: 'the bench', firstParagraph: 3, lastParagraph: 3, paragraphCount: 9, sourceExcerpt: 'the bench',
+    };
+    renderApp(<ChatPane phase={SCAFFOLD} />, {
+      stores: [
+        [useBookStore, { activeSlug: 'book-a' }],
+        [useSettingsStore, { settings: makeAppSettings() }],
+        [
+          useChatStore,
+          {
+            conversations: [scaffoldConv()],
+            activeConversation: scaffoldConv(),
+            messages: [
+              makeMessage({ id: 'u1', role: 'user', content: 'Move her to the tabletop', attachment }),
+              makeMessage({ id: 'error-1', role: 'assistant', content: 'Error: terminated' }),
+            ],
+            sendMessage,
+          },
+        ],
+      ],
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }));
+    expect(sendMessage).toHaveBeenCalledWith('Move her to the tabletop', 10000, attachment);
+  });
+
+  it('no Try again in a read-only phase', () => {
+    const conv = scaffoldConv();
+    renderApp(<ChatPane phase={{ ...SCAFFOLD, status: 'complete' }} />, {
+      stores: [
+        [useBookStore, { activeSlug: 'book-a' }],
+        [useChatStore, { conversations: [conv], activeConversation: conv, messages: [makeMessage({ id: 'u1', role: 'user', content: 'Ask' })] }],
+      ],
+    });
+    expect(screen.queryByRole('button', { name: /try again/i })).toBeNull();
   });
 
   it('treats non-active phases as read-only', () => {
