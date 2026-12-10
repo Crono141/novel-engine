@@ -32,6 +32,11 @@ describe('MessageBubble', () => {
     expect(document.querySelector('.justify-start')).not.toBeNull();
   });
 
+  it('shows symbols a model wrote as LaTeX as the real characters (Gemma: $\\rightarrow$ → →)', () => {
+    render(<MessageBubble message={makeMessage({ role: 'assistant', content: 'Denial $\\rightarrow$ anger $\\rightarrow$ acceptance, costs $5 and $10' })} />);
+    expect(screen.getByText('Denial → anger → acceptance, costs $5 and $10')).toBeInTheDocument();
+  });
+
   it('shows a collapsed thinking block with a token estimate when the message has thinking', () => {
     // 400 chars / CHARS_PER_TOKEN (4) = 100 tokens
     const thinking = 'x'.repeat(400);

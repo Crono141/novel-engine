@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { renderMarkdown } from '../../util/renderMarkdown';
+import { renderChatMarkdown } from '../../util/renderMarkdown';
 import { useRevisionQueueStore } from '../../stores/revisionQueueStore';
 import { useBookStore } from '../../stores/bookStore';
 import { useCliActivityStore } from '../../stores/cliActivityStore';
@@ -159,7 +159,7 @@ function StreamingBubble() {
 
   const renderedHtml = useMemo(() => {
     if (!streamingResponse) return '';
-    return renderMarkdown(streamingResponse);
+    return renderChatMarkdown(streamingResponse);
   }, [streamingResponse]);
 
   const hasThinking = streamingThinking.length > 0;
@@ -392,7 +392,7 @@ function VerificationPanel() {
 
   const renderedStreamHtml = useMemo(() => {
     if (!streamingText) return '';
-    return renderMarkdown(streamingText);
+    return renderChatMarkdown(streamingText);
   }, [streamingText]);
 
   return (
@@ -582,7 +582,7 @@ function PanelChatView() {
 
   const renderedStreamHtml = useMemo(() => {
     if (!streamingText) return '';
-    return renderMarkdown(streamingText);
+    return renderChatMarkdown(streamingText);
   }, [streamingText]);
 
   return (

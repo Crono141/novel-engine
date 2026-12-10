@@ -1,5 +1,5 @@
 import { memo, useMemo } from 'react';
-import { renderMarkdown } from '../../util/renderMarkdown';
+import { renderChatMarkdown } from '../../util/renderMarkdown';
 import type { Conversation, Message } from '@domain/types';
 import { ThinkingBlock } from './ThinkingBlock';
 import { CHARS_PER_TOKEN } from '@domain/constants';
@@ -16,7 +16,7 @@ export const MessageBubble = memo(function MessageBubble({ message, toolActivity
 
   const renderedHtml = useMemo(() => {
     if (isUser) return '';
-    return renderMarkdown(message.content);
+    return renderChatMarkdown(message.content);
   }, [message.content, isUser]);
 
   const thinkingTokenEstimate = hasThinking

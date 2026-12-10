@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { renderMarkdown } from '../../util/renderMarkdown';
+import { renderChatMarkdown } from '../../util/renderMarkdown';
 import type { ProgressStage, TimestampedToolUse } from '@domain/types';
 import { useChatStore } from '../../stores/chatStore';
 import { ThinkingBlock } from './ThinkingBlock';
@@ -71,7 +71,7 @@ export function StreamingMessage(): React.ReactElement | null {
 
   const renderedHtml = useMemo(() => {
     if (!streamBuffer) return '';
-    return renderMarkdown(streamBuffer);
+    return renderChatMarkdown(streamBuffer);
   }, [streamBuffer]);
 
   const showThinking = thinkingBuffer.length > 0 || isThinking;
