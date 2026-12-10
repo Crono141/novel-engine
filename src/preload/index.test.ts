@@ -35,7 +35,7 @@ describe('bridge surface', () => {
         'chat', 'pipeline', 'build', 'catalog', 'pitches', 'pitchRoom', 'verity',
         'hotTake', 'adhocRevision', 'usage', 'revision', 'motifLedger', 'context',
         'shell', 'window', 'models', 'providers', 'series', 'findReplace', 'chapters',
-        'dashboard', 'statistics', 'helper', 'query', 'updates',
+        'dashboard', 'statistics', 'helper', 'query', 'updates', 'unsaved',
       ].sort()
     );
   });

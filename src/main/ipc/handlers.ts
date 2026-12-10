@@ -15,6 +15,7 @@ import type {
   IFileSystemService,
   IFileOrganizerService,
   IChapterStructureService,
+  IUnsavedTextService,
   IPipelineService,
   IBuildService,
   IRevisionQueueService,
@@ -106,6 +107,7 @@ export function registerIpcHandlers(services: {
   fileOrganizer: IFileOrganizerService;
   chapterStructure: IChapterStructureService;
   bookActivity: { set(bookSlug: string, activity: string, running: boolean): void };
+  unsavedText: IUnsavedTextService;
 }, paths: {
   userDataPath: string;
   booksDir: string;
@@ -434,6 +436,24 @@ export function registerIpcHandlers(services: {
 
   handle('files:deleteArchived', (_, bookSlug: string, archivedPath: string) =>
     services.fileOrganizer.deleteArchived(bookSlug, archivedPath),
+  );
+
+  // === Kept editor text (unsaved-text safety net) ===
+
+  handle('unsaved:list', () => services.unsavedText.list());
+
+  handle('unsaved:keep', (_, bookSlug: string, path: string, text: string, baseContent: string) =>
+    services.unsavedText.keep(bookSlug, path, text, baseContent),
+  );
+
+  handle('unsaved:discard', (_, id: string) => services.unsavedText.discard(id));
+
+  handle('unsaved:saveAgain', (_, id: string) => services.unsavedText.saveAgain(id));
+
+  handle('unsaved:saveAsCopy', (_, id: string) => services.unsavedText.saveAsCopy(id));
+
+  handle('unsaved:showInFolder', async (_, id: string) =>
+    shell.showItemInFolder(await services.unsavedText.recoveryFile(id)),
   );
 
   // getAbsolutePath confines the path to the book folder (throws on escape).

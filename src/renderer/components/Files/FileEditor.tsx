@@ -29,6 +29,8 @@ export function FileEditor({
   onApi,
 }: FileEditorProps): React.ReactElement {
   const { activeSlug } = useBookStore();
+  /** The book this editor opened in (a book switch unmounts it after activeSlug has already changed). */
+  const bookAtMountRef = useRef(activeSlug);
   const [content, setContent] = useState(initialContent);
   const [savedContent, setSavedContent] = useState(initialContent);
   const [showPreview, setShowPreview] = useState(false);
@@ -126,7 +128,10 @@ export function FileEditor({
     return () => {
       if (contentRef.current === savedContentRef.current) return;
       const text = contentRef.current;
-      const keep = (): void => useUnsavedTextStore.getState().keep(useBookStore.getState().activeSlug, filePath, text);
+      // savedContentRef is the last content known to match the file — what the text is based on.
+      const base = savedContentRef.current;
+      const bookSlug = bookAtMountRef.current;
+      const keep = (): void => void useUnsavedTextStore.getState().keep(bookSlug, filePath, text, base);
       if (disabledRef.current) {
         keep(); // can't save while the book is locked — keep the text rather than lose it
         return;

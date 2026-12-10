@@ -341,6 +341,14 @@ export function installNovelEngineMock(overrides: BridgeOverrides = {}): NovelEn
       undo: vi.fn(async () => null),
       redo: vi.fn(async () => null),
     },
+    unsaved: {
+      list: vi.fn(async () => []),
+      keep: notStubbed('unsaved.keep'),
+      discard: vi.fn(async () => undefined),
+      saveAgain: notStubbed('unsaved.saveAgain'),
+      saveAsCopy: vi.fn(async () => ''),
+      showInFolder: vi.fn(async () => undefined),
+    },
     versions: {
       getHistory: vi.fn(async () => []),
       getVersion: vi.fn(async () => null),

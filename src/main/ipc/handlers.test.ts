@@ -76,7 +76,7 @@ beforeEach(async () => {
     notifications: auto(), version: auto(), providerRegistry: auto(),
     manuscriptImport: auto(), sourceGeneration: auto(), series: auto(),
     seriesImport: auto(), helper: auto(), findReplace: auto(),
-    dashboard: auto(), statistics: auto(), query: auto(), fileOrganizer: auto(), chapterStructure: auto(), bookActivity: auto(),
+    dashboard: auto(), statistics: auto(), query: auto(), fileOrganizer: auto(), chapterStructure: auto(), bookActivity: auto(), unsavedText: auto(),
   };
   hooks = { onActiveBookChanged: vi.fn<(slug: string) => void>() };
 
@@ -344,6 +344,24 @@ describe('files + versions namespaces', () => {
   it('books:setAutoDraftActive reports the auto-draft run to the activity registry', async () => {
     await invoke('books:setAutoDraftActive', 'book-a', true);
     expect(svc.bookActivity.set).toHaveBeenCalledWith('book-a', 'auto-draft', true);
+  });
+
+  it.each([
+    ['unsaved:list', 'list', []],
+    ['unsaved:keep', 'keep', ['book-a', 'source/a.md', 'text', 'base']],
+    ['unsaved:discard', 'discard', ['k1']],
+    ['unsaved:saveAgain', 'saveAgain', ['k1']],
+    ['unsaved:saveAsCopy', 'saveAsCopy', ['k1']],
+  ] as const)('%s delegates to unsavedText.%s', async (channel, method, args) => {
+    svc.unsavedText[method].mockResolvedValue('result');
+    expect(await invoke(channel, ...args)).toBe('result');
+    expect(svc.unsavedText[method]).toHaveBeenCalledWith(...args);
+  });
+
+  it('unsaved:showInFolder reveals the recovery file', async () => {
+    svc.unsavedText.recoveryFile.mockResolvedValue('/data/unsaved-text/book/k1.md');
+    await invoke('unsaved:showInFolder', 'k1');
+    expect(shell.showItemInFolder).toHaveBeenCalledWith('/data/unsaved-text/book/k1.md');
   });
 
   it('files:showInFolder and files:copyPath resolve the path inside the book first', async () => {

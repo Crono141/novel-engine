@@ -2,6 +2,8 @@ import type { ChapterSection } from './chapterLayout';
 import type {
   UpdateCheckResult,
   ArchivedItem,
+  KeptText,
+  SaveKeptTextResult,
   ActiveStreamInfo,
   Agent,
   AgentName,
@@ -1043,6 +1045,41 @@ export interface IChapterStructureService {
   /** Undo the last structural change for the book; null when there's nothing to undo. */
   undo(bookSlug: string): Promise<ChapterStructureResult | null>;
   redo(bookSlug: string): Promise<ChapterStructureResult | null>;
+}
+
+/** One kept-text record on disk (the text itself is stored alongside it). */
+export type KeptTextRecord = {
+  id: string;
+  bookSlug: string;
+  path: string;
+  /** sha256 of the file content the editor had loaded (or last saved) — the version the text was based on. */
+  baseHash: string;
+  keptAt: string;
+};
+
+/** Recovery files for kept editor text, under the app's data folder (not inside a book). */
+export interface IKeptTextStore {
+  /** Write the text and its record; returns the absolute path of the text file. */
+  save(record: KeptTextRecord, text: string): Promise<string>;
+  list(): Promise<{ record: KeptTextRecord; text: string; file: string }[]>;
+  remove(id: string): Promise<void>;
+}
+
+/**
+ * Safety net for editor text that couldn't be saved when its editor closed:
+ * keeps it on disk at once, survives restarts, and saves it back only when
+ * that can't overwrite newer work (otherwise as a copy next to the original).
+ */
+export interface IUnsavedTextService {
+  keep(bookSlug: string, path: string, text: string, baseContent: string): Promise<KeptText>;
+  list(): Promise<KeptText[]>;
+  discard(id: string): Promise<void>;
+  /** Overwrite the original — only when the book isn't busy, the file still matches what the text was based on, and its chapter folder exists. */
+  saveAgain(id: string): Promise<SaveKeptTextResult>;
+  /** Save next to the original under a name nothing tidies away. Returns the copy's book-relative path. */
+  saveAsCopy(id: string): Promise<string>;
+  /** Absolute path of the recovery file (for Show in file manager). */
+  recoveryFile(id: string): Promise<string>;
 }
 
 export interface IFindReplaceService {

@@ -108,9 +108,16 @@ describe('FileEditor', () => {
     locked.rerender(
       <FileEditor filePath="source/pitch.md" initialContent="Original pitch." onSave={locked.onSave} onClose={vi.fn()} disabled />,
     );
+    // The unmount comes from a book switch: the kept text still belongs to the book it was typed in.
+    useBookStore.setState({ activeSlug: 'book-b' });
     locked.unmount();
     expect(locked.onSave).not.toHaveBeenCalled();
-    expect(useUnsavedTextStore.getState().items).toMatchObject([{ bookSlug: 'book-a', path: 'source/pitch.md', text: 'Typed, then locked.' }]);
+    // Kept with the book it was opened in and the content it was based on.
+    expect(locked.bridge.unsaved.keep).toHaveBeenCalledWith('book-a', 'source/pitch.md', 'Typed, then locked.', 'Original pitch.');
+    await waitFor(() =>
+      expect(useUnsavedTextStore.getState().items).toMatchObject([{ bookSlug: 'book-a', path: 'source/pitch.md', text: 'Typed, then locked.' }]),
+    );
+    useBookStore.setState({ activeSlug: 'book-a' });
 
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const failing = renderEditor({ filePath: 'source/ideas.md', onSave: vi.fn(async () => { throw new Error('disk full'); }) });

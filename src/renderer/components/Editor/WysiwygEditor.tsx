@@ -49,6 +49,12 @@ export function WysiwygEditor({
   onApi,
 }: WysiwygEditorProps): React.ReactElement {
   const { activeSlug } = useBookStore();
+  /**
+   * Where this editor's text belongs, captured when it opened: the book (a book
+   * switch unmounts it after activeSlug has already changed) and the file
+   * content the text is based on (updated on every successful save).
+   */
+  const originRef = useRef({ bookSlug: activeSlug, base: initialContent });
   const parsedRef = useRef<ParsedMarkdown>(parseMarkdown(initialContent));
   const sourceRef = useRef<SourceMap | null>(null);
   const docRef = useRef<PMNode | null>(null);
@@ -137,7 +143,9 @@ export function WysiwygEditor({
     if (disabled) return false;
     setSaveStatus('saving');
     try {
-      await onSave(getMarkdown());
+      const markdown = getMarkdown();
+      await onSave(markdown);
+      originRef.current.base = markdown;
       setDirty(false);
       setSaveStatus('saved');
       if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
@@ -172,7 +180,8 @@ export function WysiwygEditor({
       const { onSave: save, disabled: isDisabled, getMarkdown: markdown } = latest.current;
       if (!dirtyRef.current) return;
       const text = markdown();
-      const keep = (): void => useUnsavedTextStore.getState().keep(useBookStore.getState().activeSlug, filePath, text);
+      const { bookSlug, base } = originRef.current;
+      const keep = (): void => void useUnsavedTextStore.getState().keep(bookSlug, filePath, text, base);
       if (isDisabled) {
         keep(); // can't save while the book is locked — keep the text rather than lose it
         return;

@@ -67,7 +67,7 @@ if (x11Relaunch) {
 import { SettingsService } from '@infra/settings';
 import { DatabaseService } from '@infra/database';
 import { AgentService } from '@infra/agents';
-import { FileSystemService, BookWatcher, BooksDirWatcher, resolveWithinBook } from '@infra/filesystem';
+import { FileSystemService, BookWatcher, BooksDirWatcher, KeptTextStore, resolveWithinBook } from '@infra/filesystem';
 import { ClaudeCodeClient } from '@infra/claude-cli';
 import { CodexCliClient } from '@infra/codex-cli';
 import { OllamaCodeClient, OllamaCliRunner } from '@infra/ollama-cli';
@@ -101,6 +101,7 @@ import { FindReplaceService } from '@app/FindReplaceService';
 import { FileOrganizerService } from '@app/FileOrganizerService';
 import { ChapterStructureService } from '@app/ChapterStructureService';
 import { BookActivityRegistry } from '@app/BookActivityRegistry';
+import { UnsavedTextService } from '@app/UnsavedTextService';
 import { DashboardService } from '@app/DashboardService';
 import { StatisticsService } from '@app/StatisticsService';
 import { QueryService } from '@app/QueryService';
@@ -733,6 +734,7 @@ async function initializeApp(): Promise<void> {
   fs.listBooks()
     .then((books) => chapterStructure.recoverAll(books.map((b) => b.slug)))
     .catch((err: unknown) => console.error('[startup] Chapter recovery failed:', err));
+  const unsavedText = new UnsavedTextService(new KeptTextStore(userDataPath), fs, version, isBookBusy);
   const notifications = new NotificationManager(settings);
 
   // 4b. Recover orphaned stream sessions and prune old event data
@@ -831,7 +833,7 @@ async function initializeApp(): Promise<void> {
 
   // 8. Register IPC handlers (with hook to switch watcher on book change)
   registerIpcHandlers(
-    { settings, agents, db, fs, chat, audit, pipeline, build, usage, revisionQueue, motifLedger, notifications, version, providerRegistry: providers, manuscriptImport, sourceGeneration, series, seriesImport, helper, findReplace, dashboard, statistics, query: queryService, updates: new GitHubReleaseChecker(app.getVersion(), UPDATE_REPOSITORY), fileOrganizer, chapterStructure, bookActivity: activity },
+    { settings, agents, db, fs, chat, audit, pipeline, build, usage, revisionQueue, motifLedger, notifications, version, providerRegistry: providers, manuscriptImport, sourceGeneration, series, seriesImport, helper, findReplace, dashboard, statistics, query: queryService, updates: new GitHubReleaseChecker(app.getVersion(), UPDATE_REPOSITORY), fileOrganizer, chapterStructure, bookActivity: activity, unsavedText },
     { userDataPath, booksDir },
     {
       onActiveBookChanged: (slug: string) => {

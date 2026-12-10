@@ -15,6 +15,8 @@ import type {
   ConversationPurpose,
   FileDiff,
   ArchivedItem,
+  KeptText,
+  SaveKeptTextResult,
   FileEntry,
   FileVersion,
   FileVersionSource,
@@ -209,6 +211,16 @@ const api = {
       ipcRenderer.invoke('chapters:undo', bookSlug),
     redo: (bookSlug: string): Promise<ChapterStructureResult | null> =>
       ipcRenderer.invoke('chapters:redo', bookSlug),
+  },
+  /** Editor text that couldn't be saved when its editor closed (kept in recovery files). */
+  unsaved: {
+    list: (): Promise<KeptText[]> => ipcRenderer.invoke('unsaved:list'),
+    keep: (bookSlug: string, path: string, text: string, baseContent: string): Promise<KeptText> =>
+      ipcRenderer.invoke('unsaved:keep', bookSlug, path, text, baseContent),
+    discard: (id: string): Promise<void> => ipcRenderer.invoke('unsaved:discard', id),
+    saveAgain: (id: string): Promise<SaveKeptTextResult> => ipcRenderer.invoke('unsaved:saveAgain', id),
+    saveAsCopy: (id: string): Promise<string> => ipcRenderer.invoke('unsaved:saveAsCopy', id),
+    showInFolder: (id: string): Promise<void> => ipcRenderer.invoke('unsaved:showInFolder', id),
   },
   versions: {
     getHistory: (bookSlug: string, filePath: string, limit?: number, offset?: number): Promise<FileVersionSummary[]> =>
