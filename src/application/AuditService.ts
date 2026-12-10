@@ -163,6 +163,7 @@ export class AuditService implements IAuditService {
               inputTokens: event.inputTokens,
               outputTokens: event.outputTokens,
               thinkingTokens: event.thinkingTokens,
+              costUsd: event.costUsd,
               model: auditModel,
             });
           }
@@ -288,6 +289,7 @@ export class AuditService implements IAuditService {
             inputTokens: event.inputTokens,
             outputTokens: event.outputTokens,
             thinkingTokens: event.thinkingTokens,
+            costUsd: event.costUsd,
             model: fixModel,
           });
         }
@@ -415,6 +417,7 @@ export class AuditService implements IAuditService {
             inputTokens: event.inputTokens,
             outputTokens: event.outputTokens,
             thinkingTokens: event.thinkingTokens,
+            costUsd: event.costUsd,
             model: motifModel,
           });
         }
@@ -543,6 +546,7 @@ ${batches.length > 1 ? `Do NOT update source/motif-ledger.json yet — this is b
             inputTokens: event.inputTokens,
             outputTokens: event.outputTokens,
             thinkingTokens: event.thinkingTokens,
+            costUsd: event.costUsd,
             model,
           });
           console.log(`[AuditService] Intercepted intermediate done (motif batch ${stepNum}/${batches.length})`);
@@ -657,6 +661,7 @@ After updating the ledger, respond with a brief summary: how many phrases found,
               inputTokens: event.inputTokens,
               outputTokens: event.outputTokens,
               thinkingTokens: event.thinkingTokens,
+              costUsd: event.costUsd,
               model,
             });
           }

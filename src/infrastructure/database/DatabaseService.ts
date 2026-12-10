@@ -17,6 +17,7 @@ import type {
   StreamSessionRecord,
   UsageRecord,
   UsageSummary,
+  UsageCostRow,
   UsageTimePoint,
   WordCountSnapshot,
 } from '@domain/types';
@@ -70,6 +71,8 @@ export class DatabaseService implements IDatabaseService {
   private stmtGetUsageByAgentAll: Database.Statement;
   private stmtGetUsageByAgentByBook: Database.Statement;
   private stmtGetUsageByPhaseAll: Database.Statement;
+  private stmtGetUsageCostAll: Database.Statement;
+  private stmtGetUsageCostByBook: Database.Statement;
   private stmtGetUsageByPhaseByBook: Database.Statement;
   private stmtRecordWordCountSnapshot: Database.Statement;
   private stmtGetWordCountHistoryAll: Database.Statement;
@@ -121,8 +124,32 @@ export class DatabaseService implements IDatabaseService {
     `);
 
     this.stmtInsertUsage = this.db.prepare(`
-      INSERT INTO token_usage (conversation_id, input_tokens, output_tokens, thinking_tokens, model, timestamp)
-      VALUES (?, ?, ?, ?, ?, datetime('now'))
+      INSERT INTO token_usage (conversation_id, input_tokens, output_tokens, thinking_tokens, model, cost_usd, timestamp)
+      VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+    `);
+
+    // Cost per (agent, phase, model): the provider-reported cost where there is
+    // one, plus the tokens of calls without one so they can be priced per model.
+    const usageCostColumns = `
+        c.agent_name                          AS agent_name,
+        COALESCE(c.pipeline_phase, 'adhoc')   AS phase,
+        tu.model                              AS model,
+        COALESCE(SUM(tu.cost_usd), 0)         AS reported_cost_usd,
+        COALESCE(SUM(CASE WHEN tu.cost_usd IS NULL THEN tu.input_tokens END), 0)    AS unpriced_input_tokens,
+        COALESCE(SUM(CASE WHEN tu.cost_usd IS NULL THEN tu.output_tokens END), 0)   AS unpriced_output_tokens,
+        COALESCE(SUM(CASE WHEN tu.cost_usd IS NULL THEN tu.thinking_tokens END), 0) AS unpriced_thinking_tokens`;
+    this.stmtGetUsageCostAll = this.db.prepare(`
+      SELECT ${usageCostColumns}
+      FROM token_usage tu
+      JOIN conversations c ON c.id = tu.conversation_id
+      GROUP BY c.agent_name, COALESCE(c.pipeline_phase, 'adhoc'), tu.model
+    `);
+    this.stmtGetUsageCostByBook = this.db.prepare(`
+      SELECT ${usageCostColumns}
+      FROM token_usage tu
+      JOIN conversations c ON c.id = tu.conversation_id
+      WHERE c.book_slug = ?
+      GROUP BY c.agent_name, COALESCE(c.pipeline_phase, 'adhoc'), tu.model
     `);
 
     this.stmtGetUsageSummaryAll = this.db.prepare(`
@@ -412,7 +439,23 @@ export class DatabaseService implements IDatabaseService {
       record.outputTokens,
       record.thinkingTokens,
       record.model,
+      record.costUsd ?? null,
     );
+  }
+
+  getUsageCostBreakdown(bookSlug?: string): UsageCostRow[] {
+    const rows = bookSlug
+      ? (this.stmtGetUsageCostByBook.all(bookSlug) as UsageCostDbRow[])
+      : (this.stmtGetUsageCostAll.all() as UsageCostDbRow[]);
+    return rows.map((r) => ({
+      agentName: r.agent_name,
+      phase: r.phase,
+      model: r.model,
+      reportedCostUsd: r.reported_cost_usd,
+      unpricedInputTokens: r.unpriced_input_tokens,
+      unpricedOutputTokens: r.unpriced_output_tokens,
+      unpricedThinkingTokens: r.unpriced_thinking_tokens,
+    }));
   }
 
   getUsageSummary(bookSlug?: string): UsageSummary {
@@ -748,6 +791,16 @@ type MessageRow = {
   content: string;
   thinking: string;
   timestamp: string;
+};
+
+type UsageCostDbRow = {
+  agent_name: string;
+  phase: string;
+  model: string;
+  reported_cost_usd: number;
+  unpriced_input_tokens: number;
+  unpriced_output_tokens: number;
+  unpriced_thinking_tokens: number;
 };
 
 type UsageSummaryRow = {

@@ -1,6 +1,7 @@
 import type { ChapterSection } from './chapterLayout';
 import type {
   UpdateCheckResult,
+  UsageCostRow,
   ArchivedItem,
   KeptText,
   SaveKeptTextResult,
@@ -182,6 +183,8 @@ export interface IDatabaseService {
   getUsageOverTime(bookSlug?: string): UsageTimePoint[];
   getUsageByAgent(bookSlug?: string): { agentName: string; inputTokens: number; outputTokens: number; thinkingTokens: number; conversationCount: number }[];
   getUsageByPhase(bookSlug?: string): { phase: string; inputTokens: number; outputTokens: number; thinkingTokens: number; conversationCount: number }[];
+  /** Cost inputs per (agent, phase, model), optionally for one book. */
+  getUsageCostBreakdown(bookSlug?: string): UsageCostRow[];
   recordWordCountSnapshot(bookSlug: string, wordCount: number, chapterCount: number): void;
   getWordCountHistory(bookSlug?: string, limit?: number): WordCountSnapshot[];
 
@@ -589,6 +592,8 @@ export interface IUsageService {
     outputTokens: number;
     thinkingTokens: number;
     model: string;
+    /** API-rate cost the provider reported for the call, if any. */
+    costUsd?: number;
   }): void;
   getSummary(bookSlug?: string): UsageSummary;
   getByConversation(conversationId: string): UsageRecord[];

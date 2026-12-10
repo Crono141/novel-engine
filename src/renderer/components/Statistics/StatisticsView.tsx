@@ -60,7 +60,12 @@ function SummaryCards({ data, showWords }: { data: BookStatistics; showWords: bo
       <div className={cardClass}>
         <div className="text-xs text-zinc-500 dark:text-zinc-400 mb-1">API Rate Equivalent</div>
         <div className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">~${data.totalCostEstimate.toFixed(2)}</div>
-        <div className="text-xs text-zinc-400 dark:text-zinc-500 mt-1">at API rates</div>
+        <div
+          className="text-xs text-zinc-400 dark:text-zinc-500 mt-1"
+          title="Claude calls use the cost the Claude CLI reports. Local models (llama-server, Ollama) count as $0. Nothing is billed per token on a Claude subscription."
+        >
+          Claude only · local models $0
+        </div>
       </div>
       {showWords && (
         <div className={cardClass}>

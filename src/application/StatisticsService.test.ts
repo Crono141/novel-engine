@@ -3,8 +3,9 @@ import { StatisticsService } from './StatisticsService';
 import { makeConversation, makeDb, makeUsage } from '../test/db';
 import { makeFakeFs, type FakeFileSystem } from '../test/fakes';
 
-// Cost model under test: first MODEL_PRICING entry (opus: $4/M input, $20/M output)
-// applied to input vs (output + thinking), rounded to cents.
+// Cost model under test (see domain/usageCost.ts): a provider-reported cost is
+// used as is; otherwise the model's MODEL_PRICING (opus: $4/M input, $20/M
+// output on output + thinking); unpriced models (local) cost $0. Rounded to cents.
 
 let db: ReturnType<typeof makeDb>;
 let fs: FakeFileSystem;
@@ -31,9 +32,12 @@ function seedUsage(): void {
   const a = makeConversation(db, { bookSlug: 'book-a', agentName: 'Spark', pipelinePhase: 'pitch' });
   const b = makeConversation(db, { bookSlug: 'book-a', agentName: 'Verity', pipelinePhase: null });
   const c = makeConversation(db, { bookSlug: 'book-b', agentName: 'Spark', pipelinePhase: 'first-draft' });
-  makeUsage(db, a.id, { inputTokens: 1_000_000, outputTokens: 100_000, thinkingTokens: 100_000 });
-  makeUsage(db, b.id, { inputTokens: 500_000, outputTokens: 0, thinkingTokens: 0 });
-  makeUsage(db, c.id, { inputTokens: 200_000, outputTokens: 40_000, thinkingTokens: 0 });
+  // a: older Claude record without a reported cost → priced at Opus rates
+  makeUsage(db, a.id, { inputTokens: 1_000_000, outputTokens: 100_000, thinkingTokens: 100_000, model: 'opus' });
+  // b: local model → $0
+  makeUsage(db, b.id, { inputTokens: 500_000, outputTokens: 0, thinkingTokens: 0, model: 'gemma4-12b' });
+  // c: Claude CLI call that reported its own cost → used as is
+  makeUsage(db, c.id, { inputTokens: 200_000, outputTokens: 40_000, thinkingTokens: 0, model: 'opus', costUsd: 1.23 });
 }
 
 describe('getStatistics', () => {
@@ -44,8 +48,8 @@ describe('getStatistics', () => {
 
     expect(stats.totalTokens).toEqual({ input: 1_700_000, output: 140_000, thinking: 100_000 });
     expect(stats.conversationCount).toBe(3);
-    // 1.7M * $4/M + 240k * $20/M = 6.80 + 4.80
-    expect(stats.totalCostEstimate).toBe(11.6);
+    // a: 1M * $4/M + 200k * $20/M = 8.00; b: 0; c: reported 1.23
+    expect(stats.totalCostEstimate).toBe(9.23);
     expect(stats.usageOverTime).toHaveLength(1); // all seeded today
     expect(stats.usageOverTime[0]).toMatchObject({
       inputTokens: 1_700_000,
@@ -60,16 +64,16 @@ describe('getStatistics', () => {
     const { perAgent } = await service.getStatistics();
 
     expect(perAgent.map((r) => r.agentName)).toEqual(['Spark', 'Verity']);
-    // Spark: 1.2M in → 4.80; (140k + 100k) out+think → 4.80
+    // Spark: a 8.00 + c 1.23
     expect(perAgent[0]).toMatchObject({
       inputTokens: 1_200_000,
       outputTokens: 140_000,
       thinkingTokens: 100_000,
       conversationCount: 2,
-      estimatedCost: 9.6,
+      estimatedCost: 9.23,
     });
-    // Verity: 500k in → 2.00
-    expect(perAgent[1]).toMatchObject({ inputTokens: 500_000, estimatedCost: 2 });
+    // Verity: local model → $0
+    expect(perAgent[1]).toMatchObject({ inputTokens: 500_000, estimatedCost: 0 });
   });
 
   it('breaks usage down per phase, bucketing NULL pipeline phase as adhoc', async () => {
@@ -78,7 +82,7 @@ describe('getStatistics', () => {
     const { perPhase } = await service.getStatistics();
 
     const byPhase = Object.fromEntries(perPhase.map((r) => [r.phase, r.estimatedCost]));
-    expect(byPhase).toEqual({ pitch: 8, adhoc: 2, 'first-draft': 1.6 });
+    expect(byPhase).toEqual({ pitch: 8, adhoc: 0, 'first-draft': 1.23 });
   });
 
   it('scopes usage, history, and chapter words to the requested book', async () => {

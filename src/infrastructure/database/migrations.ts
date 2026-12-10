@@ -64,6 +64,11 @@ export const MIGRATIONS: Migration[] = [
         ON word_count_snapshots(book_slug, recorded_at);
     `,
   },
+  {
+    version: 4,
+    description: 'Add token_usage.cost_usd: API-rate cost reported by the provider (Claude CLI)',
+    sql: '', // Handled conditionally below — only when token_usage exists and lacks the column
+  },
 ];
 
 /**
@@ -106,6 +111,11 @@ export function runMigrations(db: Database.Database): void {
         const columns = db.pragma('table_info(conversations)') as { name: string }[];
         if (!columns.some((c) => c.name === 'purpose')) {
           db.exec(`ALTER TABLE conversations ADD COLUMN purpose TEXT NOT NULL DEFAULT 'pipeline'`);
+        }
+      } else if (migration.version === 4) {
+        const columns = db.pragma('table_info(token_usage)') as { name: string }[];
+        if (columns.length > 0 && !columns.some((c) => c.name === 'cost_usd')) {
+          db.exec('ALTER TABLE token_usage ADD COLUMN cost_usd REAL');
         }
       } else if (migration.sql.trim()) {
         db.exec(migration.sql);

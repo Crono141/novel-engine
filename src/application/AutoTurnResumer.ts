@@ -77,6 +77,8 @@ export class AutoTurnResumer implements IProviderRegistry {
     let totalInputTokens = 0;
     let totalOutputTokens = 0;
     let totalThinkingTokens = 0;
+    // Provider-reported cost across attempts; stays undefined if none reported one.
+    let totalCostUsd: number | undefined;
     let allFilesTouched: FileTouchMap = {};
 
     let callStartForwarded = false;
@@ -104,6 +106,7 @@ export class AutoTurnResumer implements IProviderRegistry {
             inputTokens: totalInputTokens,
             outputTokens: totalOutputTokens,
             thinkingTokens: totalThinkingTokens,
+            ...(totalCostUsd !== undefined ? { costUsd: totalCostUsd } : {}),
             filesTouched: allFilesTouched,
             isMaxTurns: true,
           });
@@ -123,6 +126,7 @@ export class AutoTurnResumer implements IProviderRegistry {
       let attemptInputTokens = 0;
       let attemptOutputTokens = 0;
       let attemptThinkingTokens = 0;
+      let attemptCostUsd: number | undefined;
       let attemptFilesTouched: FileTouchMap = {};
 
       const wrappedOnEvent = (event: StreamEvent): void => {
@@ -139,6 +143,7 @@ export class AutoTurnResumer implements IProviderRegistry {
           attemptInputTokens = event.inputTokens;
           attemptOutputTokens = event.outputTokens;
           attemptThinkingTokens = event.thinkingTokens;
+          attemptCostUsd = event.costUsd;
           attemptFilesTouched = event.filesTouched;
           return;
         }
@@ -146,6 +151,8 @@ export class AutoTurnResumer implements IProviderRegistry {
         if (event.type === 'error') {
           terminalEvent = event;
           if (event.isMaxTurns) maxTurnsExhausted = true;
+          // A run cut off at its turn limit was still paid for; count it.
+          attemptCostUsd = event.costUsd;
           return;
         }
 
@@ -180,6 +187,7 @@ export class AutoTurnResumer implements IProviderRegistry {
             totalInputTokens += attemptInputTokens;
             totalOutputTokens += attemptOutputTokens;
             totalThinkingTokens += attemptThinkingTokens;
+            if (attemptCostUsd !== undefined) totalCostUsd = (totalCostUsd ?? 0) + attemptCostUsd;
             allFilesTouched = { ...allFilesTouched, ...attemptFilesTouched };
 
             params.onEvent({
@@ -187,6 +195,7 @@ export class AutoTurnResumer implements IProviderRegistry {
               inputTokens: totalInputTokens,
               outputTokens: totalOutputTokens,
               thinkingTokens: totalThinkingTokens,
+              ...(totalCostUsd !== undefined ? { costUsd: totalCostUsd } : {}),
               filesTouched: allFilesTouched,
             });
             doneEmitted = true;
@@ -200,6 +209,7 @@ export class AutoTurnResumer implements IProviderRegistry {
       totalInputTokens += attemptInputTokens;
       totalOutputTokens += attemptOutputTokens;
       totalThinkingTokens += attemptThinkingTokens;
+      if (attemptCostUsd !== undefined) totalCostUsd = (totalCostUsd ?? 0) + attemptCostUsd;
       allFilesTouched = { ...allFilesTouched, ...attemptFilesTouched };
 
       // ── No-progress detection ──────────────────────────────────
@@ -232,6 +242,7 @@ export class AutoTurnResumer implements IProviderRegistry {
             inputTokens: totalInputTokens,
             outputTokens: totalOutputTokens,
             thinkingTokens: totalThinkingTokens,
+            ...(totalCostUsd !== undefined ? { costUsd: totalCostUsd } : {}),
             filesTouched: allFilesTouched,
             isMaxTurns: true,
           });

@@ -12,7 +12,8 @@ export class UsageService implements IUsageService {
   constructor(private db: IDatabaseService) {}
 
   /**
-   * Record a usage event (token counts only — no cost calculation).
+   * Record a usage event: token counts, plus the cost when the provider
+   * reported one (no cost is calculated here).
    */
   recordUsage(params: {
     conversationId: string;
@@ -20,6 +21,7 @@ export class UsageService implements IUsageService {
     outputTokens: number;
     thinkingTokens: number;
     model: string;
+    costUsd?: number;
   }): void {
     this.db.recordUsage(params);
   }
