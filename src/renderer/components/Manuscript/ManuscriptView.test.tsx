@@ -103,11 +103,11 @@ describe('ManuscriptView', () => {
     expect(await screen.findByText('No draft yet for Copyright.')).toBeInTheDocument();
   });
 
-  it('edits an untracked chapter in Editor mode and saves through the bridge', async () => {
+  it('edits an untracked chapter in RAW mode and saves through the bridge', async () => {
     const { bridge } = renderView();
     await screen.findByText('Opening prose.');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Editor' }));
+    fireEvent.click(screen.getByRole('button', { name: 'RAW' }));
 
     const textarea = await screen.findByPlaceholderText('Start writing...');
     expect(textarea).toHaveValue('Opening prose.');
@@ -124,6 +124,42 @@ describe('ManuscriptView', () => {
         'Opening prose, revised.',
       ),
     );
+  });
+
+  it('edits in the WYSIWYG Editor with a formatting toolbar and saves Markdown', async () => {
+    const { bridge } = renderView();
+    await screen.findByText('Opening prose.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Editor' }));
+
+    const surface = await screen.findByLabelText('Chapter editor');
+    expect(surface).toHaveTextContent('Opening prose.');
+    expect(screen.getByRole('toolbar', { name: 'Formatting' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+    const editor = (surface as HTMLElement & { editor: { commands: { insertContentAt: (pos: number, text: string) => void } } }).editor;
+    act(() => editor.commands.insertContentAt(1, 'Revised: '));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(bridge.files.write).toHaveBeenCalledWith('book-a', 'chapters/01-opening/draft.md', 'Revised: Opening prose.'),
+    );
+  });
+
+  it('carries unsaved RAW edits into the Editor when switching modes', async () => {
+    const { bridge } = renderView();
+    await screen.findByText('Opening prose.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'RAW' }));
+    fireEvent.change(await screen.findByPlaceholderText('Start writing...'), { target: { value: 'Typed in **RAW**.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Editor' }));
+
+    const surface = await screen.findByLabelText('Chapter editor');
+    expect(surface).toHaveTextContent('Typed in RAW.');
+    expect(surface.querySelector('strong')).toHaveTextContent('RAW');
+    // Saved once on the way across, not again when the RAW editor unmounted.
+    await waitFor(() => expect(bridge.files.write).toHaveBeenCalledTimes(1));
+    expect(bridge.files.write).toHaveBeenCalledWith('book-a', 'chapters/01-opening/draft.md', 'Typed in **RAW**.');
   });
 
   it('shows the tracked-edit banner for Verity drafts (chapter 02+) and opens the edits modal', async () => {
@@ -163,7 +199,10 @@ describe('ManuscriptView', () => {
     expect(
       await screen.findByText(/Verity is working on this book — editing is paused\./),
     ).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Start writing...')).toHaveAttribute('readonly');
+    expect(await screen.findByLabelText('Chapter editor')).toHaveAttribute('contenteditable', 'false');
+
+    fireEvent.click(screen.getByRole('button', { name: 'RAW' }));
+    expect(await screen.findByPlaceholderText('Start writing...')).toHaveAttribute('readonly');
   });
 
   it('honours chapter deep links from the view payload', async () => {

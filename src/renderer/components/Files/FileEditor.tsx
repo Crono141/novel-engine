@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { renderMarkdown } from '../../util/renderMarkdown';
 import { useBookStore } from '../../stores/bookStore';
 import { VersionHistoryPanel } from './VersionHistoryPanel';
+import type { EditorApi } from '../Editor/WysiwygEditor';
 
 type FileEditorProps = {
   filePath: string;
@@ -10,6 +11,8 @@ type FileEditorProps = {
   onClose: () => void;
   /** Read-only mode: textarea locked, save + unmount-autosave no-ops. */
   disabled?: boolean;
+  /** Lets the Manuscript view carry unsaved work across an Editor ⇄ RAW switch. */
+  onApi?: (api: EditorApi | null) => void;
 };
 
 function countWords(text: string): number {
@@ -22,6 +25,7 @@ export function FileEditor({
   onSave,
   onClose,
   disabled = false,
+  onApi,
 }: FileEditorProps): React.ReactElement {
   const { activeSlug } = useBookStore();
   const [content, setContent] = useState(initialContent);
@@ -87,21 +91,30 @@ export function FileEditor({
   const contentRef = useRef(content);
   const savedContentRef = useRef(savedContent);
   const disabledRef = useRef(disabled);
+  const onSaveRef = useRef(onSave);
   contentRef.current = content;
   savedContentRef.current = savedContent;
   disabledRef.current = disabled;
+  onSaveRef.current = onSave;
+
+  useEffect(() => {
+    onApi?.({
+      getMarkdown: () => contentRef.current,
+      isDirty: () => contentRef.current !== savedContentRef.current,
+    });
+    return () => onApi?.(null);
+  }, [onApi]);
 
   // Auto-save on unmount if there are unsaved changes (never while disabled —
-  // writing during an active agent call would race the agent's own writes)
+  // writing during an active agent call would race the agent's own writes).
+  // Goes through onSave so the owner can skip a write it already made.
   useEffect(() => {
     return () => {
-      if (!disabledRef.current && contentRef.current !== savedContentRef.current && activeSlug) {
-        window.novelEngine.files
-          .write(activeSlug, filePath, contentRef.current)
-          .catch((err) => console.error('Auto-save failed:', err));
+      if (!disabledRef.current && contentRef.current !== savedContentRef.current) {
+        onSaveRef.current(contentRef.current).catch((err) => console.error('Auto-save failed:', err));
       }
     };
-  }, [activeSlug, filePath]);
+  }, [filePath]);
 
   const fileName = filePath.split('/').pop() ?? filePath;
   const wordCount = countWords(content);

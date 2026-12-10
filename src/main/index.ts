@@ -74,7 +74,7 @@ import { CodexCliClient } from '@infra/codex-cli';
 import { OllamaCodeClient, OllamaCliRunner } from '@infra/ollama-cli';
 import { LlamaServerClient } from '@infra/llama-server';
 import { ProviderRegistry, OpenAiCompatibleProvider } from '@infra/providers';
-import { resolvePandocPath } from '@infra/pandoc';
+import { resolvePandocPath, resolvePandocExportAssets } from '@infra/pandoc';
 import { SeriesService } from '@infra/series';
 import { BUILT_IN_PROVIDER_CONFIGS, OLLAMA_CLI_PROVIDER_ID, LLAMA_SERVER_PROVIDER_ID, CLAUDE_CLI_PROVIDER_ID, CODEX_CLI_PROVIDER_ID, FABLE_MODEL_ID } from '@domain/constants';
 import type { ModelInfo } from '@domain/types';
@@ -684,7 +684,7 @@ async function initializeApp(): Promise<void> {
   const version = new VersionService(db, fs);
   const chat = new ChatService(settings, agents, db, providers, fs, chapterValidator, pitchRoom, hotTake, adhocRevision, streamManager, series, version);
   const pipeline = new PipelineService(fs);
-  const build = new BuildService(fs, pandocPath, booksDir);
+  const build = new BuildService(fs, pandocPath, booksDir, resolvePandocExportAssets(resourcesPath));
   const revisionQueue = new RevisionQueueService(fs, providers, agents, db, settings, version);
   const motifLedger = new MotifLedgerService(fs, providers, settings);
   motifLedger.setNormalizationCallback((status, error) => {

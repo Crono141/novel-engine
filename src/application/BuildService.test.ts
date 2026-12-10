@@ -75,6 +75,22 @@ describe('build', () => {
     expect(epub.args.some((a) => a.startsWith('--epub-cover-image='))).toBe(false);
   });
 
+  it('passes the alignment filter to every format and the reference doc to DOCX only', async () => {
+    service = new BuildService(fs, '/fake/pandoc', '/fake/books', {
+      luaFilter: '/res/export/alignment.lua',
+      referenceDoc: '/res/export/reference.docx',
+    });
+
+    await build();
+
+    const docx = pandocCalls.find((c) => c.args.includes('--to=docx'));
+    const epub = pandocCalls.find((c) => c.args.includes('--to=epub3'));
+    expect(docx?.args).toContain('--lua-filter=/res/export/alignment.lua');
+    expect(docx?.args).toContain('--reference-doc=/res/export/reference.docx');
+    expect(epub?.args).toContain('--lua-filter=/res/export/alignment.lua');
+    expect(epub?.args.some((a) => a.startsWith('--reference-doc='))).toBe(false);
+  });
+
   it('adds the EPUB cover flag when a cover exists', async () => {
     fs.coverPath = '/abs/book/cover.png';
 

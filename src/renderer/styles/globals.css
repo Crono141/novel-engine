@@ -95,3 +95,29 @@
   -webkit-text-fill-color: transparent;
   animation: shimmer 2.5s linear infinite;
 }
+
+/* Paragraph alignment: Pandoc fenced divs (::: {.center}), legacy <p align>,
+   and the WYSIWYG editor's text-align. Aligned text is never first-line indented. */
+.ne-align-left { text-align: left; }
+.ne-align-center, p[align="center"] { text-align: center; }
+.ne-align-right, p[align="right"] { text-align: right; }
+.ne-align-justify, p[align="justify"] { text-align: justify; }
+.ne-align-center p, .ne-align-right p, p[align="center"], p[align="right"],
+.ProseMirror p[style*="text-align: center"], .ProseMirror p[style*="text-align: right"] { text-indent: 0 !important; }
+
+/* WYSIWYG editor (TipTap) */
+.ProseMirror { outline: none; caret-color: var(--ne-brass); }
+.ProseMirror-selectednode { outline: 2px solid var(--ne-brass); outline-offset: 2px; border-radius: 2px; }
+.ProseMirror table { border-collapse: collapse; table-layout: fixed; }
+.ProseMirror td, .ProseMirror th { border: 1px solid var(--ne-line); vertical-align: top; position: relative; }
+.ProseMirror td p, .ProseMirror th p { margin: 0; text-indent: 0 !important; }
+.ProseMirror .selectedCell::after { content: ''; position: absolute; inset: 0; background: var(--ne-brass-dim); pointer-events: none; }
+.ProseMirror .ne-raw-block {
+  margin: 0 0 1rem; padding: 2px 10px; border-left: 2px dashed var(--ne-line);
+  font-family: var(--ne-mono); font-size: 12px; line-height: 1.6; color: var(--ne-ink-faint);
+  white-space: pre-wrap; text-indent: 0; cursor: default;
+}
+.ProseMirror .ne-raw-inline {
+  padding: 0 3px; border-radius: 3px; background: var(--ne-bg2);
+  font-family: var(--ne-mono); font-size: 0.72em; color: var(--ne-ink-faint); cursor: default;
+}
