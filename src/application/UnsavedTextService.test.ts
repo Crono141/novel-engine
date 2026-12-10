@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UnsavedTextService } from './UnsavedTextService';
 import { VersionService } from './VersionService';
@@ -36,7 +37,7 @@ describe('UnsavedTextService', () => {
   it('writes kept text to a recovery file at once, and lists it again later (e.g. after a restart)', async () => {
     const kept = await service.keep('book', 'chapters\\02-the-map\\draft.md', 'Map draft. Edited.', 'Map draft.');
     expect(kept.path).toBe('chapters/02-the-map/draft.md');
-    expect(kept.recoveryFile).toContain(`${lib.userDataDir}/unsaved-text/book/`);
+    expect(kept.recoveryFile).toContain(path.join(lib.userDataDir, 'unsaved-text', 'book') + path.sep);
     const fresh = new UnsavedTextService(new KeptTextStore(lib.userDataDir), lib.service, versions, () => false);
     expect(await fresh.list()).toEqual([kept]);
     expect(await fresh.recoveryFile(kept.id)).toBe(kept.recoveryFile);
