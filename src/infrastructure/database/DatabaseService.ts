@@ -22,6 +22,9 @@ import type {
 } from '@domain/types';
 import { initializeSchema } from './schema';
 
+/** Prefix for version rows set aside because another file moved onto their path. */
+const SUPERSEDED_PREFIX = '~superseded-';
+
 export class DatabaseService implements IDatabaseService {
   private db: Database.Database;
 
@@ -591,18 +594,25 @@ export class DatabaseService implements IDatabaseService {
     if (!oldPath || oldPath === newPath) return 0;
     // Exact match moves to newPath; `oldPath/…` keeps its tail under newPath.
     // substr() comparisons avoid LIKE wildcards in user-chosen names (`_`, `%`).
-    const info = this.db
-      .prepare(`
-        UPDATE file_versions
-        SET file_path = CASE
-          WHEN file_path = @old THEN @new
-          ELSE @new || substr(file_path, length(@old) + 1)
-        END
-        WHERE book_slug = @slug
-          AND (file_path = @old OR substr(file_path, 1, length(@old) + 1) = @old || @sep)
-      `)
-      .run({ slug: bookSlug, old: oldPath, new: newPath, sep: separator });
-    return info.changes;
+    const move = this.db.prepare(`
+      UPDATE file_versions
+      SET file_path = CASE
+        WHEN file_path = @old THEN @new
+        ELSE @new || substr(file_path, length(@old) + 1)
+      END
+      WHERE book_slug = @slug
+        AND (file_path = @old OR substr(file_path, 1, length(@old) + 1) = @old || @sep)
+    `);
+    const run = this.db.transaction((): number => {
+      // Rows already stored at the destination belong to a file that no longer
+      // exists there (deleted or renamed outside the app). Set them aside so
+      // they don't merge into the history of the file moving in.
+      if (!(newPath.startsWith(oldPath + separator) || oldPath.startsWith(newPath + separator))) {
+        move.run({ slug: bookSlug, old: newPath, new: `${SUPERSEDED_PREFIX}${Date.now()}${separator}${newPath}`, sep: separator });
+      }
+      return move.run({ slug: bookSlug, old: oldPath, new: newPath, sep: separator }).changes;
+    });
+    return run();
   }
 
   deleteFileVersionsUnder(bookSlug: string, filePath: string, separator = '/'): number {

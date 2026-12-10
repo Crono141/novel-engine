@@ -50,6 +50,15 @@ describe('movePath', () => {
     expect(await lib.service.readFile('book', 'b.md')).toBe('b');
   });
 
+  it('never overwrites a different file that differs only in case (case-sensitive disks)', async () => {
+    await lib.service.writeFile('book', 'research/Ideas.md', 'upper');
+    await lib.service.writeFile('book', 'research/ideas.md', 'lower');
+    const sameFile = (await lib.service.listDirectory('book', 'research')).length === 1; // case-insensitive disk
+    if (sameFile) return;
+    await expect(lib.service.movePath('book', 'research/Ideas.md', 'research/ideas.md')).rejects.toThrow(/already exists/);
+    expect(await lib.service.readFile('book', 'research/ideas.md')).toBe('lower');
+  });
+
   it('allows case-only renames', async () => {
     await lib.service.writeFile('book', 'notes.md', 'n');
     await lib.service.movePath('book', 'notes.md', 'Notes.md');

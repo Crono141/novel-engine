@@ -54,6 +54,8 @@ export function FileEditor({
     try {
       await onSave(content);
       setSavedContent(content);
+      // Keep the unmount auto-save from writing the same content again (possibly to a path that has since moved).
+      savedContentRef.current = content;
       setSaveStatus('saved');
 
       // Clear "saved" indicator after 2 seconds
@@ -96,11 +98,14 @@ export function FileEditor({
   savedContentRef.current = savedContent;
   disabledRef.current = disabled;
   onSaveRef.current = onSave;
+  const handleSaveRef = useRef(handleSave);
+  handleSaveRef.current = handleSave;
 
   useEffect(() => {
     onApi?.({
       getMarkdown: () => contentRef.current,
       isDirty: () => contentRef.current !== savedContentRef.current,
+      save: () => handleSaveRef.current(),
     });
     return () => onApi?.(null);
   }, [onApi]);

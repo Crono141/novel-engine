@@ -203,6 +203,15 @@ describe('history follows moves', () => {
     expect(await service.deleteHistory('book', '_archive/a.md')).toBe(2);
   });
 
+  it('stores Windows-style relative keys with forward slashes, and moves legacy backslash rows too', async () => {
+    const v = await service.snapshotContent('book', 'chapters\\03-a\\notes.md', 'n', 'agent');
+    expect(v?.filePath).toBe('chapters/03-a/notes.md');
+    db.insertFileVersion({ bookSlug: 'book', filePath: 'chapters\\03-a\\draft.md', content: 'd', contentHash: 'h', byteSize: 1, source: 'agent' });
+    await service.moveHistory('book', 'chapters/03-a', 'chapters/04-a');
+    expect(await service.getVersionCount('book', 'chapters/04-a/notes.md')).toBe(1);
+    expect(await service.getVersionCount('book', 'chapters\\04-a\\draft.md')).toBe(1);
+  });
+
   it('never versions the archive index', async () => {
     expect(await service.snapshotContent('book', '_archive/.archive-index.json', '{}', 'agent')).toBeNull();
   });

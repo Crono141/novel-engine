@@ -5,10 +5,11 @@ import { FileBrowser } from './FileBrowser';
 import { useBookStore } from '../../stores/bookStore';
 import { useCliActivityStore } from '../../stores/cliActivityStore';
 import { useFileChangeStore } from '../../stores/fileChangeStore';
+import { useOpenEditorStore } from '../../stores/openEditorStore';
 import { renderApp } from '../../../test/renderWithState';
 import { resetStoresBeforeEach } from '../../../test/resetStores';
 
-resetStoresBeforeEach(useBookStore, useFileChangeStore, useCliActivityStore);
+resetStoresBeforeEach(useBookStore, useFileChangeStore, useCliActivityStore, useOpenEditorStore);
 
 const TREE: FileEntry[] = [
   {
@@ -123,6 +124,28 @@ describe('FileBrowser ⋯ menu', () => {
     renderBrowser('', { onNavigate });
     fireEvent.keyDown(await screen.findByRole('button', { name: 'research' }), { key: 'Enter' });
     expect(onNavigate).toHaveBeenCalledWith('research');
+  });
+
+  it('saves a file open in the editor before renaming or archiving it, then tells the editor where it went', async () => {
+    const order: string[] = [];
+    const { bridge } = renderBrowser('source');
+    bridge.files.rename.mockImplementation(async () => {
+      order.push('rename');
+      return 'source/brainstorm.md';
+    });
+    useOpenEditorStore.getState().register('book-a', 'source/ideas.md', async () => {
+      order.push('save');
+    });
+    fireEvent.click(within(await openMenuFor('ideas.md')).getByRole('menuitem', { name: 'Rename' }));
+    const box = screen.getByRole('textbox', { name: 'New name for ideas.md' });
+    fireEvent.change(box, { target: { value: 'brainstorm.md' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(order).toEqual(['save', 'rename']));
+    expect(useOpenEditorStore.getState().moved).toMatchObject({ from: 'source/ideas.md', to: 'source/brainstorm.md' });
+
+    fireEvent.click(within(await openMenuFor('ideas.md')).getByRole('menuitem', { name: 'Archive' }));
+    await waitFor(() => expect(useOpenEditorStore.getState().moved).toMatchObject({ from: 'source/ideas.md', to: null }));
+    expect(order).toEqual(['save', 'rename', 'save']);
   });
 
   it('renames inline: Enter commits, Escape cancels', async () => {

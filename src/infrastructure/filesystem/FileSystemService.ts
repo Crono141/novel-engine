@@ -400,9 +400,10 @@ export class FileSystemService implements IFileSystemService {
     if (!(await this.pathExists(sourcePath))) {
       throw new Error(`Cannot move: "${fromPath}" does not exist in book "${bookSlug}"`);
     }
-    // Case-only renames on case-insensitive disks resolve to the same entry — allow them.
-    const caseOnly = sourcePath.toLowerCase() === destPath.toLowerCase();
-    if (!caseOnly && (await this.pathExists(destPath))) {
+    // A case-only rename is fine when the destination IS the source (a
+    // case-insensitive disk). On a case-sensitive disk the destination is a
+    // different file — never overwrite it.
+    if ((await this.pathExists(destPath)) && !(await this.isSameEntry(sourcePath, destPath))) {
       throw new Error(`Cannot move: "${toPath}" already exists in book "${bookSlug}"`);
     }
     if ((destPath + path.sep).startsWith(sourcePath + path.sep)) {
@@ -1176,6 +1177,12 @@ export class FileSystemService implements IFileSystemService {
       '',
       'This is a work of fiction. Names, characters, places, and incidents either are the product of the author\'s imagination or are used fictitiously. Any resemblance to actual persons, living or dead, events, or locales is entirely coincidental.',
     ].join('\n');
+  }
+
+  /** True when two paths name the same file or folder on disk (same device and inode). */
+  private async isSameEntry(a: string, b: string): Promise<boolean> {
+    const [sa, sb] = await Promise.all([fs.lstat(a).catch(() => null), fs.lstat(b).catch(() => null)]);
+    return sa !== null && sb !== null && sa.dev === sb.dev && sa.ino === sb.ino;
   }
 
   private async pathExists(absolutePath: string): Promise<boolean> {

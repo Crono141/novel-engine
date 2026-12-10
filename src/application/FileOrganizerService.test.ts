@@ -127,12 +127,12 @@ describe('duplicate', () => {
 });
 
 describe('archive, restore and delete permanently', () => {
-  it('archives under _archive/<original path>, lists it, and restores it with its history', async () => {
+  it('archives under _archive/<container>/<original path>, lists it, and restores it with its history', async () => {
     await versions.snapshotContent('book', 'source/ideas.md', 'Some ideas.', 'user');
     const archived = await service.archive('book', 'source/ideas.md');
-    expect(archived).toBe('_archive/source/ideas.md');
+    expect(archived).toMatch(/^_archive\/[^/]+\/source\/ideas\.md$/);
     expect(await exists('source/ideas.md')).toBe(false);
-    expect(await versions.getVersionCount('book', '_archive/source/ideas.md')).toBe(1);
+    expect(await versions.getVersionCount('book', archived)).toBe(1);
 
     const listed = await service.listArchive('book');
     expect(listed).toEqual([
@@ -144,13 +144,16 @@ describe('archive, restore and delete permanently', () => {
     expect(await service.restore('book', archived)).toBe('source/ideas.md');
     expect(await versions.getVersionCount('book', 'source/ideas.md')).toBe(1);
     expect(await service.listArchive('book')).toEqual([]);
+    // The emptied container folder is tidied away.
+    expect(await lib.service.getPathKind('book', archived.split('/').slice(0, 2).join('/'))).toBeNull();
   });
 
-  it('suffixes on a clash both when archiving and when restoring', async () => {
+  it('gives each archived item its own container, and suffixes only when restoring onto a clash', async () => {
     const first = await service.archive('book', 'source/ideas.md');
     await lib.service.writeFile('book', 'source/ideas.md', 'New ideas.');
     const second = await service.archive('book', 'source/ideas.md');
-    expect(second).toBe('_archive/source/ideas (2).md');
+    expect(second).toMatch(/\/source\/ideas\.md$/);
+    expect(second.split('/')[1]).not.toBe(first.split('/')[1]);
 
     await lib.service.writeFile('book', 'source/ideas.md', 'Newest ideas.');
     expect(await service.restore('book', first)).toBe('source/ideas (2).md');
@@ -158,8 +161,8 @@ describe('archive, restore and delete permanently', () => {
   });
 
   it('archives folders and agent-critical files, but not structural or chapter folders', async () => {
-    expect(await service.archive('book', 'research')).toBe('_archive/research');
-    expect(await service.archive('book', 'source/pitch.md')).toBe('_archive/source/pitch.md');
+    expect(await service.archive('book', 'research')).toMatch(/^_archive\/[^/]+\/research$/);
+    expect(await service.archive('book', 'source/pitch.md')).toMatch(/^_archive\/[^/]+\/source\/pitch\.md$/);
     await expect(service.archive('book', 'chapters/02-one')).rejects.toThrow(/can't be archived/);
     await expect(service.archive('book', 'source')).rejects.toThrow(/can't be archived/);
     const listed = await service.listArchive('book');
@@ -178,8 +181,62 @@ describe('archive, restore and delete permanently', () => {
     const archived = await service.archive('book', 'research');
     await service.deleteArchived('book', archived);
     expect(await lib.service.getPathKind('book', archived)).toBeNull();
-    expect(await versions.getVersionCount('book', '_archive/research/places.md')).toBe(0);
+    expect(await versions.getVersionCount('book', `${archived}/places.md`)).toBe(0);
     expect(await service.listArchive('book')).toEqual([]);
+  });
+
+  it('deleting an archived folder never takes a later-archived item with it', async () => {
+    const folder = await service.archive('book', 'research');
+    await lib.service.writeFile('book', 'research/places.md', 'Places, again.');
+    await versions.snapshotContent('book', 'research/places.md', 'Places, again.', 'user');
+    const file = await service.archive('book', 'research/places.md');
+    expect(file.startsWith(`${folder}/`)).toBe(false);
+
+    await service.deleteArchived('book', folder);
+    expect(await lib.service.readFile('book', file)).toBe('Places, again.');
+    expect(await versions.getVersionCount('book', file)).toBe(1);
+  });
+
+  it('refuses to delete an archived item that has other archived items inside it (hand-edited index)', async () => {
+    await lib.service.writeFile('book', '_archive/old/research/a.md', 'a');
+    await lib.service.writeFile(
+      'book',
+      '_archive/.archive-index.json',
+      JSON.stringify({
+        version: 1,
+        items: [
+          { archivedPath: '_archive/old/research', originalPath: 'research', isDirectory: true, archivedAt: '1' },
+          { archivedPath: '_archive/old/research/a.md', originalPath: 'research/a.md', isDirectory: false, archivedAt: '2' },
+        ],
+      }),
+    );
+    await expect(service.deleteArchived('book', '_archive/old/research')).rejects.toThrow(/contains other archived items \(a\.md\)/);
+  });
+
+  it('only trusts index entries that point into the archive and back into the book', async () => {
+    await lib.service.writeFile('book', 'source/secret.md', 'x');
+    await lib.service.writeFile(
+      'book',
+      '_archive/.archive-index.json',
+      JSON.stringify({
+        version: 1,
+        items: [
+          { archivedPath: 'source/secret.md', originalPath: 'source/elsewhere.md', isDirectory: false, archivedAt: '1' },
+          { archivedPath: '_archive/../source/secret.md', originalPath: 'x.md', isDirectory: false, archivedAt: '1' },
+          { archivedPath: '_archive/c/x.md', originalPath: '../outside.md', isDirectory: false, archivedAt: '1' },
+          { archivedPath: '_archive/.archive-index.json', originalPath: 'x.md', isDirectory: false, archivedAt: '1' },
+        ],
+      }),
+    );
+    expect(await service.listArchive('book')).toEqual([]);
+    await expect(service.restore('book', 'source/secret.md')).rejects.toThrow(/Only archived items can be restored/);
+    await expect(service.restore('book', '_archive/../source/secret.md')).rejects.toThrow(/Only archived|isn't in/);
+  });
+
+  it('won\'t restore a file into a chapter folder that is no longer in the book', async () => {
+    const archived = await service.archive('book', 'chapters/02-one/draft.md');
+    await lib.service.deletePath('book', 'chapters/02-one');
+    await expect(service.restore('book', archived)).rejects.toThrow(/came from chapter folder "02-one".*Restore that chapter first/);
   });
 
   it('only deletes things that are in the archive index', async () => {

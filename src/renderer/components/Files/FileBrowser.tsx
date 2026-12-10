@@ -3,6 +3,7 @@ import type { FileEntry } from '@domain/types';
 import { AGENT_FILE_ARCHIVE_WARNING, getFileActionPolicy, splitExtension } from '@domain/bookPaths';
 import { useBookStore } from '../../stores/bookStore';
 import { useFileChangeStore } from '../../stores/fileChangeStore';
+import { useOpenEditorStore } from '../../stores/openEditorStore';
 import { STRUCTURE_LOCKED_HINT, useStructureLocked } from '../../hooks/useAgentBusy';
 import { ActionMenu, isTextEntryTarget, useActionMenu, type ActionMenuItem } from '../common/ActionMenu';
 import { ConfirmDialog } from '../common/ConfirmDialog';
@@ -457,7 +458,10 @@ function useEntryActions(
 
   const archiveNow = useCallback(
     async (entry: FileEntry): Promise<void> => {
+      const openEditor = useOpenEditorStore.getState();
+      await openEditor.saveIfAffected(activeSlug, entry.path);
       const archivedPath = await window.novelEngine.files.archive(activeSlug, entry.path);
+      openEditor.notifyMoved(activeSlug, entry.path, null);
       onChanged();
       onNotice({
         text: `Archived “${entry.name}”. It's in Archive at the bottom of the Book view.`,
@@ -575,7 +579,10 @@ function useEntryActions(
   const commitRename = async (entry: FileEntry, newName: string): Promise<void> => {
     setRenamingPath(null);
     try {
-      await window.novelEngine.files.rename(activeSlug, entry.path, newName);
+      const openEditor = useOpenEditorStore.getState();
+      await openEditor.saveIfAffected(activeSlug, entry.path);
+      const renamedTo = await window.novelEngine.files.rename(activeSlug, entry.path, newName);
+      openEditor.notifyMoved(activeSlug, entry.path, renamedTo);
       onChanged();
     } catch (err) {
       fail(err, 'Rename failed.');
@@ -586,7 +593,10 @@ function useEntryActions(
     if (!moving) return;
     setMoveBusy(true);
     try {
-      await window.novelEngine.files.move(activeSlug, moving.path, destFolder);
+      const openEditor = useOpenEditorStore.getState();
+      await openEditor.saveIfAffected(activeSlug, moving.path);
+      const movedTo = await window.novelEngine.files.move(activeSlug, moving.path, destFolder);
+      openEditor.notifyMoved(activeSlug, moving.path, movedTo);
       onNotice({ text: `Moved “${moving.name}” to ${destFolder || 'the top of the book'}.`, tone: 'info' });
       setMoving(null);
       onChanged();

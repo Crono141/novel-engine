@@ -6,10 +6,11 @@ import { useBookStore } from '../../stores/bookStore';
 import { useCliActivityStore } from '../../stores/cliActivityStore';
 import { useFileChangeStore } from '../../stores/fileChangeStore';
 import { useViewStore } from '../../stores/viewStore';
+import { useOpenEditorStore } from '../../stores/openEditorStore';
 import { renderApp } from '../../../test/renderWithState';
 import { resetStoresBeforeEach } from '../../../test/resetStores';
 
-resetStoresBeforeEach(useBookStore, useCliActivityStore, useFileChangeStore, useViewStore);
+resetStoresBeforeEach(useBookStore, useCliActivityStore, useFileChangeStore, useViewStore, useOpenEditorStore);
 
 beforeAll(() => {
   if (!Element.prototype.scrollIntoView) {
@@ -287,5 +288,28 @@ describe('ManuscriptView', () => {
     expect(await screen.findByText('Written prose.')).toBeInTheDocument();
     expect(readMock).not.toHaveBeenCalledWith('book-a', 'chapters/01-empty/draft.md');
     expect(readMock).toHaveBeenCalledWith('book-a', 'chapters/02-written/draft.md');
+  });
+});
+
+describe('ManuscriptView and Explorer moves', () => {
+  it('saves unsaved editor work on request, follows a rename, and closes on archive', async () => {
+    const { bridge } = renderView();
+    await screen.findByText('Opening prose.');
+    fireEvent.click(screen.getByRole('button', { name: 'RAW' }));
+    await waitFor(() => expect(screen.getByPlaceholderText('Start writing...')).toHaveValue('Opening prose.'));
+    fireEvent.change(screen.getByPlaceholderText('Start writing...'), { target: { value: 'Unsaved words.' } });
+
+    expect(useOpenEditorStore.getState().path).toBe('chapters/01-opening/draft.md');
+    await act(() => useOpenEditorStore.getState().saveIfAffected('book-a', 'chapters/01-opening'));
+    expect(bridge.files.write).toHaveBeenCalledWith('book-a', 'chapters/01-opening/draft.md', 'Unsaved words.');
+
+    bridge.files.read.mockImplementation(async (_slug: string, path: string) => `content of ${path}`);
+    act(() => useOpenEditorStore.getState().notifyMoved('book-a', 'chapters/01-opening/draft.md', 'chapters/01-opening/draft-moved.md'));
+    await waitFor(() => expect(screen.getByPlaceholderText('Start writing...')).toHaveValue('content of chapters/01-opening/draft-moved.md'));
+
+    act(() => useOpenEditorStore.getState().notifyMoved('book-a', 'chapters/01-opening/draft-moved.md', null));
+    await waitFor(() => expect(screen.queryByPlaceholderText('Start writing...')).toBeNull());
+    // Saved once (on request) — never again to a path that moved away.
+    expect(bridge.files.write).toHaveBeenCalledTimes(1);
   });
 });

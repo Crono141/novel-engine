@@ -20,6 +20,25 @@ type ArchiveIndex = { version: 1; items: ArchivedItem[] };
 export const BOOK_BUSY_MESSAGE =
   "An agent is working on this book right now. Try again when it's finished.";
 
+function hasUnsafeSegment(p: string): boolean {
+  return p.split(/[\\/]/).some((seg) => seg === '..' || seg === '') || /^[a-zA-Z]:/.test(p) || p.startsWith('/');
+}
+
+/** Under `_archive/` (not the folder itself or its index), with no `..` or absolute parts. */
+function isSafeArchivedPath(p: string): boolean {
+  return (
+    !hasUnsafeSegment(p) &&
+    normalizeBookPath(p) === p &&
+    p.startsWith(`${BOOK_ARCHIVE_DIR}/`) &&
+    p !== ARCHIVE_INDEX_PATH
+  );
+}
+
+/** A relative book path outside the archive, with no `..` or absolute parts. */
+function isSafeOriginalPath(p: string): boolean {
+  return !hasUnsafeSegment(p) && normalizeBookPath(p) === p && !isArchivePath(p);
+}
+
 function parentOf(p: string): string {
   const i = p.lastIndexOf('/');
   return i < 0 ? '' : p.slice(0, i);
@@ -126,7 +145,11 @@ export class FileOrganizerService implements IFileOrganizerService {
    * (e.g. chapter restructuring). Records the item in the archive index.
    */
   async archiveUnlocked(bookSlug: string, from: string, isDirectory: boolean): Promise<string> {
-    const to = await this.uniquePath(bookSlug, `${BOOK_ARCHIVE_DIR}/${from}`, isDirectory);
+    // Every archived item gets its own container folder, so nothing archived
+    // later can land inside an earlier archived folder (and be deleted or
+    // restored along with it).
+    const container = await this.newContainer(bookSlug);
+    const to = `${container}/${from}`;
     await this.relocate(bookSlug, from, to);
     try {
       const index = await this.readIndex(bookSlug);
@@ -164,15 +187,27 @@ export class FileOrganizerService implements IFileOrganizerService {
    * returns to its original path, suffixed on a clash.
    */
   async restoreUnlocked(bookSlug: string, archivedPath: string, target?: string): Promise<string> {
-    const index = await this.readIndex(bookSlug);
     const key = normalizeBookPath(archivedPath);
+    if (!isArchivePath(key) || key === BOOK_ARCHIVE_DIR) throw new Error('Only archived items can be restored.');
+    const index = await this.readIndex(bookSlug);
     const item = index.items.find((i) => i.archivedPath === key);
     if (!item) throw new Error(`"${baseName(key)}" isn't in this book's archive.`);
     if ((await this.fs.getPathKind(bookSlug, item.archivedPath)) === null) {
       throw new Error(`"${baseName(key)}" is no longer in the archive folder.`);
     }
+    if (target === undefined) {
+      // A file archived from inside a chapter folder only goes back into that
+      // chapter — never into a recreated folder with the chapter's old name.
+      const chapterFolder = /^chapters\/([^/]+)\/./.exec(item.originalPath)?.[1];
+      if (chapterFolder && (await this.fs.getPathKind(bookSlug, `chapters/${chapterFolder}`)) !== 'directory') {
+        throw new Error(
+          `"${baseName(item.originalPath)}" came from chapter folder "${chapterFolder}", which isn't in the book any more. Restore that chapter first.`,
+        );
+      }
+    }
     const to = target ?? (await this.uniquePath(bookSlug, item.originalPath, item.isDirectory));
     await this.relocate(bookSlug, item.archivedPath, to);
+    await this.removeEmptyContainer(bookSlug, item.archivedPath);
     index.items = index.items.filter((i) => i !== item);
     try {
       await this.writeIndex(bookSlug, index);
@@ -192,8 +227,16 @@ export class FileOrganizerService implements IFileOrganizerService {
       const index = await this.readIndex(bookSlug);
       const item = index.items.find((i) => i.archivedPath === key);
       if (!item) throw new Error(`"${baseName(key)}" isn't in this book's archive.`);
+      // Never take other archived items down with this one.
+      const nested = index.items.filter((i) => i !== item && isSameOrInside(i.archivedPath, key));
+      if (nested.length > 0) {
+        throw new Error(
+          `"${baseName(key)}" contains other archived items (${nested.map((i) => baseName(i.originalPath)).join(', ')}). Delete or restore those first.`,
+        );
+      }
       await this.fs.deletePath(bookSlug, key);
       await this.versions.deleteHistory(bookSlug, key);
+      await this.removeEmptyContainer(bookSlug, key);
       index.items = index.items.filter((i) => i !== item);
       await this.writeIndex(bookSlug, index);
     });
@@ -260,6 +303,34 @@ export class FileOrganizerService implements IFileOrganizerService {
     if (isArchivePath(to)) throw new Error('Names starting with _archive are reserved.');
   }
 
+  /** A fresh `_archive/<timestamp>` folder name nobody uses yet. */
+  private async newContainer(bookSlug: string): Promise<string> {
+    const stamp = new Date().toISOString().replace(/\.\d+Z$/, '').replace(/[:T]/g, '-');
+    let container = `${BOOK_ARCHIVE_DIR}/${stamp}`;
+    for (let n = 2; (await this.fs.getPathKind(bookSlug, container)) !== null; n++) {
+      container = `${BOOK_ARCHIVE_DIR}/${stamp}-${n}`;
+    }
+    return container;
+  }
+
+  /** Drop the item's `_archive/<container>` folder once nothing is left in it. */
+  private async removeEmptyContainer(bookSlug: string, archivedPath: string): Promise<void> {
+    const container = /^_archive\/[^/]+/.exec(archivedPath)?.[0];
+    if (!container || container === archivedPath) return;
+    try {
+      if (!(await this.hasFiles(bookSlug, container))) await this.fs.deletePath(bookSlug, container);
+    } catch (err) {
+      console.error('[FileOrganizer] Could not tidy an empty archive folder:', err);
+    }
+  }
+
+  private async hasFiles(bookSlug: string, folder: string): Promise<boolean> {
+    for (const entry of await this.fs.listDirectory(bookSlug, folder)) {
+      if (!entry.isDirectory || (await this.hasFiles(bookSlug, entry.path))) return true;
+    }
+    return false;
+  }
+
   private async readIndex(bookSlug: string): Promise<ArchiveIndex> {
     let raw: string;
     try {
@@ -272,12 +343,16 @@ export class FileOrganizerService implements IFileOrganizerService {
       const items = Array.isArray(parsed.items) ? parsed.items : [];
       return {
         version: 1,
+        // The index lives in the book folder, where agents can write too —
+        // only trust entries that point inside the archive and back out of it.
         items: items.filter(
           (i): i is ArchivedItem =>
             typeof i?.archivedPath === 'string' &&
             typeof i.originalPath === 'string' &&
             typeof i.isDirectory === 'boolean' &&
-            typeof i.archivedAt === 'string',
+            typeof i.archivedAt === 'string' &&
+            isSafeArchivedPath(i.archivedPath) &&
+            isSafeOriginalPath(i.originalPath),
         ),
       };
     } catch (err) {
