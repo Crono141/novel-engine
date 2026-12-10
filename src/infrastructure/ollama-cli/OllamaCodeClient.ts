@@ -7,6 +7,8 @@ import { CHARS_PER_TOKEN, MAX_CALL_CONTEXT_TOKENS, OLLAMA_CLI_PROVIDER_ID } from
 import { StreamSessionTracker } from '../claude-cli/StreamSessionTracker';
 import { ToolExecutor } from './ToolExecutor';
 import { compactToolHistory } from './contextCompactor';
+import { contextWindowFrom, kvBytesPerToken, memoryCeilingTokens, requestedContext } from './contextSizing';
+import { systemMemory, type MemoryReaders } from './systemMemory';
 import { OllamaCliRunner } from './OllamaCliRunner';
 import { OLLAMA_TOOLS, WRITE_TOOLS } from './tools';
 import type { OllamaToolCall } from './tools';
@@ -109,6 +111,12 @@ export class OllamaCodeClient implements IModelProvider {
    * 'thinking']); absent when this Ollama doesn't report them.
    */
   private capabilitiesCache: Map<string, string[]> = new Map();
+  /** Cached model sizes in bytes from /api/tags. */
+  private modelSizeCache: Map<string, number> = new Map();
+  /** Cached `/api/show` model_info per model (architecture numbers for KV sizing). */
+  private modelInfoCache: Map<string, Record<string, unknown>> = new Map();
+  /** User cap on context size, from the provider settings. */
+  private maxContextTokens: number | undefined;
   /** Features Ollama refused for a model at runtime (fallback when capabilities are unknown). */
   private refusedFeatures: Map<string, Set<'thinking' | 'tools'>> = new Map();
 
@@ -117,6 +125,7 @@ export class OllamaCodeClient implements IModelProvider {
     private db: IDatabaseService,
     configBaseUrl?: string,
     private cliRunner = new OllamaCliRunner(),
+    private memory: MemoryReaders = systemMemory,
   ) {
     // Priority: explicit config > OLLAMA_HOST env var > default localhost
     const envHost = process.env.OLLAMA_HOST;
@@ -127,6 +136,11 @@ export class OllamaCodeClient implements IModelProvider {
     } else {
       this.baseUrl = DEFAULT_OLLAMA_BASE_URL;
     }
+  }
+
+  /** User cap on context size (Settings → Providers → Ollama), or undefined for none. */
+  setMaxContextTokens(tokens: number | undefined): void {
+    this.maxContextTokens = tokens && tokens > 0 ? Math.floor(tokens) : undefined;
   }
 
   /** Get the current base URL. */
@@ -380,10 +394,13 @@ export class OllamaCodeClient implements IModelProvider {
     let totalInputTokens = 0;
     let totalOutputTokens = 0;
 
-    // Model context window for num_ctx, capped at the global ceiling
-    const contextWindow = rawContextWindow
-      ? Math.min(rawContextWindow, MAX_CALL_CONTEXT_TOKENS)
-      : MAX_CALL_CONTEXT_TOKENS;
+    // The most context this model can have here (model maximum, free
+    // memory, user cap) — see contextSizing.ts. Each turn then requests the
+    // smallest step that holds the prompt plus room for the reply.
+    const window = await this.getContextWindow(model, rawContextWindow);
+    const contextWindow = window.tokens ?? MAX_CALL_CONTEXT_TOKENS;
+    const responseReserve = Math.max(4_096, Math.min(params.maxTokens || 8_192, 16_384));
+    console.log(`[OllamaCodeClient] Context window for ${model}: ${contextWindow.toLocaleString()} tokens (${window.detail})`);
 
     // Hard ceiling: never exceed 98% of the context window to avoid
     // silent truncation by the model.
@@ -435,12 +452,14 @@ export class OllamaCodeClient implements IModelProvider {
 
         console.log(`[OllamaCodeClient] Turn ${turn + 1}/${maxTurns} starting (est. ~${estimatedTokens.toLocaleString()} tokens)...`);
 
+        const numCtx = requestedContext(estimatedTokens + responseReserve, contextWindow);
+        console.log(`[OllamaCodeClient] Requesting num_ctx=${numCtx.toLocaleString()} for ~${estimatedTokens.toLocaleString()} prompt tokens`);
         const turnResult = await this.streamOneTurn({
           model,
           apiMessages,
           thinkingEnabled,
           toolsEnabled,
-          contextWindow,
+          contextWindow: numCtx,
           controller,
           tracker,
           wrappedOnEvent,
@@ -919,6 +938,90 @@ export class OllamaCodeClient implements IModelProvider {
   }
 
   /**
+   * The most context `model` can have here: the smallest of its advertised
+   * maximum, what fits in free memory next to it (local Ollama only), the
+   * user's cap, and the global ceiling. `detail` explains the figure for logs.
+   * Free memory includes what Ollama holds for loaded models, which it frees
+   * to load another.
+   */
+  async getContextWindow(model: string, modelMax?: number): Promise<{ tokens: number | undefined; detail: string }> {
+    // Also loads the model's /api/show details (needed for memory sizing),
+    // even when the caller already knows the maximum from the CLI.
+    const shown = this.modelInfoCache.has(model) ? undefined : await this.getModelContextWindow(model);
+    const advertised = modelMax ?? shown ?? this.contextWindowCache.get(model);
+    const parts: string[] = [`model max ${advertised?.toLocaleString() ?? 'unknown'}`];
+    let memoryCeiling: number | undefined;
+
+    if (this.isLocalBaseUrl()) {
+      const info = this.modelInfoCache.get(model);
+      const bytesPerToken = info ? kvBytesPerToken(info) : null;
+      const modelBytes = await this.getModelSizeBytes(model);
+      if (bytesPerToken && modelBytes) {
+        const loaded = await this.getLoadedModels();
+        // Memory this model already holds is freed when it reloads at a new
+        // size, so it counts as available (other loaded models may stay).
+        // Capped at total RAM: an oversized load may be partly swapped out.
+        const self = loaded.filter((m) => m.name === model);
+        const heldVram = self.reduce((sum, m) => sum + m.sizeVram, 0);
+        const heldRam = self.reduce((sum, m) => sum + Math.max(0, m.size - m.sizeVram), 0);
+        const ramAvailable = Math.min(this.memory.freeRamBytes() + heldRam, this.memory.totalRamBytes());
+        // Count the GPU only once Ollama is seen using it: on unsupported
+        // GPUs (e.g. AMD Polaris without ROCm) it runs on the CPU from RAM.
+        const usesGpu = loaded.some((m) => m.sizeVram > 0);
+        const gpuFree = usesGpu ? await this.memory.freeGpuBytes() : null;
+        const available = gpuFree !== null ? Math.max(gpuFree + heldVram, ramAvailable) : ramAvailable;
+        memoryCeiling = memoryCeilingTokens({ availableBytes: available, modelBytes, bytesPerToken });
+        const gib = (b: number) => `${(b / 1024 ** 3).toFixed(1)} GB`;
+        parts.push(
+          `fits ${memoryCeiling.toLocaleString()} in ${gib(available)} free ${gpuFree !== null ? 'GPU/RAM' : 'RAM'} ` +
+          `(model ${gib(modelBytes)}, ${Math.round(bytesPerToken / 1024)} KB/token)`,
+        );
+      } else {
+        parts.push('memory fit unknown');
+      }
+    } else {
+      parts.push('remote host');
+    }
+    if (this.maxContextTokens) parts.push(`user max ${this.maxContextTokens.toLocaleString()}`);
+
+    const tokens = contextWindowFrom([advertised, memoryCeiling, this.maxContextTokens, MAX_CALL_CONTEXT_TOKENS]);
+    return { tokens, detail: parts.join(', ') };
+  }
+
+  /** On-disk size of a model from /api/tags (≈ its memory once loaded), cached. */
+  private async getModelSizeBytes(model: string): Promise<number | undefined> {
+    const cached = this.modelSizeCache.get(model);
+    if (cached) return cached;
+    try {
+      const resp = await fetch(`${this.baseUrl}/api/tags`, { method: 'GET', signal: AbortSignal.timeout(5_000) });
+      if (!resp.ok) return undefined;
+      const data = await resp.json() as { models?: Array<{ name?: string; model?: string; size?: number }> };
+      for (const m of data.models ?? []) {
+        if (typeof m.size === 'number') this.modelSizeCache.set(m.name ?? m.model ?? '', m.size);
+      }
+      return this.modelSizeCache.get(model);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Models Ollama has loaded right now, with their total and GPU memory (/api/ps). */
+  private async getLoadedModels(): Promise<Array<{ name: string; size: number; sizeVram: number }>> {
+    try {
+      const resp = await fetch(`${this.baseUrl}/api/ps`, { method: 'GET', signal: AbortSignal.timeout(5_000) });
+      if (!resp.ok) return [];
+      const data = await resp.json() as { models?: Array<{ name?: string; size?: number; size_vram?: number }> };
+      return (data.models ?? []).map((m) => ({
+        name: m.name ?? '',
+        size: typeof m.size === 'number' ? m.size : 0,
+        sizeVram: typeof m.size_vram === 'number' ? m.size_vram : 0,
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  /**
    * Whether the model supports a feature: per its /api/show capabilities when
    * Ollama reported them, otherwise unless Ollama has refused it for this model.
    */
@@ -945,6 +1048,10 @@ export class OllamaCodeClient implements IModelProvider {
       });
       if (resp.ok) {
         const data = await resp.json() as Record<string, unknown>;
+        const modelInfo = data.model_info;
+        if (typeof modelInfo === 'object' && modelInfo !== null && !Array.isArray(modelInfo)) {
+          this.modelInfoCache.set(model, modelInfo as Record<string, unknown>);
+        }
         if (Array.isArray(data.capabilities)) {
           this.capabilitiesCache.set(model, data.capabilities.filter((c): c is string => typeof c === 'string'));
         }

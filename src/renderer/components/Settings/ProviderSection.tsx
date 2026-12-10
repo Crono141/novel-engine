@@ -84,6 +84,58 @@ function OllamaEndpointField({ config }: { config: ProviderConfig }): React.Reac
   );
 }
 
+function OllamaMaxContextField({ config }: { config: ProviderConfig }): React.ReactElement {
+  const { updateProvider } = useProviderStore();
+  const [value, setValue] = useState(config.maxContextTokens ? String(config.maxContextTokens) : '');
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const handleSave = useCallback(async () => {
+    const parsed = Number.parseInt(value.replace(/[^0-9]/g, ''), 10);
+    setSaving(true);
+    try {
+      await updateProvider(config.id, { maxContextTokens: Number.isFinite(parsed) && parsed > 0 ? parsed : undefined });
+      setDirty(false);
+    } catch (err) {
+      console.error('Failed to update Ollama max context:', err);
+    } finally {
+      setSaving(false);
+    }
+  }, [value, config.id, updateProvider]);
+
+  return (
+    <div className="mt-3 space-y-1">
+      <div className="flex items-center gap-2">
+        <label htmlFor={`max-context-${config.id}`} className="text-xs font-medium text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
+          Max context (tokens)
+        </label>
+        <input
+          id={`max-context-${config.id}`}
+          type="text"
+          inputMode="numeric"
+          value={value}
+          onChange={(e) => { setValue(e.target.value); setDirty(true); }}
+          onKeyDown={(e) => { if (e.key === 'Enter' && dirty) handleSave(); }}
+          placeholder="Automatic"
+          className="w-32 rounded-md border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 px-2 py-1 text-xs text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+        />
+        {dirty && (
+          <button
+            onClick={handleSave}
+            disabled={saving}
+            className="rounded-md bg-blue-500 px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-blue-600 disabled:opacity-50"
+          >
+            {saving ? '...' : 'Save'}
+          </button>
+        )}
+      </div>
+      <p className="text-xs text-zinc-500 dark:text-zinc-400">
+        Leave blank to size it automatically from your free memory (local Ollama). Set a number to cap it, e.g. for a remote host.
+      </p>
+    </div>
+  );
+}
+
 function ProviderCard({ config }: { config: ProviderConfig }): React.ReactElement {
   const { statuses, checkStatus, removeProvider, updateProvider, setDefault } = useProviderStore();
   const { settings, update: updateSettings } = useSettingsStore();
@@ -318,6 +370,9 @@ function ProviderCard({ config }: { config: ProviderConfig }): React.ReactElemen
       )}
       {(config.type === 'ollama-cli' || config.type === 'llama-server') && (
         <OllamaEndpointField config={config} />
+      )}
+      {config.type === 'ollama-cli' && (
+        <OllamaMaxContextField config={config} />
       )}
       {status && (
         <p className={`mt-2 text-xs ${status === 'available' ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>

@@ -120,7 +120,8 @@ describe('single-turn text responses', () => {
     expect(body.stream).toBe(true);
     expect(body.think).toBe(true); // enabled unless thinkingBudget === 0
     expect((body.tools as unknown[]).length).toBe(6);
-    expect((body.options as { num_ctx: number }).num_ctx).toBe(250_000); // MAX_CALL ceiling fallback
+    // Smallest step holding the prompt + reply reserve (model max unknown → 250K window)
+    expect((body.options as { num_ctx: number }).num_ctx).toBe(8_192);
     expect(body.messages).toEqual([
       { role: 'system', content: 'You are Quill.' },
       { role: 'user', content: 'Research agents.' },
@@ -479,5 +480,88 @@ describe('model capabilities', () => {
     await send(makeClient());
 
     expect(events.find((e) => e.type === 'error')).toMatchObject({ message: expect.stringContaining('model not found') });
+  });
+});
+
+describe('context sizing (local Ollama)', () => {
+  const LOCAL_URL = 'http://127.0.0.1:11434';
+  const GiB = 1024 ** 3;
+  const llama32Info = {
+    'general.architecture': 'llama',
+    'llama.attention.head_count': 24,
+    'llama.attention.head_count_kv': 8,
+    'llama.attention.key_length': 128,
+    'llama.attention.value_length': 128,
+    'llama.block_count': 28,
+    'llama.context_length': 131_072,
+    'llama.embedding_length': 3072,
+  };
+
+  function localClient(memory: { freeRam: number; totalRam?: number; freeGpu?: number | null }, loaded: unknown[] = []) {
+    const calls: { url: string; init?: RequestInit }[] = [];
+    vi.stubGlobal('fetch', (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, init });
+      if (url.endsWith('/api/show')) return new Response(JSON.stringify({ model_info: llama32Info, capabilities: ['completion', 'tools'] }), { status: 200 });
+      if (url.endsWith('/api/tags')) return new Response(JSON.stringify({ models: [{ name: 'llama3.2', size: 2_019_393_189 }] }), { status: 200 });
+      if (url.endsWith('/api/ps')) return new Response(JSON.stringify({ models: loaded }), { status: 200 });
+      if (url.endsWith('/api/chat')) return chatResponse([contentChunk('OK'), doneChunk(5, 1)]);
+      throw new Error(`unexpected ${url}`);
+    }) as typeof fetch);
+    const client = new OllamaCodeClient(
+      booksDir,
+      { persistStreamEventBatch: vi.fn() } as unknown as IDatabaseService,
+      LOCAL_URL,
+      fakeRunner,
+      {
+        freeRamBytes: () => memory.freeRam,
+        totalRamBytes: () => memory.totalRam ?? 15.6 * GiB,
+        freeGpuBytes: async () => memory.freeGpu ?? null,
+      },
+    );
+    return { client, calls };
+  }
+
+  it('caps llama3.2 at what fits in free RAM, ignoring a GPU Ollama is not using', async () => {
+    const { client } = localClient({ freeRam: 5.7 * GiB, freeGpu: 5 * GiB });
+    const window = await client.getContextWindow('llama3.2');
+    expect(window.tokens).toBeGreaterThan(16_000);
+    expect(window.tokens).toBeLessThan(25_000);
+    expect(window.detail).toContain('free RAM');
+  });
+
+  it('counts free GPU memory once Ollama is seen using the GPU', async () => {
+    const { client } = localClient({ freeRam: 2 * GiB, freeGpu: 8 * GiB }, [{ name: 'other', size: 1 * GiB, size_vram: 1 * GiB }]);
+    const window = await client.getContextWindow('llama3.2');
+    expect(window.tokens).toBeGreaterThan(25_000);
+    expect(window.detail).toContain('GPU/RAM');
+  });
+
+  it('counts memory this model already holds as available, but never more than total RAM', async () => {
+    // Loaded at 131K by an older version: 17 GB, more than the machine's RAM.
+    const { client } = localClient({ freeRam: 1 * GiB, totalRam: 15.6 * GiB }, [{ name: 'llama3.2', size: 17 * GiB, size_vram: 0 }]);
+    const window = await client.getContextWindow('llama3.2');
+    expect(window.tokens).toBeLessThan(131_072);
+  });
+
+  it('sizes by memory at startup too, when the maximum is already known from the CLI', async () => {
+    const { client, calls } = localClient({ freeRam: 5.7 * GiB });
+    const window = await client.getContextWindow('llama3.2', 131_072);
+    expect(calls.some((c) => c.url.endsWith('/api/show'))).toBe(true);
+    expect(window.tokens).toBeLessThan(25_000);
+    expect(window.detail).toContain('free RAM');
+  });
+
+  it('applies the user cap', async () => {
+    const { client } = localClient({ freeRam: 64 * GiB });
+    client.setMaxContextTokens(12_000);
+    expect((await client.getContextWindow('llama3.2')).tokens).toBe(12_000);
+  });
+
+  it('asks Ollama for the smallest step holding the prompt and reply, not the model maximum', async () => {
+    const { client, calls } = localClient({ freeRam: 64 * GiB });
+    await send(client);
+    const body = chatBody(calls.find((c) => c.url.endsWith('/api/chat'))!);
+    expect((body.options as { num_ctx: number }).num_ctx).toBe(8_192);
   });
 });

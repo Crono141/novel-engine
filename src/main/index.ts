@@ -573,6 +573,7 @@ async function initializeApp(): Promise<void> {
   const savedOllamaConfig = appSettings.providers.find(p => p.id === OLLAMA_CLI_PROVIDER_ID);
   const ollamaCliRunner = new OllamaCliRunner();
   const ollamaClient = new OllamaCodeClient(booksDir, db, savedOllamaConfig?.baseUrl, ollamaCliRunner);
+  ollamaClient.setMaxContextTokens(savedOllamaConfig?.maxContextTokens);
   const ollamaBaseConfig = savedOllamaConfig
     ?? BUILT_IN_PROVIDER_CONFIGS.find(p => p.id === OLLAMA_CLI_PROVIDER_ID)!;
 
@@ -582,6 +583,13 @@ async function initializeApp(): Promise<void> {
   await settings.update({ hasOllamaCli: ollamaCliAvailable });
   if (ollamaAvailable) {
     ollamaModels = await fetchOllamaModels(ollamaClient.getBaseUrl(), ollamaCliRunner);
+    // Budget context building against what each model can actually have on
+    // this machine (memory, user cap), not its full advertised window.
+    await Promise.allSettled(ollamaModels.map(async (model) => {
+      const window = await ollamaClient.getContextWindow(model.id, model.contextWindow);
+      if (window.tokens !== undefined) model.contextWindow = window.tokens;
+      console.log(`[startup] Ollama ${model.id}: context window ${window.tokens?.toLocaleString() ?? 'unknown'} (${window.detail})`);
+    }));
     console.log(`[startup] Ollama detected at ${ollamaClient.getBaseUrl()} — ${ollamaModels.length} model(s) available`);
   } else {
     console.log(`[startup] Ollama not reachable at ${ollamaClient.getBaseUrl()} — provider registered for configuration`);
