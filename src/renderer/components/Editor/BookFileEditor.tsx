@@ -163,7 +163,7 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
           throw new Error(`${path} was moved or removed, so this save was skipped rather than recreate it.`);
         }
         if (disk !== null && disk !== baseline) {
-          setExternalChange(true);
+          if (editorApiRef.current?.isDirty()) setExternalChange(true);
           throw new Error(`${path} changed outside the editor since you opened it — choose Reload or Keep mine first.`);
         }
       }
@@ -172,6 +172,11 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
       lastDiskRef.current = { key, content: text };
       // Let an editor of the same file elsewhere (if any) notice the new version.
       useFileChangeStore.getState().notifyChange();
+      // This exact text is on disk now, so a recovery copy of it is no longer needed.
+      const kept = useUnsavedTextStore.getState();
+      for (const item of kept.items.filter((i) => i.bookSlug === bookSlug && normalizeBookPath(i.path) === path && i.text === text)) {
+        void kept.dismiss(item.id).catch((err: unknown) => console.error('Could not clear the recovery copy:', err));
+      }
     },
     [bookSlug, path, contentKey, lastDiskContent],
   );

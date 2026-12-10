@@ -8,10 +8,11 @@ import { useFileChangeStore } from '../../../stores/fileChangeStore';
 import { useViewStore } from '../../../stores/viewStore';
 import { useOpenEditorStore } from '../../../stores/openEditorStore';
 import { runBookTurn, useBookTurnStore } from '../../../stores/bookTurnStore';
+import { useUnsavedTextStore } from '../../../stores/unsavedTextStore';
 import { renderApp } from '../../../../test/renderWithState';
 import { resetStoresBeforeEach } from '../../../../test/resetStores';
 
-resetStoresBeforeEach(useBookStore, useDashboardStore, useFileChangeStore, useViewStore, useOpenEditorStore, useBookTurnStore);
+resetStoresBeforeEach(useBookStore, useDashboardStore, useFileChangeStore, useViewStore, useOpenEditorStore, useBookTurnStore, useUnsavedTextStore);
 
 const CHAPTERS = [
   { slug: '00-0-copyright', wordCount: 0 },
@@ -295,5 +296,36 @@ describe('ChapterTab editing (the Manuscript editor, in the Workspace)', () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(BURGER in files.disk).toBe(false);
     expect(files.write).not.toHaveBeenCalled();
+  });
+
+  it('pauses "Save again" for kept text while an agent works on the book (re-review A)', async () => {
+    useUnsavedTextStore.setState({
+      loaded: true,
+      items: [{ id: 'k1', bookSlug: 'book-a', path: BURGER, text: 'Kept words.', keptAt: '2026-12-10T00:00:00Z', recoveryFile: '/tmp/k1.md' }],
+    });
+    const files = fakeDisk({ [BURGER]: 'Burger prose.' });
+    renderApp(<ChapterTab />, { stores: [seedBook()], bridge: { files, unsaved: { list: vi.fn(async () => []) } } });
+    const saveAgain = await screen.findByRole('button', { name: 'Save again' });
+    expect(saveAgain).not.toBeDisabled();
+    act(() => useBookTurnStore.getState().begin('book-a'));
+    expect(screen.getByRole('button', { name: 'Save again' })).toBeDisabled();
+  });
+
+  it('clears a recovery copy once that same text is saved (re-review B)', async () => {
+    const discard = vi.fn(async () => undefined);
+    useUnsavedTextStore.setState({
+      loaded: true,
+      items: [{ id: 'k2', bookSlug: 'book-a', path: BURGER, text: 'Kept words.', keptAt: '2026-12-10T00:00:00Z', recoveryFile: '/tmp/k2.md' }],
+    });
+    const files = fakeDisk({ [BURGER]: 'Burger prose.' });
+    renderApp(<ChapterTab />, { stores: [seedBook()], bridge: { files, unsaved: { list: vi.fn(async () => []), discard } } });
+    await screen.findByText('Burger prose.');
+    fireEvent.click(screen.getByRole('button', { name: 'RAW' }));
+    const box = await screen.findByPlaceholderText('Start writing...');
+    await waitFor(() => expect(box).toHaveValue('Burger prose.'));
+    fireEvent.change(box, { target: { value: 'Kept words.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(discard).toHaveBeenCalledWith('k2'));
+    await waitFor(() => expect(useUnsavedTextStore.getState().items).toEqual([]));
   });
 });
