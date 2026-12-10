@@ -7,6 +7,8 @@ import { ProseViewer, useBookFile } from '../../common/ProseViewer';
 import { VersionHistoryModal } from '../../common/VersionHistoryModal';
 import { BookFileEditor, type BookFileEditorHandle } from '../../Editor/BookFileEditor';
 import { captureScrollAnchor, restoreScrollAnchor } from '../../../util/scrollAnchor';
+import { caretInside, readSelectedPassage, showHeldHighlight } from '../../../util/selectedPassage';
+import { useChapterSelectionStore } from '../../../stores/chapterSelectionStore';
 import { UnsavedTextBanner } from '../../Manuscript/UnsavedTextBanner';
 
 type Mode = 'reader' | 'editor' | 'raw';
@@ -59,6 +61,54 @@ export function ChapterTab(): React.ReactElement {
     setHistoryPath(null);
     setMode('reader');
   }, [activeSlug]);
+
+  // ── The selected passage goes to the chat with the next message ─────────
+  const held = useChapterSelectionStore((s) => s.held);
+  const focus = useChapterSelectionStore((s) => s.focus);
+  const handledFocusRef = useRef(focus?.seq ?? 0);
+  // "Ask in Workspace" from the Manuscript: show that chapter.
+  useEffect(() => {
+    if (!focus || focus.seq === handledFocusRef.current || focus.bookSlug !== activeSlug) return;
+    handledFocusRef.current = focus.seq;
+    setSelected(focus.slug);
+  }, [focus, activeSlug]);
+  // A held passage from another chapter or book no longer applies.
+  useEffect(() => {
+    const current = useChapterSelectionStore.getState().held;
+    if (current && (current.bookSlug !== activeSlug || current.path !== `chapters/${selected}/draft.md`)) {
+      useChapterSelectionStore.getState().clear();
+    }
+  }, [activeSlug, selected]);
+  useEffect(() => {
+    if (!held) showHeldHighlight(null);
+  }, [held]);
+  // Hold whatever the writer selects in the chapter; a plain click in the
+  // chapter lets it go. Clicking into the chat box keeps it.
+  useEffect(() => {
+    if (!activeSlug || !selected) return;
+    const path = `chapters/${selected}/draft.md`;
+    const update = (): void => {
+      const view = viewRef.current;
+      const found = readSelectedPassage(view, path, chapterLabel(selected));
+      if (found) {
+        useChapterSelectionStore.getState().hold({ ...found.passage, bookSlug: activeSlug });
+        showHeldHighlight(found.range);
+      } else if (caretInside(view)) {
+        useChapterSelectionStore.getState().clear();
+      }
+    };
+    document.addEventListener('selectionchange', update);
+    const view = viewRef.current;
+    view?.addEventListener('select', update, true); // RAW text box
+    view?.addEventListener('keyup', update, true);
+    view?.addEventListener('mouseup', update, true);
+    return () => {
+      document.removeEventListener('selectionchange', update);
+      view?.removeEventListener('select', update, true);
+      view?.removeEventListener('keyup', update, true);
+      view?.removeEventListener('mouseup', update, true);
+    };
+  }, [activeSlug, selected, mode]);
 
   /** Switching Editor ⇄ RAW carries unsaved work across. */
   const changeMode = async (next: Mode): Promise<void> => {
@@ -192,6 +242,22 @@ export function ChapterTab(): React.ReactElement {
         )}
       </div>
 
+      {held && held.bookSlug === activeSlug && held.path === `chapters/${selected}/draft.md` && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-ne-brass/25 bg-ne-brass/10 px-3 py-1 text-[11px] text-ne-ink-dim">
+          <span className="min-w-0 flex-1 truncate">
+            Selected {held.startBlock === held.endBlock ? `¶${held.startBlock + 1}` : `¶${held.startBlock + 1}–${held.endBlock + 1}`} goes with your next message.
+          </span>
+          <button
+            onClick={() => {
+              useChapterSelectionStore.getState().clear();
+              window.getSelection()?.removeAllRanges();
+            }}
+            className="shrink-0 text-ne-ink-faint transition-colors hover:text-ne-ink"
+          >
+            Clear
+          </button>
+        </div>
+      )}
       <div ref={viewRef} className="flex min-h-0 flex-1 flex-col">
       {mode !== 'reader' && selected && activeSlug ? (
         <BookFileEditor

@@ -37,6 +37,15 @@ describe('MessageBubble', () => {
     expect(screen.getByText('Denial → anger → acceptance, costs $5 and $10')).toBeInTheDocument();
   });
 
+  it('labels a message sent with a selected passage', () => {
+    const attachment = {
+      path: 'chapters/03-a/draft.md', chapterTitle: 'Ch 3 — Saturation', startBlock: 11, endBlock: 13, blockCount: 40,
+      selectedText: 'The bath scene.', firstParagraph: 12, lastParagraph: 14, paragraphCount: 40, sourceExcerpt: 'The bath scene.',
+    };
+    render(<MessageBubble message={makeMessage({ role: 'user', content: 'we need to rework this', attachment })} />);
+    expect(screen.getByText('Selection: Ch 3 — Saturation ¶12–14')).toHaveAttribute('title', 'The bath scene.');
+  });
+
   it('shows which model wrote a reply, when known', () => {
     const { rerender } = render(<MessageBubble message={makeMessage({ role: 'assistant', content: 'Hi.', model: 'gemma4-12b' })} />);
     expect(screen.getByText('gemma4-12b')).toHaveAttribute('title', 'The model that wrote this reply');

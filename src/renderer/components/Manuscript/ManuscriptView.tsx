@@ -9,6 +9,10 @@ import { useOpenEditorStore } from '../../stores/openEditorStore';
 import { useChapterDeepDive } from '../../hooks/useChapterDeepDive';
 import { BookFileEditor, type BookFileEditorHandle } from '../Editor/BookFileEditor';
 import { captureScrollAnchor, restoreScrollAnchor } from '../../util/scrollAnchor';
+import { caretInside, readSelectedPassage } from '../../util/selectedPassage';
+import { useChapterSelectionStore } from '../../stores/chapterSelectionStore';
+import { useWorkspaceStore } from '../../stores/workspaceStore';
+import type { SelectedPassage } from '@domain/selectedPassage';
 import { FindReplaceModal } from '../Files/FindReplaceModal';
 import { Icon } from '../common/Icon';
 import { ProseViewer, useBookFile } from '../common/ProseViewer';
@@ -282,6 +286,45 @@ export function ManuscriptView(): React.ReactElement {
     restoreScrollAnchor(() => viewRef.current, place);
   };
 
+  // ── Ask in Workspace: talk about a selected passage beside the chat ───────
+  const [selectedPassage, setSelectedPassage] = useState<SelectedPassage | null>(null);
+  const passageTitle = selectedChapter
+    ? selectedChapter.kind === 'body'
+      ? `Ch ${selectedChapter.number} — ${selectedChapter.title}`
+      : selectedChapter.title
+    : '';
+  const passagePath = (mode !== 'reader' || scope === 'chapter') && draftPath && (!fileOverride || fileOverride === draftPath) ? draftPath : null;
+  useEffect(() => {
+    setSelectedPassage(null);
+    if (!passagePath) return;
+    const update = (): void => {
+      const found = readSelectedPassage(viewRef.current, passagePath, passageTitle);
+      if (found) setSelectedPassage(found.passage);
+      else if (caretInside(viewRef.current)) setSelectedPassage(null);
+    };
+    document.addEventListener('selectionchange', update);
+    const view = viewRef.current;
+    view?.addEventListener('select', update, true);
+    view?.addEventListener('mouseup', update, true);
+    view?.addEventListener('keyup', update, true);
+    return () => {
+      document.removeEventListener('selectionchange', update);
+      view?.removeEventListener('select', update, true);
+      view?.removeEventListener('mouseup', update, true);
+      view?.removeEventListener('keyup', update, true);
+    };
+  }, [passagePath, passageTitle, mode]);
+
+  /** Hand the passage to the Workspace: open the chapter there; the next message includes it. */
+  const askInWorkspace = (): void => {
+    if (!selectedPassage || !selectedSlug) return;
+    const passages = useChapterSelectionStore.getState();
+    passages.focusChapter(activeSlug, selectedSlug);
+    passages.hold({ ...selectedPassage, bookSlug: activeSlug });
+    useWorkspaceStore.getState().setCompanionTab('chapter');
+    useViewStore.getState().navigate('workspace');
+  };
+
   // ── Chapter restructuring (reorder/rename/insert/move/archive + undo) ─────
   const structure = useChapterStructure(activeSlug, {
     // Save the open editor first so nothing is written to a folder that's about to be renamed.
@@ -393,6 +436,15 @@ export function ManuscriptView(): React.ReactElement {
               value={scope}
               onChange={setScope}
             />
+          )}
+          {selectedPassage && (
+            <button
+              onClick={askInWorkspace}
+              title="Open this chapter in the Workspace; your next message there includes the selected passage"
+              className="flex items-center gap-1 rounded-md border border-ne-brass/40 bg-ne-brass/10 px-2 py-1 text-[11px] font-semibold text-ne-brass transition-colors hover:bg-ne-brass/20"
+            >
+              Ask in Workspace
+            </button>
           )}
           <span className="ml-auto text-[11px] tabular-nums text-ne-ink-faint">
             {bodyIndex >= 0

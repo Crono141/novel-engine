@@ -1,3 +1,4 @@
+import { attachmentForAgent, buildAttachment, SELECTION_CHAR_LIMIT, SELECTION_CHAR_LIMIT_SMALL, type MessageAttachment, type SelectedPassage } from '@domain/selectedPassage';
 import { looseNameKey, normalizeBookPath } from '@domain/bookPaths';
 import type {
   IAgentService,
@@ -145,6 +146,8 @@ export class ChatService implements IChatService {
      *  used by turn-hungry pipeline flows (e.g. web research). */
     maxTurnsOverride?: number;
     callId?: string;
+    /** A passage the writer had selected in the chapter beside the chat. */
+    selection?: SelectedPassage;
     onEvent: (event: StreamEvent) => void;
   }): Promise<{ changedFiles: string[] }> {
     const { agentName, message, conversationId, bookSlug, onEvent } = params;
@@ -208,12 +211,21 @@ export class ChatService implements IChatService {
     // Step 3: Load the agent metadata and system prompt
     const agent = await this.agents.load(agentName);
 
-    // Step 4: Save the user message
+    // Step 4: Save the user message, with the passage they had selected (if
+    // any) mapped onto the chapter's paragraphs as it is on disk now — open
+    // editors were saved just before sending.
+    let attachment: MessageAttachment | undefined;
+    if (params.selection) {
+      const markdown = await this.fs.readFile(bookSlug, params.selection.path).catch(() => params.selection!.selectedText);
+      const limit = modelContextWindow < 64_000 ? SELECTION_CHAR_LIMIT_SMALL : SELECTION_CHAR_LIMIT;
+      attachment = buildAttachment(params.selection, markdown, limit);
+    }
     this.db.saveMessage({
       conversationId,
       role: 'user',
       content: message,
       thinking: '',
+      ...(attachment ? { attachment } : {}),
     });
 
     // Create a session record for orphan detection
@@ -292,8 +304,12 @@ export class ChatService implements IChatService {
       onEvent({ type: 'status', message: randomPreparingStatus() });
       const manifest = await this.fs.getProjectManifest(bookSlug);
 
-      // Step 6: Get conversation messages from DB
-      const messages = this.db.getMessages(conversationId);
+      // Step 6: Get conversation messages from DB. A message sent with a
+      // selected passage reaches the agent with that passage before it (in
+      // later turns too, so "this section" keeps its meaning).
+      const messages = this.db.getMessages(conversationId).map((m) =>
+        m.role === 'user' && m.attachment ? { ...m, content: `${attachmentForAgent(m.attachment)}\n\n${m.content}` } : m,
+      );
 
       // Step 7: Determine purpose-specific instructions (loaded from agent files)
       const isStoryPlanning = conversation?.purpose === 'story-planning';
