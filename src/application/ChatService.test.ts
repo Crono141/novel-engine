@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationPurpose, PipelinePhaseId, StreamEvent } from '@domain/types';
-import { AGENT_REGISTRY, DEFAULT_SETTINGS } from '@domain/constants';
+import {
+  AGENT_REGISTRY,
+  AGENT_RESPONSE_BUFFER,
+  CHARS_PER_TOKEN,
+  CLAUDE_CLI_PROVIDER_ID,
+  CONTEXT_RESERVE_TOKENS,
+  DEFAULT_SETTINGS,
+  LLAMA_SERVER_PROVIDER_ID,
+  STORY_PLANNING_UNKNOWN_WINDOW_TOKENS,
+} from '@domain/constants';
 import { ChatService } from './ChatService';
 import { StreamManager } from './StreamManager';
 import { makeDb } from '../test/db';
@@ -24,13 +33,22 @@ const MODEL = DEFAULT_SETTINGS.model;
 
 type Harness = ReturnType<typeof makeHarness>;
 
-function makeHarness(opts: { fsFiles?: Record<string, string>; registryModels?: string[] } = {}) {
+function makeHarness(opts: {
+  fsFiles?: Record<string, string>;
+  registryModels?: string[];
+  providerId?: string;
+  /** Context window reported for the models (undefined = not reported). */
+  contextWindow?: number;
+} = {}) {
   const db = makeDb();
   const settings = makeFakeSettings();
   const agents = makeFakeAgents();
-  const provider = makeScriptedProvider();
+  const provider = makeScriptedProvider({ providerId: opts.providerId });
   const registry = makeFakeRegistry(provider, {
-    models: (opts.registryModels ?? [MODEL]).map((id) => makeModelInfo(id)),
+    models: (opts.registryModels ?? [MODEL]).map((id) => ({
+      ...makeModelInfo(id, provider.providerId),
+      ...(opts.contextWindow !== undefined ? { contextWindow: opts.contextWindow } : {}),
+    })),
   });
   const fs = makeFakeFs(opts.fsFiles ?? { 'source/pitch.md': 'a pitch' });
   const recorder = makeUsageRecorder();
@@ -39,13 +57,14 @@ function makeHarness(opts: { fsFiles?: Record<string, string>; registryModels?: 
   const hotTake = makeFakeHotTake();
   const adhoc = makeFakeAdhocRevision();
 
+  const chapterValidator = makeNoopChapterValidator();
   const chat = new ChatService(
     settings,
     agents,
     db,
     registry,
     fs,
-    makeNoopChapterValidator(),
+    chapterValidator,
     pitchRoom,
     hotTake,
     adhoc,
@@ -54,7 +73,7 @@ function makeHarness(opts: { fsFiles?: Record<string, string>; registryModels?: 
     makeFakeVersion()
   );
 
-  return { db, settings, agents, provider, registry, fs, chat, streamManager, pitchRoom, hotTake, adhoc, usageRecords: recorder.records };
+  return { db, settings, agents, provider, registry, fs, chat, streamManager, pitchRoom, hotTake, adhoc, chapterValidator, usageRecords: recorder.records };
 }
 
 let h: Harness;
@@ -274,6 +293,165 @@ describe('post-stream extraction fallback', () => {
       type: 'status',
       message: expect.stringContaining('did not contain the expected document format'),
     });
+  });
+});
+
+describe('story planning ("Plan the story")', () => {
+  /** ~2,500 tokens per chapter; END-n marks each chapter's last word. */
+  function chapter(n: number, words = 2_000): string {
+    return `OPEN-${n} ` + Array.from({ length: words - 2 }, (_, i) => `w${i}`).join(' ') + ` END-${n}`;
+  }
+
+  function midBook(chapters = 6): Record<string, string> {
+    const files: Record<string, string> = {
+      'source/pitch.md': 'PITCH: a lighthouse keeper hears the sea talk.',
+      'source/scene-outline.md': 'OUTLINE: ch1..ch12',
+      'source/story-bible.md': 'BIBLE: Mara.',
+      'source/voice-profile.md': 'VOICE: spare.',
+      'chapters/01-ch/notes.md': 'NOTE: the gull is a clue.',
+    };
+    for (let n = 1; n <= chapters; n++) files[`chapters/0${n}-ch/draft.md`] = chapter(n);
+    return files;
+  }
+
+  async function planningSend(message = 'I am stuck on the middle.') {
+    const conversationId = await newConversation('story-planning', 'Spark');
+    const result = await send(conversationId, { message });
+    return { conversationId, result, call: h.provider.calls[0] };
+  }
+
+  const estimateTokens = (text: string) => Math.ceil(text.length / CHARS_PER_TOKEN);
+
+  it('runs in the normal chat path with planning instructions, planning read guidance and 12 turns', async () => {
+    h = makeHarness({ fsFiles: midBook(2), providerId: CLAUDE_CLI_PROVIDER_ID, contextWindow: 200_000 });
+    events = [];
+
+    const { call } = await planningSend();
+
+    expect(call.systemPrompt).toContain('Spark system prompt');
+    expect(call.systemPrompt).toContain('[raw:STORY-PLANNING.md]');
+    expect(call.systemPrompt).toContain('## The Book So Far');
+    expect(call.systemPrompt).toContain('**Read if relevant to this task**: `chapters/`');
+    expect(call.systemPrompt).not.toMatch(/\*\*Skip\*\* \(not your domain\): `chapters\/`/);
+    expect(call.systemPrompt).not.toContain('## Available Project Files'); // pipeline-only guidance
+    expect(call.maxTurns).toBe(12);
+    expect(call.messages).toEqual([{ role: 'user', content: 'I am stuck on the middle.' }]);
+    for (const handler of [h.pitchRoom, h.hotTake, h.adhoc]) expect(handler.handleMessage).not.toHaveBeenCalled();
+  });
+
+  it('gives Claude CLI every chapter in full, plus the sources and chapter notes', async () => {
+    h = makeHarness({ fsFiles: midBook(6), providerId: CLAUDE_CLI_PROVIDER_ID, contextWindow: 200_000 });
+    events = [];
+
+    const { call } = await planningSend();
+
+    expect(call.systemPrompt).toContain('Every chapter is included in full below.');
+    for (const marker of ['PITCH:', 'OUTLINE:', 'BIBLE:', 'VOICE:', 'NOTE: the gull', 'OPEN-1', 'w1000', 'END-6']) {
+      expect(call.systemPrompt).toContain(marker);
+    }
+  });
+
+  it('fits a llama-server model with a small window: recent chapters in full, earlier ones excerpted', async () => {
+    const window = 32_768;
+    h = makeHarness({ fsFiles: midBook(6), providerId: LLAMA_SERVER_PROVIDER_ID, contextWindow: window });
+    events = [];
+
+    const { call } = await planningSend();
+
+    expect(call.systemPrompt).toContain('#### 06-ch (2,000 words, full text)');
+    expect(call.systemPrompt).toContain('#### 01-ch (2,000 words, opening and ending only)');
+    expect(call.systemPrompt).toContain('OPEN-1');
+    expect(call.systemPrompt).toContain('END-1');
+    expect(call.systemPrompt).toContain("Use the Read tool on a chapter's `draft.md`");
+    // Leaves room for Spark's reply and the standard reserve
+    const reserve = AGENT_RESPONSE_BUFFER.Spark + CONTEXT_RESERVE_TOKENS;
+    expect(estimateTokens(call.systemPrompt) + estimateTokens('I am stuck on the middle.')).toBeLessThan(window - reserve);
+  });
+
+  it('treats an unreported window on a non-Claude provider as small, but not on Claude CLI', async () => {
+    h = makeHarness({ fsFiles: midBook(6), providerId: LLAMA_SERVER_PROVIDER_ID });
+    events = [];
+    const local = await planningSend();
+    expect(local.call.systemPrompt).toContain('opening and ending only');
+    expect(estimateTokens(local.call.systemPrompt)).toBeLessThan(STORY_PLANNING_UNKNOWN_WINDOW_TOKENS);
+
+    h = makeHarness({ fsFiles: midBook(6), providerId: CLAUDE_CLI_PROVIDER_ID });
+    events = [];
+    const claude = await planningSend();
+    expect(claude.call.systemPrompt).toContain('Every chapter is included in full below.');
+  });
+
+  it('never auto-saves the reply into a phase file and skips the chapter validator', async () => {
+    h = makeHarness({ fsFiles: midBook(2) });
+    events = [];
+    h.provider.scriptNext([
+      { type: 'textDelta', text: '# A Whole New Pitch\n\nLet us start over.' },
+      { type: 'done', inputTokens: 1, outputTokens: 1, thinkingTokens: 0, filesTouched: {} },
+    ]);
+
+    const { result } = await planningSend();
+
+    expect(result.changedFiles).toEqual([]);
+    expect(h.fs.writes).toEqual([]);
+    expect(h.fs.files.get('test-book/source/pitch.md')).toBe('PITCH: a lighthouse keeper hears the sea talk.');
+    expect(h.chapterValidator.validateAndCorrect).not.toHaveBeenCalled();
+  });
+
+  it('puts back a chapter Spark rewrites, keeps the story plan, and says so in the reply', async () => {
+    h = makeHarness({ fsFiles: midBook(2) });
+    events = [];
+    const original = h.fs.files.get('test-book/chapters/01-ch/draft.md');
+    h.provider.setImpl(async ({ onEvent }) => {
+      await h.fs.writeFile('test-book', 'source/story-plan.md', '# Story Plan\n\n## Plan — today');
+      onEvent({ type: 'toolUse', tool: { toolName: 'Write', toolId: 't1', filePath: '/fake/books/test-book/source/story-plan.md', status: 'complete' } });
+      await h.fs.writeFile('test-book', 'chapters/01-ch/draft.md', 'Spark rewrote the chapter');
+      onEvent({ type: 'toolUse', tool: { toolName: 'Edit', toolId: 't2', filePath: '/fake/books/test-book/chapters/01-ch/draft.md', status: 'complete' } });
+      await new Promise((resolve) => setTimeout(resolve, 0)); // let the live restore run
+      onEvent({ type: 'textDelta', text: 'Saved the plan.' });
+      onEvent({
+        type: 'done', inputTokens: 1, outputTokens: 1, thinkingTokens: 0,
+        filesTouched: { '/fake/books/test-book/source/story-plan.md': 1, '/fake/books/test-book/chapters/01-ch/draft.md': 1 },
+      });
+    });
+
+    const { conversationId, result } = await planningSend('Save it.');
+
+    expect(h.fs.files.get('test-book/chapters/01-ch/draft.md')).toBe(original);
+    expect(h.fs.files.get('test-book/source/story-plan.md')).toBe('# Story Plan\n\n## Plan — today');
+    expect(result.changedFiles).toContain('chapters/01-ch/draft.md');
+
+    const reply = h.db.getMessages(conversationId).find((m) => m.role === 'assistant');
+    expect(reply?.content).toContain('**Novel Engine:** Spark changed `chapters/01-ch/draft.md`');
+    expect(reply?.content).toContain('The earlier version has been put back.');
+    expect(reply?.content).toContain('Saved the plan.');
+  });
+
+  it('also restores protected files when the turn ends in an error', async () => {
+    h = makeHarness({ fsFiles: midBook(1) });
+    events = [];
+    h.provider.setImpl(async ({ onEvent }) => {
+      await h.fs.writeFile('test-book', 'source/pitch.md', 'NEW PITCH');
+      onEvent({ type: 'filesChanged', paths: ['source/pitch.md'] });
+      onEvent({ type: 'error', message: 'connection dropped' });
+    });
+
+    await planningSend();
+
+    expect(h.fs.files.get('test-book/source/pitch.md')).toBe('PITCH: a lighthouse keeper hears the sea talk.');
+    expect(events).toContainEqual({ type: 'warning', message: expect.stringContaining('`source/pitch.md`') });
+  });
+
+  it('fails with a clear error when the planning instructions file is missing', async () => {
+    h = makeHarness({ fsFiles: midBook(1) });
+    events = [];
+    h.agents.loadRaw = async (filename: string) => {
+      throw new Error(`Failed to read agent file "${filename}"`);
+    };
+
+    await planningSend();
+
+    expect(events.at(-1)).toEqual({ type: 'error', message: expect.stringContaining('STORY-PLANNING.md') });
+    expect(h.provider.calls).toEqual([]);
   });
 });
 

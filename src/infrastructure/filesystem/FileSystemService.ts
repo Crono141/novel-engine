@@ -259,6 +259,7 @@ export class FileSystemService implements IFileSystemService {
       'source/pitch.md',
       'source/voice-profile.md',
       'source/scene-outline.md',
+      'source/story-plan.md',
       'source/story-bible.md',
       'source/reader-report.md',
       'source/dev-report.md',

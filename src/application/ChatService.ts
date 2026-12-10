@@ -24,9 +24,31 @@ import type {
   StreamSessionRecord,
 } from '@domain/types';
 import { nanoid } from 'nanoid';
-import { VERITY_PHASE_FILES, VERITY_LEDGER_FILE, AGENT_REGISTRY, PHASE_OUTPUT_FILES, PHASE_OUTPUT_CONTENT_MARKERS, CLAUDE_CLI_PROVIDER_ID, MAX_CALL_CONTEXT_TOKENS } from '@domain/constants';
+import {
+  VERITY_PHASE_FILES,
+  VERITY_LEDGER_FILE,
+  AGENT_REGISTRY,
+  AGENT_RESPONSE_BUFFER,
+  PHASE_OUTPUT_FILES,
+  PHASE_OUTPUT_CONTENT_MARKERS,
+  CLAUDE_CLI_PROVIDER_ID,
+  CONTEXT_RESERVE_TOKENS,
+  MAX_CALL_CONTEXT_TOKENS,
+  STORY_PLANNING_DIGEST_MAX_TOKENS,
+  STORY_PLANNING_DIGEST_MIN_TOKENS,
+  STORY_PLANNING_INSTRUCTIONS_FILE,
+  STORY_PLANNING_MAX_TURNS,
+  STORY_PLANNING_PROTECTED_DIRS,
+  STORY_PLANNING_PROTECTED_FILES,
+  STORY_PLANNING_READ_GUIDANCE,
+  STORY_PLANNING_UNKNOWN_WINDOW_TOKENS,
+} from '@domain/constants';
 import { randomPreparingStatus, randomWaitingStatus } from '@domain/statusMessages';
 import { ContextBuilder } from './ContextBuilder';
+import { StoryPlanningDigestBuilder } from './context/StoryPlanningDigest';
+import { TokenEstimator } from './context/TokenEstimator';
+import { ProtectedFileGuard, describeGuardReport, hasGuardFindings } from './ProtectedFileGuard';
+import type { GuardReport } from './ProtectedFileGuard';
 import { MultiCallOrchestrator } from './MultiCallOrchestrator';
 import { StreamManager } from './StreamManager';
 import { resolveThinkingBudget } from './thinkingBudget';
@@ -170,6 +192,12 @@ export class ChatService implements IChatService {
       modelInfo?.contextWindow ?? MAX_CALL_CONTEXT_TOKENS,
       MAX_CALL_CONTEXT_TOKENS,
     );
+    // Planning sessions inline the book, so an unknown window on a local
+    // model is treated as small rather than as the 250K ceiling.
+    const planningContextWindow = Math.min(
+      modelInfo?.contextWindow ?? (isClaudeCli ? MAX_CALL_CONTEXT_TOKENS : STORY_PLANNING_UNKNOWN_WINDOW_TOKENS),
+      MAX_CALL_CONTEXT_TOKENS,
+    );
 
     // Step 3: Load the agent metadata and system prompt
     const agent = await this.agents.load(agentName);
@@ -262,8 +290,11 @@ export class ChatService implements IChatService {
       const messages = this.db.getMessages(conversationId);
 
       // Step 7: Determine purpose-specific instructions (loaded from agent files)
+      const isStoryPlanning = conversation?.purpose === 'story-planning';
       let purposeInstructions: string | undefined;
-      if (conversation?.purpose === 'voice-setup') {
+      if (isStoryPlanning) {
+        purposeInstructions = await this.agents.loadRaw(STORY_PLANNING_INSTRUCTIONS_FILE);
+      } else if (conversation?.purpose === 'voice-setup') {
         purposeInstructions = await this.agents.loadRaw('VOICE-SETUP.md');
       } else if (conversation?.purpose === 'author-profile') {
         const authorProfilePath = this.fs.getAuthorProfilePath();
@@ -297,6 +328,34 @@ export class ChatService implements IChatService {
         );
       }
 
+      // Step 7c2: Story planning — inline "the book so far" within the model's
+      // context budget, and snapshot the files this session must not change.
+      let storyPlanningGuard: ProtectedFileGuard | null = null;
+      if (isStoryPlanning) {
+        const budgetTokens = this.storyPlanningDigestBudget({
+          contextWindow: planningContextWindow,
+          fixedText: effectiveSystemPrompt + (purposeInstructions ?? ''),
+          messages,
+          agentName,
+          thinkingBudget,
+        });
+        const digest = await new StoryPlanningDigestBuilder(this.fs).build({
+          bookSlug,
+          manifest,
+          budgetTokens,
+          canReadFiles: providerHasToolUse,
+        });
+        console.log(
+          `[ChatService] Story planning digest: ~${digest.tokens} tokens (budget ${budgetTokens}, ` +
+          `window ${planningContextWindow}), ${digest.chaptersInFull.length} chapter(s) in full, ` +
+          `${digest.chaptersExcerpted.length} excerpted`,
+        );
+        purposeInstructions = `${purposeInstructions ?? ''}\n\n---\n\n${digest.text}`;
+        storyPlanningGuard = await ProtectedFileGuard.capture(
+          this.fs, bookSlug, STORY_PLANNING_PROTECTED_FILES, STORY_PLANNING_PROTECTED_DIRS,
+        );
+      }
+
       // Step 7d: Resolve series bible path (if book is part of a series)
       const seriesBiblePath = await this.series.getSeriesBiblePath(bookSlug);
 
@@ -321,8 +380,9 @@ export class ChatService implements IChatService {
         authorProfilePath: authorProfileAbsPath,
         seriesBiblePath: seriesBiblePath ?? undefined,
         thinkingBudget,
-        maxContextTokens: modelContextWindow,
+        maxContextTokens: isStoryPlanning ? planningContextWindow : modelContextWindow,
         authorEditsSection,
+        readGuidance: isStoryPlanning ? STORY_PLANNING_READ_GUIDANCE : undefined,
       });
 
       // Step 7f: For non-Claude-CLI providers, add explicit file-path guidance
@@ -364,6 +424,30 @@ export class ChatService implements IChatService {
         });
       }
 
+      // Story-planning guard plumbing: restores run as soon as a write to a
+      // protected file is reported, and once more when the turn ends.
+      const guardPending: Promise<void>[] = [];
+      let turnEnded = false;
+      const reportGuard = (report: GuardReport): void => {
+        if (!hasGuardFindings(report)) return;
+        const notice = describeGuardReport(report, agentName);
+        console.warn(`[ChatService] Story planning guard: ${notice}`);
+        if (turnEnded) {
+          onEvent({ type: 'warning', message: notice });
+        } else {
+          // Part of the reply, so the author sees it and Spark remembers it.
+          stream.onEvent({ type: 'textDelta', text: `\n\n> **Novel Engine:** ${notice}\n\n` });
+        }
+        const touched = [...report.restored, ...report.removed];
+        if (touched.length > 0) stream.onEvent({ type: 'filesChanged', paths: touched });
+      };
+      const finishGuard = async (touchedPaths: string[]): Promise<void> => {
+        if (!storyPlanningGuard) return;
+        await Promise.all(guardPending);
+        reportGuard(await storyPlanningGuard.enforce(touchedPaths));
+        reportGuard(await storyPlanningGuard.sweepDeleted());
+      };
+
       // Step 8c–9: Start managed stream and call the agent
       const stream = this.streamManager.startStream({
         conversationId,
@@ -375,6 +459,13 @@ export class ChatService implements IChatService {
         onEvent,
       }, {
         onDone: async (doneEvent) => {
+          if (storyPlanningGuard) {
+            // Planning sessions never produce chapter files, so the chapter
+            // validator (which moves stray files INTO chapters/) is skipped.
+            await finishGuard(Object.keys(doneEvent.filesTouched));
+            return;
+          }
+
           // Validate and correct chapter file placement (Verity sometimes misplaces files)
           try {
             const correctedChapters = await this.chapterValidator.validateAndCorrect(bookSlug);
@@ -421,6 +512,10 @@ export class ChatService implements IChatService {
         // (e.g. context window overflow mid-stream, connection drop after
         // the model finished generating but before the done event).
         onError: async (errorResponseBuffer: string) => {
+          if (storyPlanningGuard) {
+            await finishGuard(stream.getChangedFiles());
+            return;
+          }
           if (isPipelineConversation && phaseOutputFiles && errorResponseBuffer.trim()) {
             console.log(
               `[ChatService] Post-stream extraction (error fallback): phase=${pipelinePhase}, ` +
@@ -433,17 +528,41 @@ export class ChatService implements IChatService {
 
       onEvent({ type: 'status', message: randomWaitingStatus() });
 
+      const guard = storyPlanningGuard;
+      const providerOnEvent = guard
+        ? (event: StreamEvent): void => {
+            if (event.type === 'done' || event.type === 'error') turnEnded = true;
+            stream.onEvent(event);
+            if (
+              event.type === 'toolUse' &&
+              event.tool.status === 'complete' &&
+              event.tool.filePath &&
+              (event.tool.toolName === 'Write' || event.tool.toolName === 'Edit')
+            ) {
+              guardPending.push(
+                guard.enforce([event.tool.filePath])
+                  .then(reportGuard)
+                  .catch((err: unknown) => console.error('[ChatService] Story planning guard failed:', err)),
+              );
+            }
+          }
+        : stream.onEvent;
+
+      const defaultMaxTurns = isStoryPlanning
+        ? Math.max(agent.maxTurns, STORY_PLANNING_MAX_TURNS)
+        : agent.maxTurns;
+
       await this.providers.sendMessage({
         model: effectiveModel,
         systemPrompt: assembled.systemPrompt,
         messages: assembled.conversationMessages,
         maxTokens: appSettings.maxTokens,
         thinkingBudget,
-        maxTurns: params.maxTurnsOverride ?? agent.maxTurns,
+        maxTurns: params.maxTurnsOverride ?? defaultMaxTurns,
         bookSlug,
         sessionId,
         conversationId,
-        onEvent: stream.onEvent,
+        onEvent: providerOnEvent,
       });
 
       // Await any pending async hooks (onDone/onError) to ensure post-stream
@@ -458,6 +577,36 @@ export class ChatService implements IChatService {
       onEvent({ type: 'error', message: errorMessage });
       return { changedFiles: [] };
     }
+  }
+
+  /**
+   * Token budget for a story-planning digest: what is left of the context
+   * window after the fixed prompt, the response, thinking, the standard
+   * reserve and the conversation so far — clamped to sane bounds.
+   */
+  private storyPlanningDigestBudget(params: {
+    contextWindow: number;
+    fixedText: string;
+    messages: Message[];
+    agentName: AgentName;
+    thinkingBudget: number | undefined;
+  }): number {
+    const estimator = new TokenEstimator();
+    // Manifest, read guidance and file-writing instructions added by ContextBuilder.
+    const CONTEXT_BUILDER_OVERHEAD = 1_500;
+    const fixed = estimator.estimate(params.fixedText) + CONTEXT_BUILDER_OVERHEAD;
+    const conversation = params.messages.reduce((sum, m) => sum + estimator.estimate(m.content), 0);
+    const conversationReserve = Math.max(2_000, Math.min(conversation, Math.floor(params.contextWindow * 0.25)));
+    const available = params.contextWindow
+      - fixed
+      - (AGENT_RESPONSE_BUFFER[params.agentName] ?? CONTEXT_RESERVE_TOKENS)
+      - CONTEXT_RESERVE_TOKENS
+      - (params.thinkingBudget ?? 0)
+      - conversationReserve;
+    return Math.min(
+      STORY_PLANNING_DIGEST_MAX_TOKENS,
+      Math.max(STORY_PLANNING_DIGEST_MIN_TOKENS, Math.floor(available * 0.8)),
+    );
   }
 
   /**
