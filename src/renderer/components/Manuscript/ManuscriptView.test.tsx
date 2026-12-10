@@ -109,20 +109,24 @@ describe('ManuscriptView', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'RAW' }));
 
-    const textarea = await screen.findByPlaceholderText('Start writing...');
-    expect(textarea).toHaveValue('Opening prose.');
+    // Wait until the loaded editor is settled, then always act on the current
+    // element (slow CI runners can re-render between steps).
+    await waitFor(() => expect(screen.getByPlaceholderText('Start writing...')).toHaveValue('Opening prose.'));
     // Chapter 01 is below the tracked threshold — no tracked-edit banner
     expect(screen.queryByText(/editing Verity's draft/)).toBeNull();
 
-    fireEvent.change(textarea, { target: { value: 'Opening prose, revised.' } });
+    fireEvent.change(screen.getByPlaceholderText('Start writing...'), { target: { value: 'Opening prose, revised.' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    await waitFor(() =>
-      expect(bridge.files.write).toHaveBeenCalledWith(
-        'book-a',
-        'chapters/01-opening/draft.md',
-        'Opening prose, revised.',
-      ),
+    await waitFor(
+      () =>
+        expect(bridge.files.write).toHaveBeenCalledWith(
+          'book-a',
+          'chapters/01-opening/draft.md',
+          'Opening prose, revised.',
+        ),
+      { timeout: 5000 },
     );
   });
 
@@ -151,7 +155,9 @@ describe('ManuscriptView', () => {
     await screen.findByText('Opening prose.');
 
     fireEvent.click(screen.getByRole('button', { name: 'RAW' }));
-    fireEvent.change(await screen.findByPlaceholderText('Start writing...'), { target: { value: 'Typed in **RAW**.' } });
+    await waitFor(() => expect(screen.getByPlaceholderText('Start writing...')).toHaveValue('Opening prose.'));
+    fireEvent.change(screen.getByPlaceholderText('Start writing...'), { target: { value: 'Typed in **RAW**.' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Editor' }));
 
     const surface = await screen.findByLabelText('Chapter editor');
