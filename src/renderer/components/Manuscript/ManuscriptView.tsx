@@ -141,8 +141,13 @@ export function ManuscriptView(): React.ReactElement {
   }, [selectedSlug, activeSlug]);
 
   // Deep links: chapterSlug / manuscriptMode / filePath (Explorer "Edit").
+  // Each payload is applied once — coming back to this view, or anything else
+  // re-rendering, must not re-select a chapter the user has since moved away from.
+  const appliedPayloadRef = useRef<object | null>(null);
   useEffect(() => {
     if (currentView !== 'manuscript') return;
+    if (payload === appliedPayloadRef.current) return;
+    appliedPayloadRef.current = payload;
     if (payload.chapterSlug) {
       setSelectedSlug(payload.chapterSlug);
       setFileOverride(null);

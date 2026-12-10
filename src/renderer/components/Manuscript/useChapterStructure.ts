@@ -3,7 +3,6 @@ import type { ChapterSection } from '@domain/chapterLayout';
 import type { ChapterStructureResult } from '@domain/interfaces';
 import { useFileChangeStore } from '../../stores/fileChangeStore';
 import { useMotifLedgerStore } from '../../stores/motifLedgerStore';
-import { useViewStore } from '../../stores/viewStore';
 import { STRUCTURE_LOCKED_HINT, useStructureLocked } from '../../hooks/useAgentBusy';
 import { isTextEntryTarget } from '../common/ActionMenu';
 
@@ -103,15 +102,10 @@ export function useChapterStructure(
   const apply = useCallback(
     (result: ChapterStructureResult) => {
       const { renamed } = result;
+      // The view follows renamed folders itself. The deep-link payload is left
+      // alone: rewriting it would re-fire the deep link and pull the view (and
+      // the editor) onto whichever chapter the old link now points to.
       callbacks.current.onChanged?.(renamed, result.focus);
-      // Keep the remembered deep link (persisted across restarts) pointing at the right folder.
-      const view = useViewStore.getState();
-      const { chapterSlug, filePath } = view.payload;
-      const nextSlug = chapterSlug && renamed[chapterSlug] ? renamed[chapterSlug] : chapterSlug;
-      const nextPath = remapChapterPath(filePath, renamed) ?? undefined;
-      if (nextSlug !== chapterSlug || nextPath !== filePath) {
-        useViewStore.setState({ payload: { ...view.payload, chapterSlug: nextSlug, filePath: nextPath } });
-      }
       // A loaded motif ledger is an in-memory copy — reload so a later save can't undo the rename.
       if (Object.keys(renamed).length > 0 && useMotifLedgerStore.getState().ledger) {
         useMotifLedgerStore

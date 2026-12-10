@@ -62,7 +62,7 @@ describe('structuralUndoKey', () => {
 });
 
 describe('useChapterStructure', () => {
-  it('runs the change, saves first, remaps the remembered deep link and offers Undo', async () => {
+  it('runs the change, saves first, leaves the deep link alone and offers Undo', async () => {
     const bridge = installNovelEngineMock({
       chapters: {
         reorder: vi.fn(async () => result({ renamed: { '02-a': '01-a' }, focus: null })),
@@ -82,7 +82,8 @@ describe('useChapterStructure', () => {
     expect(bridge.chapters.reorder).toHaveBeenCalledWith('book', 'body', ['02-a', '01-b']);
     expect(order).toEqual(['save', 'changed']);
     expect(onChanged).toHaveBeenCalledWith({ '02-a': '01-a' }, null);
-    expect(useViewStore.getState().payload).toMatchObject({ chapterSlug: '01-a', filePath: 'chapters/01-a/notes.md' });
+    // The deep link is left as it was (re-firing it would move the view).
+    expect(useViewStore.getState().payload).toEqual({ chapterSlug: '02-a', filePath: 'chapters/02-a/notes.md' });
     expect(bridge.motifLedger.load).toHaveBeenCalledWith('book');
     expect(useFileChangeStore.getState().revision).toBe(1);
     expect(hook.current.notice).toEqual({
