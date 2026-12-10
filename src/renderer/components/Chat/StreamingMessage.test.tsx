@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import type { TimestampedToolUse } from '@domain/types';
 import { StreamingMessage } from './StreamingMessage';
 import { useChatStore } from '../../stores/chatStore';
@@ -35,10 +35,12 @@ describe('StreamingMessage', () => {
     expect(container.querySelector('.shimmer-text')).toBeNull();
   });
 
-  it('shows the thinking block while thinking streams', () => {
+  it('shows a collapsed thinking line while thinking streams; a click opens it', () => {
     seed({ isStreaming: true, isThinking: true, thinkingBuffer: 'pondering plot' });
 
     expect(screen.getByText('Thinking...')).toBeInTheDocument();
+    expect(screen.queryByText('pondering plot')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /thinking/i }));
     expect(screen.getByText('pondering plot')).toBeInTheDocument();
   });
 

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IDatabaseService } from '@domain/interfaces';
 import type { StreamEvent } from '@domain/types';
-import { LlamaServerClient } from './LlamaServerClient';
+import { LlamaServerClient, isDroppedConnection } from './LlamaServerClient';
 import { rawStreamResponse, sseBody } from '../../test/fixtures/ollama-responses';
 import { cleanupTempDirs, makeTempDir } from '../../test/tempDir';
 
@@ -28,6 +28,30 @@ function finishChunk(usage?: { prompt: number; completion: number }): Json {
     choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
     ...(usage ? { usage: { prompt_tokens: usage.prompt, completion_tokens: usage.completion } } : {}),
   };
+}
+
+/** A response whose body sends `events` and then breaks like a dropped socket. */
+function droppingResponse(events: Json[]): Response {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      if (events.length > 0) controller.enqueue(encoder.encode(sseBody(events, false)));
+      setTimeout(() => controller.error(new TypeError('terminated')), 0);
+    },
+  });
+  return new Response(stream, { status: 200 });
+}
+
+/** Run `send()` while fast-forwarding the retry waits. */
+async function sendWithTimers(): Promise<void> {
+  vi.useFakeTimers();
+  try {
+    const done = send();
+    for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(1_000);
+    await done;
+  } finally {
+    vi.useRealTimers();
+  }
 }
 
 let booksDir: string;
@@ -273,6 +297,68 @@ describe('failures + lifecycle', () => {
       type: 'error',
       message: expect.stringContaining('llama-server not reachable'),
     });
+  });
+
+  it('shows reasoning_content as a thinking block before the reply', async () => {
+    stubFetch([
+      () => rawStreamResponse([sseBody([
+        { choices: [{ index: 0, delta: { reasoning_content: 'Weighing ' } }] },
+        { choices: [{ index: 0, delta: { reasoning_content: 'options.' } }] },
+        contentDelta('Answer.'),
+        finishChunk(),
+      ])]),
+    ]);
+
+    await send();
+
+    expect(events.map((e) => e.type).filter((t) => t !== 'progressStage' && t !== 'thinkingSummary')).toEqual([
+      'blockStart', 'thinkingDelta', 'thinkingDelta', 'blockEnd', 'blockStart', 'textDelta', 'blockEnd', 'done',
+    ]);
+    expect(events[0]).toEqual({ type: 'blockStart', blockType: 'thinking' });
+    expect(events.filter((e) => e.type === 'thinkingDelta').map((e) => (e as { text: string }).text).join('')).toBe('Weighing options.');
+  });
+
+  it('asks again when the connection drops before any reply text, closing the half-shown thinking', async () => {
+    stubFetch([
+      () => droppingResponse([{ choices: [{ index: 0, delta: { reasoning_content: 'Hmm' } }] }]),
+      () => rawStreamResponse([sseBody([contentDelta('Done.'), finishChunk()])]),
+    ]);
+
+    await sendWithTimers();
+
+    const types = events.map((e) => e.type).filter((t) => t !== 'progressStage' && t !== 'thinkingSummary');
+    expect(types).toEqual([
+      'blockStart', 'thinkingDelta', 'thinkingDelta', 'blockEnd', 'status', 'blockStart', 'textDelta', 'blockEnd', 'done',
+    ]);
+    expect(events.find((e) => e.type === 'status')).toMatchObject({ type: 'status', message: expect.stringContaining('dropped the connection') });
+    expect(fetchCalls.filter((c) => c.url.endsWith('/v1/chat/completions'))).toHaveLength(2);
+  });
+
+  it('gives up after two retries with a plain-English message', async () => {
+    stubFetch([() => droppingResponse([]), () => droppingResponse([]), () => droppingResponse([])]);
+
+    await sendWithTimers();
+
+    expect(events.filter((e) => e.type === 'status')).toHaveLength(2);
+    expect(events.at(-1)).toMatchObject({ type: 'error', message: expect.stringContaining('closed the connection partway') });
+  });
+
+  it('does not retry once reply text has been shown (it would repeat)', async () => {
+    stubFetch([() => droppingResponse([contentDelta('Half a sent')]), () => rawStreamResponse([sseBody([finishChunk()])])]);
+
+    await sendWithTimers();
+
+    expect(events.some((e) => e.type === 'status')).toBe(false);
+    expect(events.at(-1)).toMatchObject({ type: 'error', message: expect.stringContaining('closed the connection partway') });
+    expect(fetchCalls.filter((c) => c.url.endsWith('/v1/chat/completions'))).toHaveLength(1);
+  });
+
+  it('recognizes dropped connections but not aborts or bad requests', () => {
+    expect(isDroppedConnection(new TypeError('terminated'))).toBe(true);
+    expect(isDroppedConnection(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } }))).toBe(true);
+    expect(isDroppedConnection(new Error('llama-server API error 503: Loading model'))).toBe(true);
+    expect(isDroppedConnection(new Error('llama-server API error 400: bad'))).toBe(false);
+    expect(isDroppedConnection(Object.assign(new Error('terminated'), { name: 'AbortError' }))).toBe(false);
   });
 
   it('abort resolves gracefully with done and clears tracking', async () => {

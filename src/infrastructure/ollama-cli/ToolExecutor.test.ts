@@ -122,6 +122,36 @@ describe('ToolExecutor dispatch + sandbox', () => {
     expect(await fs.readFile(path.join(tempDir, 'draft.md'), 'utf-8')).toBe('alpha B alpha');
   });
 
+  it('Edit matches despite curly quotes, em dashes and spacing, and keeps the file\'s other text', async () => {
+    const file = 'She said \u201chello\u201d\u2014then left.  \n\nHe stayed.\n';
+    await fs.writeFile(path.join(tempDir, 'draft.md'), file, 'utf-8');
+
+    const ok = await call('Edit', {
+      file_path: 'draft.md',
+      old_string: 'She said "hello" -- then left.\nHe stayed.',
+      new_string: 'She said "goodbye" and left.\nHe stayed.',
+    });
+    expect(ok).toMatchObject({ isError: false, isWrite: true, content: expect.stringContaining('did not match the file exactly') });
+    expect(await fs.readFile(path.join(tempDir, 'draft.md'), 'utf-8')).toBe('She said "goodbye" and left.\nHe stayed.\n');
+  });
+
+  it('a failed Edit is not a write and shows the closest passage', async () => {
+    await fs.writeFile(
+      path.join(tempDir, 'draft.md'),
+      'Opening line.\n\nI sat on the bench and watched the yard.\n\nClosing line.\n',
+      'utf-8',
+    );
+    const failed = await call('Edit', {
+      file_path: 'draft.md',
+      old_string: 'I was sitting on the bench, watching the yard.',
+      new_string: 'x',
+    });
+    expect(failed).toMatchObject({ isError: true, isWrite: false });
+    expect(failed.content).toContain('closest passage');
+    expect(failed.content).toContain('I sat on the bench and watched the yard.');
+    expect(failed.content).not.toContain('Opening line.');
+  });
+
   it('LS lists sorted entries with directory markers', async () => {
     await fs.mkdir(path.join(tempDir, 'chapters'));
     await fs.writeFile(path.join(tempDir, 'about.json'), '{}', 'utf-8');

@@ -39,6 +39,50 @@ const TIMEOUT_MESSAGE =
   'llama-server timed out while processing the prompt. The model may still be loading ' +
   'or the context may be too large. Check that llama-server is running and responsive.';
 
+const DROPPED_MESSAGE =
+  'llama-server closed the connection partway through the reply. The server may have restarted, ' +
+  'crashed, or run out of GPU memory. Anything finished before this point is kept; ' +
+  'use Try again on your message to continue.';
+
+/** How many times to ask again after llama-server drops a connection. */
+const DROP_RETRIES = 2;
+
+/** Wait before the first retry (doubles for the second). */
+const DROP_RETRY_DELAY_MS = 3_000;
+
+/**
+ * Whether an error means the connection to llama-server broke (as opposed to
+ * a bad request or an abort). Node's fetch reports a socket closed mid-body as
+ * `TypeError: terminated`.
+ */
+export function isDroppedConnection(err: unknown): boolean {
+  if (!(err instanceof Error) || err.name === 'AbortError') return false;
+  const message = err.message;
+  const code = (err as { cause?: { code?: string } }).cause?.code;
+  if (message === 'terminated') return true;
+  if (code && ['UND_ERR_SOCKET', 'UND_ERR_CLOSED', 'ECONNRESET', 'EPIPE', 'ECONNREFUSED'].includes(code)) return true;
+  if (/other side closed|socket hang up|ECONNRESET|EPIPE/.test(message)) return true;
+  return /^llama-server API error (502|503|504)\b/.test(message);
+}
+
+/** Resolve after `ms`, or reject with an AbortError if `signal` aborts first. */
+function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      const e = new Error('Aborted');
+      e.name = 'AbortError';
+      reject(e);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 /** How long (ms) to wait with no stream data before warning the user. */
 const INACTIVITY_WARNING_MS = 90_000;
 
@@ -389,7 +433,7 @@ export class LlamaServerClient implements IModelProvider {
 
         console.log(`[LlamaServerClient] Turn ${turn + 1}/${maxTurns} starting (est. ~${estimatedTokens.toLocaleString()} tokens)...`);
 
-        const turnResult = await this.streamOneTurn({
+        const turnResult = await this.streamTurnWithRetry({
           model,
           apiMessages,
           maxTokens: params.maxTokens,
@@ -564,6 +608,8 @@ export class LlamaServerClient implements IModelProvider {
           wrappedOnEvent({ type: 'error', message: NOT_REACHABLE_MESSAGE });
         } else if (isTimeout) {
           wrappedOnEvent({ type: 'error', message: TIMEOUT_MESSAGE });
+        } else if (isDroppedConnection(err)) {
+          wrappedOnEvent({ type: 'error', message: DROPPED_MESSAGE });
         } else if (message.includes('fetch failed')) {
           if (this._available === false) {
             wrappedOnEvent({ type: 'error', message: NOT_REACHABLE_MESSAGE });
@@ -578,6 +624,52 @@ export class LlamaServerClient implements IModelProvider {
       if (conversationId) {
         this.activeStreams.delete(conversationId);
         this.streamBookMap.delete(conversationId);
+      }
+    }
+  }
+
+  /**
+   * Stream one request, retrying when llama-server drops the connection before
+   * any reply text arrived (a server restart, a crashed model process, a
+   * router reloading the model). Nothing from the failed attempt was acted on
+   * — tool calls only run after a request completes — so asking again is safe.
+   * Once reply text has been shown, a retry would repeat it, so the error is
+   * passed on instead.
+   */
+  private async streamTurnWithRetry(
+    params: Parameters<LlamaServerClient['streamOneTurn']>[0],
+  ): Promise<TurnResult> {
+    const { controller, tracker, wrappedOnEvent, turn } = params;
+    for (let attempt = 0; ; attempt++) {
+      let replied = false;
+      let thinkingOpen = false;
+      const onEvent = (event: StreamEvent): void => {
+        if (event.type === 'textDelta') replied = true;
+        if (event.type === 'blockStart' && event.blockType === 'thinking') thinkingOpen = true;
+        if (event.type === 'blockEnd' && event.blockType === 'thinking') thinkingOpen = false;
+        wrappedOnEvent(event);
+      };
+      try {
+        return await this.streamOneTurn({ ...params, wrappedOnEvent: onEvent });
+      } catch (err) {
+        if (controller.signal.aborted || replied || attempt >= DROP_RETRIES || !isDroppedConnection(err)) {
+          throw err;
+        }
+        if (thinkingOpen) {
+          // Keep the cut-off thinking apart from the retry's in the saved reply.
+          wrappedOnEvent({ type: 'thinkingDelta', text: '\n\n*(Connection dropped — asked again.)*\n\n' });
+          wrappedOnEvent({ type: 'blockEnd', blockType: 'thinking' });
+          tracker.setCurrentBlockType(null);
+        }
+        console.warn(
+          `[LlamaServerClient] Connection dropped on turn ${turn} (attempt ${attempt + 1}); retrying:`,
+          err,
+        );
+        wrappedOnEvent({
+          type: 'status',
+          message: `llama-server dropped the connection \u2014 asking again (${attempt + 1} of ${DROP_RETRIES})\u2026`,
+        });
+        await abortableDelay(DROP_RETRY_DELAY_MS * (attempt + 1), controller.signal);
       }
     }
   }
@@ -648,6 +740,46 @@ export class LlamaServerClient implements IModelProvider {
     // <think> tag parser state
     let thinkTagBuffer = '';
     let insideThinkTag = false;
+
+    const emitFragment = (frag: { type: 'thinking' | 'text'; text: string }): void => {
+      if (frag.type === 'thinking') {
+        if (!inThinkingBlock) {
+          if (inTextBlock) {
+            wrappedOnEvent({ type: 'blockEnd', blockType: 'text' });
+            tracker.setCurrentBlockType(null);
+            inTextBlock = false;
+          }
+          inThinkingBlock = true;
+          tracker.setCurrentBlockType('thinking');
+          wrappedOnEvent({ type: 'blockStart', blockType: 'thinking' });
+          const stageChange = tracker.inferStage('blockStart');
+          if (stageChange) {
+            wrappedOnEvent({ type: 'progressStage', stage: stageChange });
+          }
+        }
+        thinkingText += frag.text;
+        tracker.appendThinkingBuffer(frag.text);
+        wrappedOnEvent({ type: 'thinkingDelta', text: frag.text });
+      } else {
+        if (inThinkingBlock) {
+          wrappedOnEvent({ type: 'blockEnd', blockType: 'thinking' });
+          tracker.setCurrentBlockType(null);
+          inThinkingBlock = false;
+          const summary = tracker.extractThinkingSummary();
+          if (summary) wrappedOnEvent({ type: 'thinkingSummary', summary });
+        }
+
+        if (!inTextBlock) {
+          inTextBlock = true;
+          tracker.setCurrentBlockType('text');
+          tracker.markTextEmitted();
+          wrappedOnEvent({ type: 'blockStart', blockType: 'text' });
+        }
+
+        contentText += frag.text;
+        wrappedOnEvent({ type: 'textDelta', text: frag.text });
+      }
+    };
 
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -721,51 +853,16 @@ export class LlamaServerClient implements IModelProvider {
           }
 
           // ── Content ─────────────────────────────────────────
+          // llama-server (with --jinja) returns a reasoning model's thinking
+          // in `reasoning_content`; older setups inline it as <think> tags.
+          const reasoning = delta?.reasoning_content ?? '';
+          if (reasoning) emitFragment({ type: 'thinking', text: reasoning });
           const content = delta?.content ?? '';
           if (content) {
             const fragments = this.parseThinkTags(content, insideThinkTag, thinkTagBuffer);
             thinkTagBuffer = fragments.buffer;
             insideThinkTag = fragments.insideThinkTag;
-
-            for (const frag of fragments.output) {
-              if (frag.type === 'thinking') {
-                if (!inThinkingBlock) {
-                  if (inTextBlock) {
-                    wrappedOnEvent({ type: 'blockEnd', blockType: 'text' });
-                    tracker.setCurrentBlockType(null);
-                    inTextBlock = false;
-                  }
-                  inThinkingBlock = true;
-                  tracker.setCurrentBlockType('thinking');
-                  wrappedOnEvent({ type: 'blockStart', blockType: 'thinking' });
-                  const stageChange = tracker.inferStage('blockStart');
-                  if (stageChange) {
-                    wrappedOnEvent({ type: 'progressStage', stage: stageChange });
-                  }
-                }
-                thinkingText += frag.text;
-                tracker.appendThinkingBuffer(frag.text);
-                wrappedOnEvent({ type: 'thinkingDelta', text: frag.text });
-              } else {
-                if (inThinkingBlock) {
-                  wrappedOnEvent({ type: 'blockEnd', blockType: 'thinking' });
-                  tracker.setCurrentBlockType(null);
-                  inThinkingBlock = false;
-                  const summary = tracker.extractThinkingSummary();
-                  if (summary) wrappedOnEvent({ type: 'thinkingSummary', summary });
-                }
-
-                if (!inTextBlock) {
-                  inTextBlock = true;
-                  tracker.setCurrentBlockType('text');
-                  tracker.markTextEmitted();
-                  wrappedOnEvent({ type: 'blockStart', blockType: 'text' });
-                }
-
-                contentText += frag.text;
-                wrappedOnEvent({ type: 'textDelta', text: frag.text });
-              }
-            }
+            for (const frag of fragments.output) emitFragment(frag);
           }
 
           // ── Finish reason ─────────────────────────────────
@@ -997,6 +1094,7 @@ interface OpenAIChatChunk {
     delta?: {
       role?: string;
       content?: string;
+      reasoning_content?: string;
       tool_calls?: Array<{
         index?: number;
         id?: string;

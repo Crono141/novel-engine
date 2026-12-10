@@ -5,6 +5,7 @@ import { WRITE_TOOLS } from './tools';
 import { BashEmulator } from './BashEmulator';
 import { WebSearcher } from './WebSearcher';
 import { BOOK_ARCHIVE_DIR, looseNameKey } from '@domain/bookPaths';
+import { closestPassage, findEditTarget, trimReplacementLikeOld } from './editMatch';
 
 /**
  * Result of executing a single tool call.
@@ -172,37 +173,46 @@ export class ToolExecutor {
 
     const existing = await fs.readFile(absPath, 'utf-8');
 
-    // Verify old_string appears exactly once
-    const firstIndex = existing.indexOf(oldString);
-    if (firstIndex === -1) {
+    // Find old_string exactly once — exactly, or failing that while ignoring
+    // quote style, dash style and whitespace (local models often copy a
+    // passage almost but not exactly). A failed edit changes nothing, so it
+    // is not reported as a write.
+    const match = findEditTarget(existing, oldString);
+    if (match.kind === 'none') {
+      const near = closestPassage(existing, oldString);
       return {
         toolName: 'Edit',
         filePath,
-        isWrite: true,
-        content: `Edit failed: old_string not found in ${filePath}`,
+        isWrite: false,
+        content: near
+          ? `Edit failed: old_string not found in ${filePath}. The closest passage in the file is:\n\n${near}\n\n` +
+            'Copy old_string exactly from the file text above (or Read the file again), then retry the Edit.'
+          : `Edit failed: old_string not found in ${filePath}. Read the file again and copy old_string exactly from it.`,
         isError: true,
       };
     }
-
-    const secondIndex = existing.indexOf(oldString, firstIndex + 1);
-    if (secondIndex !== -1) {
+    if (match.kind === 'multiple') {
       return {
         toolName: 'Edit',
         filePath,
-        isWrite: true,
+        isWrite: false,
         content: `Edit failed: old_string appears multiple times in ${filePath}. Provide more context to make it unique.`,
         isError: true,
       };
     }
 
-    const updated = existing.replace(oldString, newString);
+    const replacement = match.kind === 'loose' ? trimReplacementLikeOld(oldString, newString) : newString;
+    const updated = existing.slice(0, match.start) + replacement + existing.slice(match.end);
     await fs.writeFile(absPath, updated, 'utf-8');
 
+    const looseNote = match.kind === 'loose'
+      ? 'Note: old_string did not match the file exactly (quotes, dashes or spacing differed); the closest exact passage was replaced.'
+      : undefined;
     return {
       toolName: 'Edit',
       filePath,
       isWrite: true,
-      content: [target.note, `Successfully edited ${filePath}`].filter(Boolean).join('\n'),
+      content: [target.note, `Successfully edited ${filePath}`, looseNote].filter(Boolean).join('\n'),
       isError: false,
     };
   }

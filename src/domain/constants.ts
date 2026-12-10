@@ -472,6 +472,12 @@ export const STORY_PLANNING_QUICK_ACTIONS: QuickAction[] = [
 
 // Token estimation: ~4 chars per token for English
 export const CHARS_PER_TOKEN = 4;
+
+/** Appended to a reply the writer stopped partway (the agent sees it next turn). */
+export const STOPPED_MARKER = '*[Stopped by the writer]*';
+
+/** Saved as the reply when the writer stopped a turn before any text arrived. */
+export const STOPPED_BEFORE_REPLY = '*[Stopped by the writer before a reply arrived.]*';
 // Opus context window (used for budget fraction calculations)
 export const MAX_CONTEXT_TOKENS = 200_000;
 /**
