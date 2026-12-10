@@ -14,6 +14,7 @@ import { useChapterSelectionStore } from '../../stores/chapterSelectionStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import type { SelectedPassage } from '@domain/selectedPassage';
 import { FindReplaceModal } from '../Files/FindReplaceModal';
+import { useChapterFind } from '../Editor/useChapterFind';
 import { Icon } from '../common/Icon';
 import { ProseViewer, useBookFile } from '../common/ProseViewer';
 import { VersionHistoryModal } from '../common/VersionHistoryModal';
@@ -286,6 +287,20 @@ export function ManuscriptView(): React.ReactElement {
       </div>
     ) : null;
 
+  // Ctrl+F / Ctrl+H: find (and replace) in the chapter or file on screen.
+  const [bookSearchSeed, setBookSearchSeed] = useState('');
+  const find = useChapterFind({
+    viewRef,
+    surface: 'manuscript',
+    mode,
+    targetKey: `${activeSlug}:${scope}:${editing ? editorPath : draftPath}`,
+    editorRef,
+    onSearchBook: (query) => {
+      setBookSearchSeed(query);
+      setShowFindReplace(true);
+    },
+  });
+
   const handleModeChange = async (next: Mode): Promise<void> => {
     if (next === mode) return;
     const place = captureScrollAnchor(viewRef.current);
@@ -481,7 +496,8 @@ export function ManuscriptView(): React.ReactElement {
         </div>
 
         {/* Body */}
-        <div ref={viewRef} className="flex min-h-0 flex-1 flex-col">
+        <div ref={viewRef} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        {find.overlay}
         {mode === 'reader' && scope === 'chapter' && (
           <div data-scroll-root className="min-h-0 flex-1 overflow-y-auto px-10 py-12 pb-24">
             {chapterFile.error || !selectedChapter?.hasDraft ? (
@@ -525,6 +541,7 @@ export function ManuscriptView(): React.ReactElement {
               chapterTitle={selectedChapter?.title ?? selectedSlug ?? ''}
               onPathChange={handleEditorPathChange}
               leading={fileOverride ? undefined : chapterLabel}
+              ribbonExtra={find.ribbonBar}
               onClose={() => {
                 // Close slides the ribbon away first (in the editor); keep the
                 // place when it's the chapter itself that was open.
@@ -544,7 +561,15 @@ export function ManuscriptView(): React.ReactElement {
         </div>
       </div>
 
-      {showFindReplace && <FindReplaceModal onClose={() => setShowFindReplace(false)} />}
+      {showFindReplace && (
+        <FindReplaceModal
+          initialQuery={bookSearchSeed}
+          onClose={() => {
+            setShowFindReplace(false);
+            setBookSearchSeed('');
+          }}
+        />
+      )}
       {showHistoryModal && activeSlug && draftPath && (
         <VersionHistoryModal
           bookSlug={activeSlug}

@@ -7,6 +7,7 @@ import { useUnsavedTextStore } from '../../stores/unsavedTextStore';
 import { FileEditor } from '../Files/FileEditor';
 import { UserEditsDiffModal } from '../Manuscript/UserEditsDiffModal';
 import { WysiwygEditor, type EditorApi } from './WysiwygEditor';
+import type { FindAdapter } from '../../util/find';
 
 /** Verity-authored chapter drafts (body chapters 02+) get tracked-edit UI: every change is versioned and surfaced to Verity. */
 export function isVerityDraft(path: string): boolean {
@@ -34,6 +35,8 @@ export type BookFileEditorHandle = {
   isDirty: () => boolean;
   /** Slide the header ribbon away (before switching to the Reader); resolves when it's gone. */
   hideRibbon: () => Promise<void>;
+  /** Find (and replace) in the open editor; null while it's loading. */
+  findAdapter: () => FindAdapter | null;
 };
 
 /** How long the header ribbon takes to slide in or out. */
@@ -65,6 +68,8 @@ type Props = {
   onClose: () => void;
   /** Shown above the text in the Editor, as the Reader shows it (e.g. the "Chapter 3" label). */
   leading?: React.ReactNode;
+  /** Extra rows at the bottom of the header ribbon (the find bar). */
+  ribbonExtra?: React.ReactNode;
 };
 
 /**
@@ -82,7 +87,7 @@ type Props = {
  * - A file is open in only one editor at a time; elsewhere it says where.
  */
 export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function BookFileEditor(
-  { surface, bookSlug, filePath, mode, chapterTitle, onPathChange, onClose, leading },
+  { surface, bookSlug, filePath, mode, chapterTitle, onPathChange, onClose, leading, ribbonExtra },
   ref,
 ) {
   const path = normalizeBookPath(filePath);
@@ -319,6 +324,7 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
       },
       isDirty: () => editorApiRef.current?.isDirty() ?? false,
       hideRibbon,
+      findAdapter: () => editorApiRef.current?.findAdapter?.() ?? null,
     }),
     [locked, saveContent, contentKey, lastDiskContent, hideRibbon],
   );
@@ -409,6 +415,7 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
         </div>
       )}
         <div ref={setRibbonSlot} />
+        {ribbonExtra}
       </div>
       {content !== null ? (
         mode === 'editor' ? (

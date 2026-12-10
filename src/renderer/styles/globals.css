@@ -135,3 +135,10 @@
 @media (prefers-reduced-motion: reduce) {
   .ne-ribbon-in, .ne-ribbon-out { animation: none; }
 }
+
+/* Find in the chapter: every match, and the current one (Reader/Editor via CSS highlights, RAW via an overlay). */
+::highlight(find-match) { background-color: rgba(201, 162, 92, 0.38); }
+::highlight(find-current) { background-color: rgba(255, 166, 0, 0.85); color: #1a1408; }
+[data-find-overlay] mark { color: transparent; border-radius: 2px; }
+[data-find-overlay] mark.ne-find-match { background-color: rgba(201, 162, 92, 0.38); }
+[data-find-overlay] mark.ne-find-current { background-color: rgba(255, 166, 0, 0.55); }

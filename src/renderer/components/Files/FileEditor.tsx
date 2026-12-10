@@ -5,6 +5,7 @@ import { useUnsavedTextStore } from '../../stores/unsavedTextStore';
 import { VersionHistoryPanel } from './VersionHistoryPanel';
 import type { EditorApi } from '../Editor/WysiwygEditor';
 import { RibbonHeader, type RibbonHost } from '../Editor/ribbon';
+import { textareaFindAdapter, type FindAdapter } from '../../util/find';
 
 type FileEditorProps = {
   filePath: string;
@@ -53,6 +54,7 @@ export function FileEditor({
   const [showHistory, setShowHistory] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const findRef = useRef<FindAdapter | null>(null);
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const hasUnsavedChanges = content !== savedContent;
@@ -133,8 +135,17 @@ export function FileEditor({
       save: async () => {
         if (!(await handleSaveRef.current())) throw new Error(`Couldn't save your changes to ${filePathRef.current}.`);
       },
+      findAdapter: () => {
+        if (!textareaRef.current) return null;
+        findRef.current ??= textareaFindAdapter(textareaRef.current);
+        return findRef.current;
+      },
     });
-    return () => onApi?.(null);
+    return () => {
+      findRef.current?.clear();
+      findRef.current = null;
+      onApi?.(null);
+    };
   }, [onApi]);
 
   // Auto-save on unmount if there are unsaved changes (never while disabled —

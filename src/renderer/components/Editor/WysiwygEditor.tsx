@@ -9,6 +9,7 @@ import { editorExtensions } from '../../editor/editorExtensions';
 import { parseMarkdown, serializeMarkdown, SourceMap, type ParsedMarkdown } from '../../editor/markdownDoc';
 import { EditorToolbar } from './EditorToolbar';
 import { RibbonHeader, type RibbonHost } from './ribbon';
+import { proseFindAdapter, type FindAdapter, type TiptapLike } from '../../util/find';
 import { useUnsavedTextStore } from '../../stores/unsavedTextStore';
 
 /** Lets the Manuscript view carry unsaved work across an Editor ⇄ RAW switch. */
@@ -21,6 +22,8 @@ export type EditorApi = {
    * the work couldn't be saved (write failed, or the editor is read-only).
    */
   save: () => Promise<void>;
+  /** Find (and replace) in this editor's text; null until it's ready. */
+  findAdapter?: () => FindAdapter | null;
 };
 
 type WysiwygEditorProps = {
@@ -145,6 +148,8 @@ export function WysiwygEditor({
   }, [editor, disabled]);
 
   const saveRef = useRef<() => Promise<boolean>>(async () => true);
+  /** One find adapter per editor instance (it keeps the matches between calls). */
+  const findAdapterRef = useRef<() => FindAdapter | null>(() => null);
 
   useEffect(() => {
     onApi?.({
@@ -153,6 +158,7 @@ export function WysiwygEditor({
       save: async () => {
         if (!(await saveRef.current())) throw new Error(`Couldn't save your changes to ${filePath}.`);
       },
+      findAdapter: () => findAdapterRef.current(),
     });
     return () => onApi?.(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -229,6 +235,18 @@ export function WysiwygEditor({
     insetRef.current = topInset;
     if (el && delta !== 0) el.scrollTop += delta;
   }, [topInset]);
+  useEffect(() => {
+    let adapter: FindAdapter | null = null;
+    findAdapterRef.current = () => {
+      if (!editor || editor.isDestroyed || !scrollRootRef.current) return null;
+      adapter ??= proseFindAdapter(editor.view.dom, scrollRootRef.current, { editor: editor as unknown as TiptapLike });
+      return adapter;
+    };
+    return () => {
+      adapter?.clear();
+      findAdapterRef.current = () => null;
+    };
+  }, [editor]);
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
     const margin = { top: topInset + 24, bottom: 24, left: 0, right: 0 };

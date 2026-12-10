@@ -396,4 +396,44 @@ describe('ChapterTab editing (the Manuscript editor, in the Workspace)', () => {
     expect(await screen.findByText('First paragraph here.')).toBeInTheDocument();
     await waitFor(() => expect(document.querySelector('[data-editor-ribbon]')).toBeNull());
   });
+
+  it('Ctrl+F finds in the chapter; in the Editor, replace changes the text — #51', async () => {
+    const files = fakeDisk({ [BURGER]: 'The cat sat.\n\nA cat ran.' });
+    renderApp(<ChapterTab />, { stores: [seedBook()], bridge: { files } });
+    const first = await screen.findByText('The cat sat.');
+    fireEvent.pointerDown(first);
+    fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
+    const box = await screen.findByLabelText('Find');
+    fireEvent.change(box, { target: { value: 'cat' } });
+    await waitFor(() => expect(screen.getByText('1 of 2')).toBeInTheDocument());
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(screen.getByText('2 of 2')).toBeInTheDocument();
+
+    // The bar follows into the Editor, where replace works.
+    fireEvent.click(screen.getByRole('button', { name: 'Editor' }));
+    const surface = await screen.findByLabelText('Chapter editor');
+    await waitFor(() => expect(screen.getByText('2 of 2')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Show replace' }));
+    fireEvent.change(screen.getByLabelText('Replace with'), { target: { value: 'dog' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Replace all' }));
+    await waitFor(() => expect(surface).toHaveTextContent('The dog sat.A dog ran.'));
+    expect(screen.getByText('Replaced 2 in this chapter.')).toBeInTheDocument();
+  });
+
+  it("Ctrl+F from outside the chapter pane (e.g. the chat) doesn't open the chapter's find — #51", async () => {
+    const files = fakeDisk({ [BURGER]: 'The cat sat.' });
+    renderApp(
+      <div>
+        <textarea aria-label="Chat box" />
+        <ChapterTab />
+      </div>,
+      { stores: [seedBook()], bridge: { files } },
+    );
+    await screen.findByText('The cat sat.');
+    const chat = screen.getByLabelText('Chat box');
+    fireEvent.pointerDown(chat);
+    chat.focus();
+    fireEvent.keyDown(chat, { key: 'f', ctrlKey: true });
+    expect(screen.queryByLabelText('Find')).toBeNull();
+  });
 });
