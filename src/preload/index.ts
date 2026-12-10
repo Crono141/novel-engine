@@ -67,6 +67,7 @@ import type {
 } from '@domain/types';
 import type { ChapterStructureResult } from '@domain/interfaces';
 import type { ChapterSection } from '@domain/chapterLayout';
+import type { ConversationSummary } from '@domain/compaction';
 
 const api = {
   // Settings
@@ -257,6 +258,9 @@ const api = {
       ipcRenderer.invoke('chat:getConversations', bookSlug),
     getMessages: (conversationId: string): Promise<Message[]> =>
       ipcRenderer.invoke('chat:getMessages', conversationId),
+    /** The summary standing in for a long conversation's earlier messages (null if never compacted). */
+    getSummary: (conversationId: string): Promise<ConversationSummary | null> =>
+      ipcRenderer.invoke('chat:getSummary', conversationId),
     deleteConversation: (conversationId: string): Promise<void> =>
       ipcRenderer.invoke('chat:deleteConversation', conversationId),
     send: (params: SendMessageParams): Promise<void> =>

@@ -565,6 +565,10 @@ export function registerIpcHandlers(services: {
     services.chat.getMessages(conversationId),
   );
 
+  handle('chat:getSummary', (_, conversationId: string) =>
+    services.chat.getSummary(conversationId),
+  );
+
   handle('chat:deleteConversation', (_, conversationId: string) =>
     services.db.deleteConversation(conversationId),
   );

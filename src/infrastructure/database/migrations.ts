@@ -79,6 +79,24 @@ export const MIGRATIONS: Migration[] = [
     description: 'Add messages.attachment: the passage the writer had selected (JSON)',
     sql: '', // Handled conditionally below — only when messages exists and lacks the column
   },
+  {
+    version: 7,
+    description: 'Add conversation_summaries: compacted summaries of long conversations',
+    sql: `
+      CREATE TABLE IF NOT EXISTS conversation_summaries (
+        id                         TEXT PRIMARY KEY,
+        conversation_id            TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        covers_through_message_id  TEXT NOT NULL,
+        messages_covered           INTEGER NOT NULL,
+        content                    TEXT NOT NULL,
+        model                      TEXT NOT NULL DEFAULT '',
+        created_at                 TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_conversation_summaries_conversation
+        ON conversation_summaries(conversation_id, created_at);
+    `,
+  },
 ];
 
 /**

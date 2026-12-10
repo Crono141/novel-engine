@@ -140,37 +140,54 @@ describe('compactConversation — fixed rules (no budget)', () => {
 });
 
 describe('compactConversation — token budget', () => {
-  // Budget fractions are relative to MAX_CONTEXT_TOKENS (200k):
-  // generous >40%, moderate >20%, tight >10%, else critical.
-  it('caps kept turns by budget tier: generous keeps all, moderate 8, tight 4, critical 2', () => {
-    const messages = makeMessages(30, 20); // tiny messages — token cost never binds
-
-    expect(builder.compactConversation(messages, 100_000).length).toBe(30); // generous
-    expect(builder.compactConversation(messages, 60_000).length).toBe(8 + 2); // moderate + note pair
-    expect(builder.compactConversation(messages, 30_000).length).toBe(4 + 2); // tight
-    expect(builder.compactConversation(messages, 10_000).length).toBe(2 + 2); // critical
+  it('keeps every message that fits, with no cap on the count (a small window is not a "critical" tier) — #52', () => {
+    const messages = makeMessages(30, 20); // tiny messages
+    expect(builder.compactConversation(messages, 5_000).length).toBe(30);
+    expect(builder.compactConversation(messages, 2_000).length).toBe(30);
   });
 
-  it('drops older turns that exceed the token budget, noting the count', () => {
+  it('drops only the older messages that do not fit, noting how many', () => {
     const messages = makeMessages(30, 4000); // 1000 tokens each
-    // Generous tier (81k > 40%), but only ~80 turns' worth is (81k-200)/1000 ≈ 80 —
-    // use a budget fitting ~3 messages: 3×1000 + 200 note reserve
-    const compacted = builder.compactConversation(messages, 82_000);
-    expect(compacted.length).toBe(30); // all fit in generous with big budget
-
-    const tight = builder.compactConversation(messages, 3_300);
-    // critical tier (≤2 turns) and budget fits 2×1000+200
-    expect(tight.length).toBe(2 + 2);
-    expect(tight[0].content).toContain('28 earlier messages omitted');
+    expect(builder.compactConversation(messages, 82_000).length).toBe(30);
+    const tight = builder.compactConversation(messages, 3_300); // 3×1000 + the note's 200
+    expect(tight.length).toBe(3 + 2);
+    expect(tight[0].content).toContain('27 earlier messages left out');
   });
 
   it('force-keeps the newest message even when the budget cannot fit it', () => {
     const messages = makeMessages(5, 40_000); // 10k tokens each
     const compacted = builder.compactConversation(messages, 1_000);
-
-    // note pair + the forced most-recent message
     expect(compacted.length).toBe(3);
     expect(compacted.at(-1)?.content).toBe(messages.at(-1)?.content);
-    expect(compacted[0].content).toContain('4 earlier messages omitted');
+    expect(compacted[0].content).toContain('4 earlier messages left out');
+  });
+
+  it('puts the summary of the earlier messages first, then the messages after it', () => {
+    const messages = makeMessages(4, 40);
+    const compacted = builder.compactConversation(messages, 50_000, { content: '## Decisions made\n- Kaori stays home.', messagesCovered: 26 });
+    expect(compacted.length).toBe(2 + 4);
+    expect(compacted[0].role).toBe('user');
+    expect(compacted[0].content).toContain('its first 26 messages were summarized');
+    expect(compacted[0].content).toContain('Kaori stays home.');
+    expect(compacted[1].role).toBe('assistant');
+    expect(compacted.slice(2).map((m) => m.content)).toEqual(messages.map((m) => m.content));
+  });
+});
+
+describe('build — the room for conversation follows the model window', () => {
+  it('reports the room and what was dropped for a small (32k) model', () => {
+    const result = builder.build({
+      agentName: 'Spark',
+      agentSystemPrompt: 'p',
+      manifest: makeManifest([]),
+      messages: makeMessages(40, 2000), // 500 tokens each, 20k in all
+      maxContextTokens: 32_000,
+    });
+    const room = result.diagnostics.turnBudgetTokens ?? 0;
+    expect(room).toBeGreaterThan(1_000);
+    expect(room).toBeLessThan(32_000);
+    // Everything that fits is kept (far more than the old "critical" 2).
+    expect(result.diagnostics.conversationTurnsSent).toBeGreaterThan(4);
+    expect(result.diagnostics.conversationTurnsSent + result.diagnostics.conversationTurnsDropped).toBe(40 + (result.diagnostics.conversationTurnsDropped > 0 ? 2 : 0));
   });
 });

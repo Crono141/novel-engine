@@ -746,6 +746,8 @@ export type ContextDiagnostics = {
   conversationTurnsSent: number;
   conversationTurnsDropped: number;
   manifestTokenEstimate: number;    // how many tokens the manifest section uses
+  /** Room for conversation history after the system prompt and reserves (absent when no budget applied). */
+  turnBudgetTokens?: number;
 };
 
 // === Motif Ledger ===

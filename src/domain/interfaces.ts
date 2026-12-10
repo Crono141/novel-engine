@@ -1,4 +1,5 @@
 import type { ChapterSection } from './chapterLayout';
+import type { ConversationSummary } from './compaction';
 import type {
   UpdateCheckResult,
   UsageCostRow,
@@ -116,6 +117,10 @@ export interface IDatabaseService {
   // Messages
   saveMessage(msg: Omit<Message, 'id' | 'timestamp'>): Message;
   getMessages(conversationId: string): Message[];
+  /** Store a summary of a conversation's earlier messages (compaction); the newest one is the one used. */
+  saveConversationSummary(summary: Omit<ConversationSummary, 'id' | 'createdAt'>): ConversationSummary;
+  /** The newest summary of a conversation's earlier messages, if it has been compacted. */
+  getConversationSummary(conversationId: string): ConversationSummary | null;
 
   // Usage
   recordUsage(record: Omit<UsageRecord, 'timestamp'>): void;
@@ -628,6 +633,8 @@ export interface IChatService {
 
   getConversations(bookSlug: string): Promise<Conversation[]>;
   getMessages(conversationId: string): Promise<Message[]>;
+  /** The summary standing in for a long conversation's earlier messages (null if never compacted). */
+  getSummary(conversationId: string): Promise<ConversationSummary | null>;
 
   abortStream(conversationId: string): void;
   getActiveStream(): ActiveStreamInfo | null;

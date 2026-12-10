@@ -16,11 +16,10 @@ import {
   MAX_CALL_CONTEXT_TOKENS,
   CONTEXT_RESERVE_TOKENS,
   STORY_PLAN_FILE,
-  TURN_BUDGET_THRESHOLDS,
-  TURN_KEEP_COUNTS,
 } from '@domain/constants';
 import type { ReadGuidance } from '@domain/constants';
 import { TokenEstimator } from './context/TokenEstimator';
+import { summaryForAgent } from '@domain/compaction';
 
 /**
  * ContextBuilder — Builds a lean system prompt with a file manifest
@@ -51,11 +50,13 @@ export class ContextBuilder {
     authorProfilePath?: string;
     seriesBiblePath?: string;
     maxContextTokens?: number;
+    /** Summary of the messages before `messages` (the conversation was compacted). */
+    earlierSummary?: { content: string; messagesCovered: number };
     authorEditsSection?: string;
     /** Replaces the agent's default read guidance (e.g. Spark in a planning session). */
     readGuidance?: ReadGuidance;
   }): AssembledContext {
-    const { agentName, agentSystemPrompt, manifest, messages, purposeInstructions, thinkingBudget, authorProfilePath, seriesBiblePath, maxContextTokens, authorEditsSection, readGuidance } = params;
+    const { agentName, agentSystemPrompt, manifest, messages, purposeInstructions, thinkingBudget, authorProfilePath, seriesBiblePath, maxContextTokens, authorEditsSection, readGuidance, earlierSummary } = params;
 
     // 1. Build file manifest section
     const manifestSection = this.buildManifestSection(manifest);
@@ -93,11 +94,14 @@ export class ContextBuilder {
     const responseReserve = AGENT_RESPONSE_BUFFER[agentName] ?? CONTEXT_RESERVE_TOKENS;
 
     const effectiveMaxTokens = Math.min(maxContextTokens ?? MAX_CONTEXT_TOKENS, MAX_CALL_CONTEXT_TOKENS);
-    const fixedOverhead = systemPromptTokens + thinkingTokens + responseReserve + CONTEXT_RESERVE_TOKENS;
+    // The safety margin scales with small windows (a fixed 14k would leave a
+    // 32k model almost no room for the conversation).
+    const safetyMargin = Math.min(CONTEXT_RESERVE_TOKENS, Math.round(effectiveMaxTokens * 0.1));
+    const fixedOverhead = systemPromptTokens + thinkingTokens + responseReserve + safetyMargin;
     const turnBudgetTokens = Math.max(0, effectiveMaxTokens - fixedOverhead);
 
-    // 6. Compact conversation history using dynamic budget
-    const conversationMessages = this.compactConversation(messages, turnBudgetTokens);
+    // 6. Conversation history: the summary (if compacted) + what fits
+    const { history: conversationMessages, dropped } = this.historyFor(messages, turnBudgetTokens, earlierSummary);
 
     // 7. Build diagnostics
     const addedContent = [manifestSection, guidanceSection ?? '', writeInstructions].join('\n');
@@ -106,7 +110,8 @@ export class ContextBuilder {
     const diagnostics: ContextDiagnostics = {
       filesAvailable: manifest.files.map((f) => f.path),
       conversationTurnsSent: conversationMessages.length,
-      conversationTurnsDropped: messages.length - conversationMessages.length,
+      conversationTurnsDropped: dropped,
+      turnBudgetTokens,
       manifestTokenEstimate: manifestTokens,
     };
 
@@ -213,114 +218,72 @@ Key file paths:
   }
 
   /**
-   * Compact conversation history using dynamic token-budget-aware rules.
+   * The conversation history to send: as many of the most recent messages as
+   * fit in the room the model has for them (`turnBudgetTokens`, measured
+   * against the chosen model's own window), after the summary of the earlier
+   * messages if the conversation has been compacted.
    *
-   * Instead of fixed turn thresholds, this method:
-   * 1. Calculates what fraction of the context window is available for turns
-   * 2. Measures actual token sizes of messages (newest first)
-   * 3. Keeps as many recent turns as the budget allows
-   * 4. Prepends a context note when older turns are dropped
+   * Messages only fall out here when compaction couldn't make room (it failed,
+   * or a single message is huge); a note then says how many were left out.
    *
-   * @param messages - All messages in the conversation
-   * @param turnBudgetTokens - How many tokens are available for conversation history
+   * @param messages - The messages after the summary (all of them if there's none)
+   * @param turnBudgetTokens - Room for conversation history, in tokens
+   * @param summary - The summary of the messages before `messages`
    */
   compactConversation(
     messages: Message[],
     turnBudgetTokens?: number,
+    summary?: { content: string; messagesCovered: number },
   ): { role: MessageRole; content: string }[] {
-    const totalTurns = messages.length;
-
-    // No messages → nothing to compact
-    if (totalTurns === 0) return [];
-
-    // If no budget provided, fall back to generous fixed behavior
-    if (turnBudgetTokens === undefined) {
-      return this.compactByFixedRules(messages);
-    }
-
-    // Calculate budget fraction relative to the full context window
-    const budgetFraction = turnBudgetTokens / MAX_CONTEXT_TOKENS;
-
-    // Generous budget (> 40% free): try to keep everything, but still respect token limit
-    if (budgetFraction > TURN_BUDGET_THRESHOLDS.generous) {
-      return this.keepWithinBudget(messages, turnBudgetTokens, totalTurns);
-    }
-
-    // Moderate budget (20–40% free): cap at TURN_KEEP_COUNTS.moderate recent turns
-    if (budgetFraction > TURN_BUDGET_THRESHOLDS.moderate) {
-      const maxTurns = TURN_KEEP_COUNTS.moderate;
-      return this.keepWithinBudget(messages, turnBudgetTokens, maxTurns);
-    }
-
-    // Tight budget (10–20% free): cap at TURN_KEEP_COUNTS.tight recent turns
-    if (budgetFraction > TURN_BUDGET_THRESHOLDS.tight) {
-      const maxTurns = TURN_KEEP_COUNTS.tight;
-      return this.keepWithinBudget(messages, turnBudgetTokens, maxTurns);
-    }
-
-    // Critical budget (< 10% free): emergency mode
-    const maxTurns = TURN_KEEP_COUNTS.critical;
-    return this.keepWithinBudget(messages, turnBudgetTokens, maxTurns);
+    return this.historyFor(messages, turnBudgetTokens, summary).history;
   }
 
-  /**
-   * Greedily keeps the most recent turns that fit within the token budget,
-   * capped at maxTurns. Strips thinking content from older kept turns to
-   * save tokens. Prepends a context note if any turns were dropped.
-   */
-  private keepWithinBudget(
+  private historyFor(
     messages: Message[],
-    budgetTokens: number,
-    maxTurns: number,
-  ): { role: MessageRole; content: string }[] {
-    const totalTurns = messages.length;
+    turnBudgetTokens?: number,
+    summary?: { content: string; messagesCovered: number },
+  ): { history: { role: MessageRole; content: string }[]; dropped: number } {
+    const lead = summary ? summaryForAgent(summary.content, summary.messagesCovered) : [];
+    if (messages.length === 0) return { history: lead, dropped: 0 };
 
-    // Reserve ~200 tokens for the context note we might prepend
-    const contextNoteReserve = 200;
-    let remainingBudget = budgetTokens - contextNoteReserve;
-
-    // Walk backwards from the most recent message, measuring token cost
-    const keptMessages: { role: MessageRole; content: string }[] = [];
-    let turnsConsidered = 0;
-
-    for (let i = totalTurns - 1; i >= 0 && turnsConsidered < maxTurns; i--) {
-      const msg = messages[i];
-      const tokenCost = this.tokenEstimator.estimate(msg.content);
-
-      if (tokenCost > remainingBudget) {
-        // This message doesn't fit — stop here
-        break;
-      }
-
-      remainingBudget -= tokenCost;
-      keptMessages.unshift({ role: msg.role, content: msg.content });
-      turnsConsidered++;
+    // No budget (tests, or a caller without one): the old fixed rules.
+    if (turnBudgetTokens === undefined) {
+      const history = this.compactByFixedRules(messages);
+      const note = history.length > 0 && history[0].content.startsWith('[') && history.length < messages.length ? 2 : 0;
+      return { history: [...lead, ...history], dropped: messages.length - (history.length - note) };
     }
 
-    // If we couldn't keep even the most recent message, force-keep it
-    // (the agent needs at least the current user message to respond)
-    if (keptMessages.length === 0 && totalTurns > 0) {
-      const lastMsg = messages[totalTurns - 1];
-      keptMessages.push({ role: lastMsg.role, content: lastMsg.content });
+    const leadTokens = lead.reduce((sum, m) => sum + this.tokenEstimator.estimate(m.content), 0);
+    const noteReserve = 200;
+    let remaining = turnBudgetTokens - leadTokens - noteReserve;
+
+    const kept: { role: MessageRole; content: string }[] = [];
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const cost = this.tokenEstimator.estimate(messages[i].content);
+      if (cost > remaining) break;
+      remaining -= cost;
+      kept.unshift({ role: messages[i].role, content: messages[i].content });
+    }
+    // The agent needs at least the message it's answering.
+    if (kept.length === 0) {
+      const last = messages[messages.length - 1];
+      kept.push({ role: last.role, content: last.content });
     }
 
-    // Prepend a context note if we dropped any turns
-    const droppedCount = totalTurns - keptMessages.length;
-    if (droppedCount > 0) {
-      return [
+    const dropped = messages.length - kept.length;
+    if (dropped === 0) return { history: [...lead, ...kept], dropped: 0 };
+    return {
+      history: [
+        ...lead,
         {
           role: 'user' as MessageRole,
-          content: `[${droppedCount} earlier message${droppedCount === 1 ? '' : 's'} omitted to fit context budget. Continue from the recent messages below.]`,
+          content: `[${dropped} earlier message${dropped === 1 ? '' : 's'}${summary ? ' after the summary' : ''} left out to fit what you can read at once. Continue from the recent messages below.]`,
         },
-        {
-          role: 'assistant' as MessageRole,
-          content: 'Understood. Continuing from our recent conversation.',
-        },
-        ...keptMessages,
-      ];
-    }
-
-    return keptMessages;
+        { role: 'assistant' as MessageRole, content: 'Understood. Continuing from our recent conversation.' },
+        ...kept,
+      ],
+      dropped,
+    };
   }
 
   /**
