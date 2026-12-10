@@ -58,7 +58,7 @@ function SummaryCards({ data, showWords }: { data: BookStatistics; showWords: bo
         <div className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">{data.conversationCount}</div>
       </div>
       <div className={cardClass}>
-        <div className="text-xs text-zinc-500 dark:text-zinc-400 mb-1">Estimated Cost</div>
+        <div className="text-xs text-zinc-500 dark:text-zinc-400 mb-1">API Rate Equivalent</div>
         <div className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">~${data.totalCostEstimate.toFixed(2)}</div>
         <div className="text-xs text-zinc-400 dark:text-zinc-500 mt-1">at API rates</div>
       </div>
