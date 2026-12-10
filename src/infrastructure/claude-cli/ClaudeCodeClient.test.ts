@@ -187,10 +187,13 @@ describe('sendMessage — spawn contract', () => {
 
     // File tools are scoped to books/, series/ and author-profile.md — not unscoped.
     const allowedTools = args[args.indexOf('--allowedTools') + 1];
-    // Absolute-path scoping uses the `//` prefix (single slash = project-relative).
-    const booksGlob = `//${BOOKS_DIR.replace(/^\/+/, '')}/**`;
-    const seriesGlob = `//${path.join(userDataDir, 'series').replace(/^\/+/, '')}/**`;
-    const authorProfile = `//${path.join(userDataDir, 'author-profile.md').replace(/^\/+/, '')}`;
+    // Absolute-path scoping uses the `//` prefix (single slash = project-relative),
+    // always with forward slashes (on Windows: //c/Users/..., drive lowercased).
+    const claudeAbs = (p: string): string =>
+      `//${p.replace(/^([A-Za-z]):/, (_m, d: string) => d.toLowerCase()).replace(/\\/g, '/').replace(/^\/+/, '')}`;
+    const booksGlob = `${claudeAbs(BOOKS_DIR)}/**`;
+    const seriesGlob = `${claudeAbs(path.join(userDataDir, 'series'))}/**`;
+    const authorProfile = claudeAbs(path.join(userDataDir, 'author-profile.md'));
     for (const abs of [booksGlob, seriesGlob, authorProfile]) {
       expect(allowedTools).toContain(`Read(${abs})`);
       expect(allowedTools).toContain(`Write(${abs})`);
