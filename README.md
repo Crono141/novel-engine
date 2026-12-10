@@ -14,12 +14,11 @@ Novel Engine is a desktop app that pairs you with a full editorial team — a st
 *Your manuscript stays on your laptop. Your copyright stays yours.*
 
 <p>
-  <a href="https://github.com/john-paul-ruf/novel-engine/releases/latest"><b>⬇ Download for macOS</b></a> ·
-  <a href="https://github.com/john-paul-ruf/novel-engine/releases/latest"><b>⬇ Download for Windows</b></a> ·
-  <a href="https://github.com/john-paul-ruf/novel-engine/releases/latest"><b>⬇ Download for Linux</b></a>
+  <a href="https://github.com/Crono141/novel-engine/releases/latest"><b>⬇ Download for Windows</b></a> ·
+  <a href="https://github.com/Crono141/novel-engine/releases/latest"><b>⬇ Download for Linux (AppImage)</b></a>
 </p>
 
-*These installers are the original author's releases and don't include this fork's changes yet. To run the fork, see [Getting Started (from source)](#getting-started-from-source).*
+*macOS builds are paused for now (unsigned, and GitHub's macOS build machines have been unreliable). On a Mac, run it [from source](#getting-started-from-source), or use the original author's [last macOS release](https://github.com/john-paul-ruf/novel-engine/releases/latest) (without this fork's changes).*
 
 ### Books built with Novel Engine
 
@@ -46,7 +45,7 @@ I asked Claude and ChatGPT to audit ten books made in the MVP and this product w
 
 ### 1. Download and install
 
-Grab the installer for your platform from the original author's [Releases page](https://github.com/john-paul-ruf/novel-engine/releases/latest). (This fork doesn't publish installers yet.)
+Grab the installer for your platform from the [Releases page](https://github.com/Crono141/novel-engine/releases/latest).
 
 **macOS (.dmg)** — ⚠️ *The macOS app is currently **not signed or notarized by Apple*** (no Apple Developer account yet). The first time you open it, macOS will warn you and refuse to open it the normal way. This is expected. To open it:
 
@@ -58,7 +57,7 @@ You only have to do this once.
 
 **Windows (installer .exe)** — Windows SmartScreen may show *"Windows protected your PC."* Click **More info → Run anyway**. (Same reason: the installer isn't code-signed yet.)
 
-**Linux (.deb)** — install with your package manager, e.g. `sudo dpkg -i Novel-Engine-*.deb`
+**Linux (AppImage)** — one file that runs on any distribution, nothing to install: make it executable (`chmod +x Novel-Engine-*.AppImage`, or tick "Allow executing" in your file manager's properties) and double-click it. On Ubuntu 24.04 and later, if it exits with a sandbox error, start it with `--no-sandbox`.
 
 ### 2. Connect an AI
 
@@ -196,9 +195,11 @@ Novel Engine is built with Electron, React, and TypeScript in a clean five-layer
 
 This fork was started on 2026-12-09 from the original repository at commit `7db84b6` (the original author's last change, 2026-11-21). Changes since then:
 
+- **A real WYSIWYG editor.** The Manuscript view is now Reader | Editor | RAW. Editor is a word-processor-style editor with a toolbar (headings, bold, italic, underline, strikethrough, alignment, lists, checklists, quotes, scene breaks, tables) and the Reader's typesetting. RAW is the plain Markdown text, as before. Chapters stay plain Markdown, and the editor only rewrites what you change: untouched paragraphs are saved byte for byte.
+- **Aligned and underlined text in exports.** Centered, right-aligned and justified paragraphs (and underline) come out formatted in DOCX and EPUB.
+- **Linux AppImage** instead of .deb/.rpm: one file for every distribution. Every release is built and smoke-tested on Linux and Windows (including a silent install on Windows) before it is published.
 - **llama-server: budget against the server's real context size.** The agent loop and context building now use each model's per-slot `n_ctx` from llama-server's `/props` (including router mode) instead of assuming 250K tokens, so long agent runs compact before they overflow. ([upstream PR #20](https://github.com/john-paul-ruf/novel-engine/pull/20))
 - **Chat titles appear right away.** A new conversation shows its title as soon as the first message is sent, instead of staying "Untitled" until restart. ([upstream PR #21](https://github.com/john-paul-ruf/novel-engine/pull/21))
-
 - **Up-to-date foundation.** Electron 33 → 45 (Chromium 156, current security fixes), React 19, Vite 8, Vitest 5, TypeScript 7, Electron Forge 8 and current versions of the other dependencies. Known build-time audit findings that remain are in the macOS DMG tooling (no fix published yet) and in `tar` used by the native-module rebuild step.
 - **Linux display fix.** The app starts on X11 (XWayland) by default, because Electron 45's native Wayland mode crashes the GPU process on some AMD graphics drivers. Pass `--ozone-platform=wayland` to opt in to native Wayland.
 - **Developer setup.** Node 22 is pinned (`.nvmrc`), `npm ci` works again, `npm test` no longer crashes after `npm start`, and CI runs the type check and tests on every push and pull request.

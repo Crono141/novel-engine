@@ -180,7 +180,8 @@ jobs:
             | **Linux** (any distribution) | `Novel-Engine-*-linux-x64.AppImage` | x86_64 |
             | **Linux ARM** | `Novel-Engine-*-linux-arm64.AppImage` | ARM64 |
             | **Windows** | `Novel-Engine-*-win32-x64.exe` | x86_64 |
-            | **macOS** (Apple Silicon, unsigned) | `Novel-Engine-*-darwin-arm64.dmg` | ARM64 |
+
+            macOS builds are paused for now; see the README.
 
             **Linux:** make the AppImage executable (`chmod +x Novel-Engine-*.AppImage`) and run it. On Ubuntu 24.04 and later, if it exits with a sandbox error, run it with `--no-sandbox`.
 
