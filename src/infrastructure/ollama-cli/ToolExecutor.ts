@@ -4,6 +4,7 @@ import type { OllamaToolCall } from './tools';
 import { WRITE_TOOLS } from './tools';
 import { BashEmulator } from './BashEmulator';
 import { WebSearcher } from './WebSearcher';
+import { BOOK_ARCHIVE_DIR } from '@domain/bookPaths';
 
 /**
  * Result of executing a single tool call.
@@ -211,6 +212,7 @@ export class ToolExecutor {
 
     const entries = await fs.readdir(absPath, { withFileTypes: true });
     const listing = entries
+      .filter((e) => e.name !== BOOK_ARCHIVE_DIR) // archived files are out of the agents' view
       .map((e) => e.isDirectory() ? `${e.name}/` : e.name)
       .sort()
       .join('\n');

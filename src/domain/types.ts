@@ -598,6 +598,17 @@ export type FileEntry = {
   children?: FileEntry[];
 };
 
+/** One item in a book's `_archive/` folder, as listed by the Explorer's Archive group. */
+export type ArchivedItem = {
+  /** Where the item lives now, e.g. `_archive/source/old-notes.md`. */
+  archivedPath: string;
+  /** Where it came from (and where Restore puts it back), e.g. `source/old-notes.md`. */
+  originalPath: string;
+  isDirectory: boolean;
+  /** ISO timestamp of when it was archived. */
+  archivedAt: string;
+};
+
 // === Version Control ===
 
 export type FileVersionSource = 'user' | 'agent' | 'revert';

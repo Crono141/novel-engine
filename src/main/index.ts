@@ -113,6 +113,7 @@ import { ManuscriptImportService } from '@app/ManuscriptImportService';
 import { SourceGenerationService } from '@app/SourceGenerationService';
 import { SeriesImportService } from '@app/SeriesImportService';
 import { FindReplaceService } from '@app/FindReplaceService';
+import { FileOrganizerService } from '@app/FileOrganizerService';
 import { DashboardService } from '@app/DashboardService';
 import { StatisticsService } from '@app/StatisticsService';
 import { QueryService } from '@app/QueryService';
@@ -717,6 +718,11 @@ async function initializeApp(): Promise<void> {
   const dashboard = new DashboardService(db, fs, pipeline);
   const statistics = new StatisticsService(db, fs);
   const queryService = new QueryService(fs, chat);
+  // A book is "busy" while an agent streams into it or its revision queue runs —
+  // the Explorer and chapter list refuse to restructure it then.
+  const isBookBusy = (bookSlug: string): boolean =>
+    chat.getActiveStreamForBook(bookSlug) !== null || revisionQueue.getQueueStatus(bookSlug).isRunning;
+  const fileOrganizer = new FileOrganizerService(fs, version, isBookBusy);
   const notifications = new NotificationManager(settings);
 
   // 4b. Recover orphaned stream sessions and prune old event data
@@ -815,7 +821,7 @@ async function initializeApp(): Promise<void> {
 
   // 8. Register IPC handlers (with hook to switch watcher on book change)
   registerIpcHandlers(
-    { settings, agents, db, fs, chat, audit, pipeline, build, usage, revisionQueue, motifLedger, notifications, version, providerRegistry: providers, manuscriptImport, sourceGeneration, series, seriesImport, helper, findReplace, dashboard, statistics, query: queryService, updates: new GitHubReleaseChecker(app.getVersion(), UPDATE_REPOSITORY) },
+    { settings, agents, db, fs, chat, audit, pipeline, build, usage, revisionQueue, motifLedger, notifications, version, providerRegistry: providers, manuscriptImport, sourceGeneration, series, seriesImport, helper, findReplace, dashboard, statistics, query: queryService, updates: new GitHubReleaseChecker(app.getVersion(), UPDATE_REPOSITORY), fileOrganizer },
     { userDataPath, booksDir },
     {
       onActiveBookChanged: (slug: string) => {

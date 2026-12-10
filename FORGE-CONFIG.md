@@ -99,6 +99,8 @@
       draft.md
       notes.md
     dist/
+    _archive/                  # Explorer "Archive": items keep their original relative path;
+      .archive-index.json      # index of archived items (agents, word counts, builds ignore _archive/)
   books/_archived/{slug}/
   series/{slug}/
     series.json

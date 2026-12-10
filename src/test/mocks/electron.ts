@@ -86,6 +86,11 @@ export const dialog = {
 export const shell = {
   openExternal: vi.fn((): Promise<void> => Promise.resolve()),
   openPath: vi.fn((): Promise<string> => Promise.resolve('')),
+  showItemInFolder: vi.fn((): void => undefined),
+};
+
+export const clipboard = {
+  writeText: vi.fn((): void => undefined),
 };
 
 export const nativeTheme = {

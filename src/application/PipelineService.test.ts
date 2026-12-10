@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { isAgentCriticalPath } from '@domain/bookPaths';
 import { PipelineService } from './PipelineService';
 import { makeFakeFs, type FakeFileSystem } from '../test/fakes';
 
@@ -201,5 +202,42 @@ describe('revertPhase', () => {
 
     expect(fs.meta.status).toBe('first-draft');
     expect(stateOnDisk()).toEqual([]);
+  });
+});
+
+describe('pipeline detection paths are protected from Explorer renames', () => {
+  it('every path phase detection reads is agent-critical (so the Explorer won\'t rename or move it)', async () => {
+    const touched = new Set<string>();
+    const record = (method: 'readFile' | 'fileExists') => {
+      const original = fs[method].bind(fs) as (slug: string, p: string) => Promise<unknown>;
+      vi.spyOn(fs, method).mockImplementation((async (slug: string, p: string) => {
+        touched.add(p);
+        return original(slug, p);
+      }) as never);
+    };
+    record('readFile');
+    record('fileExists');
+    seed({
+      'source/pitch.md': WORDS_60,
+      'source/scene-outline.md': WORDS_250,
+      'chapters/02-a/draft.md': 'word '.repeat(1200),
+      'source/reader-report.md': WORDS_60,
+      'source/reader-report-v1.md': WORDS_250,
+      'source/dev-report.md': WORDS_60,
+      'source/dev-report-v1.md': WORDS_250,
+      'source/project-tasks.md': WORDS_60,
+      'source/project-tasks-v1.md': WORDS_250,
+      'source/revision-prompts.md': WORDS_60,
+      'source/revision-prompts-v1.md': WORDS_250,
+      'source/audit-report.md': WORDS_60,
+      'source/metadata.md': WORDS_60,
+      'source/query-tracker.md': WORDS_60,
+    });
+    fs.meta.status = 'done';
+
+    await service.detectPhases('book');
+
+    expect(touched.size).toBeGreaterThan(5);
+    for (const p of touched) expect(isAgentCriticalPath(p, 'book'), p).toBe(true);
   });
 });

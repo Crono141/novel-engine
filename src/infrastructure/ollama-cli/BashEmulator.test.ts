@@ -176,4 +176,12 @@ describe('find', () => {
     // are NOT: the value token becomes the start path — see STATE handoff.)
     expect((await emulator.run('find . -print -name about.json')).output).toContain('about.json');
   });
+
+  it('ls and find skip the book archive folder', async () => {
+    await mkdir(path.join(root, '_archive', 'chapters', '09-old'), { recursive: true });
+    await writeFile(path.join(root, '_archive', 'chapters', '09-old', 'draft.md'), 'x', 'utf-8');
+
+    expect((await emulator.run('ls')).output).not.toContain('_archive');
+    expect((await emulator.run('find . -name draft.md')).output).toBe(path.join('.', 'chapters', '01-one', 'draft.md'));
+  });
 });

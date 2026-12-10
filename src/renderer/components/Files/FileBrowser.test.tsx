@@ -112,22 +112,6 @@ describe('FileBrowser', () => {
     expect(screen.getByText('Folder')).toBeInTheDocument();
   });
 
-  it('deletes a file through the confirm modal and refreshes the listing', async () => {
-    const { bridge } = renderBrowser();
-    await screen.findByText('pitch');
-
-    fireEvent.click(screen.getByTitle('Delete file'));
-    expect(screen.getByText('Delete file?')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
-
-    await waitFor(() =>
-      expect(bridge.files.delete).toHaveBeenCalledWith('book-a', 'pitch.md'),
-    );
-    // refreshKey bump reloads the directory
-    await waitFor(() => expect(bridge.files.listDir.mock.calls.length).toBeGreaterThan(1));
-  });
-
   it('surfaces listing failures', async () => {
     renderBrowser('', {
       listDir: async () => {

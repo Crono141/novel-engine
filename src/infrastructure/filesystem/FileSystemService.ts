@@ -15,6 +15,7 @@ import type {
   ShelvedPitchMeta,
 } from '@domain/types';
 import { PITCH_ROOM_SLUG } from '@domain/constants';
+import { AGENT_MANIFEST_FILES, BOOK_ARCHIVE_DIR } from '@domain/bookPaths';
 import { resolveWithinBook } from './pathSafety';
 
 const VALID_COVER_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
@@ -254,21 +255,8 @@ export class FileSystemService implements IFileSystemService {
     const meta = await this.getBookMeta(slug);
     const files: FileManifestItem[] = [];
 
-    // Check each known source file
-    const sourceFiles = [
-      'source/pitch.md',
-      'source/voice-profile.md',
-      'source/scene-outline.md',
-      'source/story-bible.md',
-      'source/reader-report.md',
-      'source/dev-report.md',
-      'source/audit-report.md',
-      'source/revision-prompts.md',
-      'source/style-sheet.md',
-      'source/project-tasks.md',
-      'source/metadata.md',
-      'about.json',
-    ];
+    // Check each known source file (the same list Explorer protects from renames)
+    const sourceFiles = AGENT_MANIFEST_FILES;
 
     for (const filePath of sourceFiles) {
       try {
@@ -405,6 +393,48 @@ export class FileSystemService implements IFileSystemService {
     await fs.rename(sourcePath, destPath);
   }
 
+  async movePath(bookSlug: string, fromPath: string, toPath: string): Promise<void> {
+    const sourcePath = resolveWithinBook(this.booksDir, bookSlug, fromPath);
+    const destPath = resolveWithinBook(this.booksDir, bookSlug, toPath);
+    if (sourcePath === destPath) return;
+    if (!(await this.pathExists(sourcePath))) {
+      throw new Error(`Cannot move: "${fromPath}" does not exist in book "${bookSlug}"`);
+    }
+    // Case-only renames on case-insensitive disks resolve to the same entry — allow them.
+    const caseOnly = sourcePath.toLowerCase() === destPath.toLowerCase();
+    if (!caseOnly && (await this.pathExists(destPath))) {
+      throw new Error(`Cannot move: "${toPath}" already exists in book "${bookSlug}"`);
+    }
+    if ((destPath + path.sep).startsWith(sourcePath + path.sep)) {
+      throw new Error(`Cannot move "${fromPath}" inside itself`);
+    }
+    await fs.mkdir(path.dirname(destPath), { recursive: true });
+    await fs.rename(sourcePath, destPath);
+  }
+
+  async copyPath(bookSlug: string, fromPath: string, toPath: string): Promise<void> {
+    const sourcePath = resolveWithinBook(this.booksDir, bookSlug, fromPath);
+    const destPath = resolveWithinBook(this.booksDir, bookSlug, toPath);
+    if (!(await this.pathExists(sourcePath))) {
+      throw new Error(`Cannot copy: "${fromPath}" does not exist in book "${bookSlug}"`);
+    }
+    if (await this.pathExists(destPath)) {
+      throw new Error(`Cannot copy: "${toPath}" already exists in book "${bookSlug}"`);
+    }
+    if ((destPath + path.sep).startsWith(sourcePath + path.sep)) {
+      throw new Error(`Cannot copy "${fromPath}" inside itself`);
+    }
+    await fs.mkdir(path.dirname(destPath), { recursive: true });
+    await fs.cp(sourcePath, destPath, { recursive: true, errorOnExist: true, force: false });
+  }
+
+  async getPathKind(bookSlug: string, relativePath: string): Promise<'file' | 'directory' | null> {
+    const fullPath = resolveWithinBook(this.booksDir, bookSlug, relativePath);
+    const stat = await fs.stat(fullPath).catch(() => null);
+    if (!stat) return null;
+    return stat.isDirectory() ? 'directory' : 'file';
+  }
+
   async fileExists(bookSlug: string, relativePath: string): Promise<boolean> {
     const filePath = resolveWithinBook(this.booksDir, bookSlug, relativePath);
     try {
@@ -499,6 +529,7 @@ export class FileSystemService implements IFileSystemService {
         if (!stat) continue;
         if (stat.isDirectory()) {
           if (entry === 'dist' || entry === 'node_modules') continue;
+          if (!rel && entry === BOOK_ARCHIVE_DIR) continue; // archived items aren't recent work
           await collectFiles(fullPath, relPath);
         } else if (entry.endsWith('.md') || entry.endsWith('.json')) {
           const content = await this.safeRead(fullPath);
@@ -1147,6 +1178,15 @@ export class FileSystemService implements IFileSystemService {
     ].join('\n');
   }
 
+  private async pathExists(absolutePath: string): Promise<boolean> {
+    try {
+      await fs.lstat(absolutePath);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private async safeRead(absolutePath: string): Promise<string> {
     try {
       return await fs.readFile(absolutePath, 'utf-8');
@@ -1302,6 +1342,8 @@ export class FileSystemService implements IFileSystemService {
 
       if (stat.isDirectory()) {
         if (SKIP_DIRS.has(name)) continue;
+        // The archive is shown separately (Explorer's Archive group), never in the normal tree.
+        if (!relativePath && name === BOOK_ARCHIVE_DIR) continue;
         const children = await this.buildFileTree(basePath, entryRelPath, depth + 1, maxDepth);
         dirs.push({ name, path: entryRelPath, isDirectory: true, children });
       } else {

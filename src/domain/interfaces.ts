@@ -1,5 +1,6 @@
 import type {
   UpdateCheckResult,
+  ArchivedItem,
   ActiveStreamInfo,
   Agent,
   AgentName,
@@ -162,6 +163,17 @@ export interface IDatabaseService {
    */
   getVersionedFilePaths(bookSlug: string): string[];
 
+  /**
+   * Re-key stored version history after a rename or move: rows for `oldPath`
+   * itself and for everything under `oldPath/` move to `newPath`. Returns the
+   * number of rows updated. `separator` is the path separator used inside
+   * the stored paths ('/' for book-relative; the OS separator for absolute).
+   */
+  renameFileVersionPaths(bookSlug: string, oldPath: string, newPath: string, separator?: string): number;
+
+  /** Delete stored history for `filePath` and everything under it. Returns rows deleted. */
+  deleteFileVersionsUnder(bookSlug: string, filePath: string, separator?: string): number;
+
   // Dashboard & Statistics queries
   getLastConversation(bookSlug: string): { agentName: string; title: string; updatedAt: string } | null;
   getUsageOverTime(bookSlug?: string): UsageTimePoint[];
@@ -195,6 +207,15 @@ export interface IFileSystemService {
   deleteFile(bookSlug: string, relativePath: string): Promise<void>;
   deletePath(bookSlug: string, relativePath: string): Promise<void>;
   renameFile(bookSlug: string, oldPath: string, newPath: string): Promise<void>;
+  /**
+   * Move a file or folder inside the book. Creates the destination's parent
+   * folders, and refuses to overwrite anything already at `toPath`.
+   */
+  movePath(bookSlug: string, fromPath: string, toPath: string): Promise<void>;
+  /** Copy a file or folder (recursively) inside the book. Refuses to overwrite. */
+  copyPath(bookSlug: string, fromPath: string, toPath: string): Promise<void>;
+  /** 'file', 'directory', or null when nothing exists at the path. */
+  getPathKind(bookSlug: string, relativePath: string): Promise<'file' | 'directory' | null>;
   fileExists(bookSlug: string, relativePath: string): Promise<boolean>;
   listDirectory(bookSlug: string, relativePath?: string): Promise<FileEntry[]>;
 
@@ -740,6 +761,16 @@ export interface IVersionService {
    */
   getUserEditsSinceAgentBaseline(bookSlug: string, filePath: string): Promise<FileDiff | null>;
 
+  /**
+   * Carry version history along when a file or folder moves from `oldPath`
+   * to `newPath` (both book-relative). Rewrites relative and absolute stored
+   * forms, including everything inside a moved folder.
+   */
+  moveHistory(bookSlug: string, oldPath: string, newPath: string): Promise<number>;
+
+  /** Permanently drop history for a file or folder (and everything inside it). */
+  deleteHistory(bookSlug: string, filePath: string): Promise<number>;
+
   /** Pending user-edit status for every body-chapter draft in the book. */
   getChapterEditStatuses(bookSlug: string): Promise<ChapterEditStatus[]>;
 
@@ -903,6 +934,30 @@ export interface IHelperService {
    * Delete the helper conversation and start fresh.
    */
   resetConversation(): Promise<void>;
+}
+
+/**
+ * Organises files and folders inside a book from the Explorer: rename, move,
+ * duplicate, archive/restore. Enforces the rules in `@domain/bookPaths`
+ * (agent-critical files keep their names, structural folders stay put),
+ * refuses to restructure while an agent is writing to the book, and carries
+ * version history along with every move.
+ */
+export interface IFileOrganizerService {
+  /** Rename in place. Returns the new book-relative path. */
+  rename(bookSlug: string, path: string, newName: string): Promise<string>;
+  /** Move into `destFolder` ('' = book root). Returns the new path. */
+  move(bookSlug: string, path: string, destFolder: string): Promise<string>;
+  /** Copy next to the original as "Name (copy)". Returns the copy's path. */
+  duplicate(bookSlug: string, path: string): Promise<string>;
+  /** Move into `_archive/<original path>` (suffixing on a clash). Returns the archived path. */
+  archive(bookSlug: string, path: string): Promise<string>;
+  /** Archived items, newest first. */
+  listArchive(bookSlug: string): Promise<ArchivedItem[]>;
+  /** Move an archived item back to its original path (suffixing on a clash). Returns the restored path. */
+  restore(bookSlug: string, archivedPath: string): Promise<string>;
+  /** Permanently delete an archived item and its version history. */
+  deleteArchived(bookSlug: string, archivedPath: string): Promise<void>;
 }
 
 export interface IFindReplaceService {

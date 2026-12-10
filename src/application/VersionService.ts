@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { structuredPatch } from 'diff';
 import type { IDatabaseService, IFileSystemService, IVersionService } from '@domain/interfaces';
+import { ARCHIVE_INDEX_PATH } from '@domain/bookPaths';
 import type {
   ChapterEditStatus,
   DiffHunk,
@@ -212,6 +213,24 @@ export class VersionService implements IVersionService {
     };
   }
 
+  async moveHistory(bookSlug: string, oldPath: string, newPath: string): Promise<number> {
+    if (oldPath === newPath) return 0;
+    // History is stored under the book-relative path, but some agent tools
+    // report absolute paths — rewrite both forms so nothing is orphaned.
+    let moved = this.db.renameFileVersionPaths(bookSlug, oldPath, newPath, '/');
+    const absOld = this.fs.getAbsolutePath(bookSlug, oldPath);
+    const absNew = this.fs.getAbsolutePath(bookSlug, newPath);
+    moved += this.db.renameFileVersionPaths(bookSlug, absOld, absNew, this.separatorOf(absOld));
+    return moved;
+  }
+
+  async deleteHistory(bookSlug: string, filePath: string): Promise<number> {
+    let deleted = this.db.deleteFileVersionsUnder(bookSlug, filePath, '/');
+    const abs = this.fs.getAbsolutePath(bookSlug, filePath);
+    deleted += this.db.deleteFileVersionsUnder(bookSlug, abs, this.separatorOf(abs));
+    return deleted;
+  }
+
   async getChapterEditStatuses(bookSlug: string): Promise<ChapterEditStatus[]> {
     let entries;
     try {
@@ -310,8 +329,14 @@ export class VersionService implements IVersionService {
   // ── Private Helpers ───────────────────────────────────────────────
 
   private isVersionable(filePath: string): boolean {
+    if (filePath.replace(/\\/g, '/').endsWith(ARCHIVE_INDEX_PATH)) return false; // app bookkeeping, not writing
     const ext = filePath.slice(filePath.lastIndexOf('.'));
     return VERSIONABLE_EXTENSIONS.has(ext.toLowerCase());
+  }
+
+  /** Absolute paths use the OS separator; detect it from the path itself (Windows paths carry '\'). */
+  private separatorOf(absolutePath: string): string {
+    return absolutePath.includes('\\') && !absolutePath.includes('/') ? '\\' : '/';
   }
 
   private hashContent(content: string): string {

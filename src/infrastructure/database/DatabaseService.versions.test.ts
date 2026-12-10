@@ -119,3 +119,53 @@ describe('deleteFileVersionsBeyondLimit', () => {
     expect(remaining.map((v) => v.id)).toEqual([u4.id, u3.id, agentV.id]);
   });
 });
+
+describe('renameFileVersionPaths / deleteFileVersionsUnder', () => {
+  it('re-keys the exact path and everything under it, leaving look-alike siblings alone', () => {
+    makeFileVersion(db, { filePath: 'chapters/03-a/draft.md' });
+    makeFileVersion(db, { filePath: 'chapters/03-a/notes.md' });
+    makeFileVersion(db, { filePath: 'chapters/03-a' });
+    makeFileVersion(db, { filePath: 'chapters/03-ab/draft.md' });
+    makeFileVersion(db, { filePath: 'chapters/03-a/draft.md', bookSlug: 'other-book' });
+
+    expect(db.renameFileVersionPaths('test-book', 'chapters/03-a', 'chapters/04-a')).toBe(3);
+
+    expect(db.getVersionedFilePaths('test-book')).toEqual([
+      'chapters/03-ab/draft.md',
+      'chapters/04-a',
+      'chapters/04-a/draft.md',
+      'chapters/04-a/notes.md',
+    ]);
+    expect(db.getVersionedFilePaths('other-book')).toEqual(['chapters/03-a/draft.md']);
+  });
+
+  it('treats LIKE wildcards in names literally', () => {
+    makeFileVersion(db, { filePath: 'my_notes/a.md' });
+    makeFileVersion(db, { filePath: 'myXnotes/a.md' });
+    expect(db.renameFileVersionPaths('test-book', 'my_notes', 'notes')).toBe(1);
+    expect(db.getVersionedFilePaths('test-book')).toEqual(['myXnotes/a.md', 'notes/a.md']);
+  });
+
+  it('supports a custom separator for absolute Windows-style paths', () => {
+    makeFileVersion(db, { filePath: 'C:\\books\\b\\chapters\\03-a\\draft.md' });
+    expect(
+      db.renameFileVersionPaths('test-book', 'C:\\books\\b\\chapters\\03-a', 'C:\\books\\b\\chapters\\04-a', '\\'),
+    ).toBe(1);
+    expect(db.getVersionedFilePaths('test-book')).toEqual(['C:\\books\\b\\chapters\\04-a\\draft.md']);
+  });
+
+  it('is a no-op for empty or identical paths', () => {
+    makeFileVersion(db, { filePath: 'a.md' });
+    expect(db.renameFileVersionPaths('test-book', '', 'b.md')).toBe(0);
+    expect(db.renameFileVersionPaths('test-book', 'a.md', 'a.md')).toBe(0);
+    expect(db.deleteFileVersionsUnder('test-book', '')).toBe(0);
+  });
+
+  it('deletes history for a path and its contents only', () => {
+    makeFileVersion(db, { filePath: '_archive/x/a.md' });
+    makeFileVersion(db, { filePath: '_archive/x' });
+    makeFileVersion(db, { filePath: '_archive/xy.md' });
+    expect(db.deleteFileVersionsUnder('test-book', '_archive/x')).toBe(2);
+    expect(db.getVersionedFilePaths('test-book')).toEqual(['_archive/xy.md']);
+  });
+});

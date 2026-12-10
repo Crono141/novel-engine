@@ -587,6 +587,36 @@ export class DatabaseService implements IDatabaseService {
     return rows.map((r) => r.file_path);
   }
 
+  renameFileVersionPaths(bookSlug: string, oldPath: string, newPath: string, separator = '/'): number {
+    if (!oldPath || oldPath === newPath) return 0;
+    // Exact match moves to newPath; `oldPath/…` keeps its tail under newPath.
+    // substr() comparisons avoid LIKE wildcards in user-chosen names (`_`, `%`).
+    const info = this.db
+      .prepare(`
+        UPDATE file_versions
+        SET file_path = CASE
+          WHEN file_path = @old THEN @new
+          ELSE @new || substr(file_path, length(@old) + 1)
+        END
+        WHERE book_slug = @slug
+          AND (file_path = @old OR substr(file_path, 1, length(@old) + 1) = @old || @sep)
+      `)
+      .run({ slug: bookSlug, old: oldPath, new: newPath, sep: separator });
+    return info.changes;
+  }
+
+  deleteFileVersionsUnder(bookSlug: string, filePath: string, separator = '/'): number {
+    if (!filePath) return 0;
+    const info = this.db
+      .prepare(`
+        DELETE FROM file_versions
+        WHERE book_slug = @slug
+          AND (file_path = @path OR substr(file_path, 1, length(@path) + 1) = @path || @sep)
+      `)
+      .run({ slug: bookSlug, path: filePath, sep: separator });
+    return info.changes;
+  }
+
   private mapFileVersion(row: Record<string, unknown>): FileVersion {
     return {
       id: row.id as number,

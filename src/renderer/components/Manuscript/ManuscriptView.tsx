@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ManuscriptAssembly } from '@domain/types';
 import { useBookStore } from '../../stores/bookStore';
-import { useCliActivityStore } from '../../stores/cliActivityStore';
 import { useFileChangeStore } from '../../stores/fileChangeStore';
 import { usePaletteStore } from '../../stores/paletteStore';
 import { useViewStore } from '../../stores/viewStore';
 import { useChapterDeepDive } from '../../hooks/useChapterDeepDive';
+import { useAgentBusy } from '../../hooks/useAgentBusy';
 import { FileEditor } from '../Files/FileEditor';
 import { WysiwygEditor, type EditorApi } from '../Editor/WysiwygEditor';
 import { FindReplaceModal } from '../Files/FindReplaceModal';
@@ -256,9 +256,7 @@ export function ManuscriptView(): React.ReactElement {
 
   // Agent-activity guard: while any CLI call is active for this book, tracked
   // drafts fall back to read-only so user saves can't race agent writes.
-  const agentBusy = useCliActivityStore((s) =>
-    Object.values(s.calls).some((c) => c.isActive && c.callMeta.bookSlug === activeSlug),
-  );
+  const agentBusy = useAgentBusy(activeSlug);
 
   /** Last content known to match disk (load or self-save) — staleness baseline. */
   const lastDiskContentRef = useRef<string | null>(null);

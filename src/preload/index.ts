@@ -14,6 +14,7 @@ import type {
   Conversation,
   ConversationPurpose,
   FileDiff,
+  ArchivedItem,
   FileEntry,
   FileVersion,
   FileVersionSource,
@@ -161,6 +162,26 @@ const api = {
       ipcRenderer.invoke('files:listDir', bookSlug, path),
     delete: (bookSlug: string, relativePath: string): Promise<void> =>
       ipcRenderer.invoke('files:delete', bookSlug, relativePath),
+    rename: (bookSlug: string, relativePath: string, newName: string): Promise<string> =>
+      ipcRenderer.invoke('files:rename', bookSlug, relativePath, newName),
+    move: (bookSlug: string, relativePath: string, destFolder: string): Promise<string> =>
+      ipcRenderer.invoke('files:move', bookSlug, relativePath, destFolder),
+    duplicate: (bookSlug: string, relativePath: string): Promise<string> =>
+      ipcRenderer.invoke('files:duplicate', bookSlug, relativePath),
+    archive: (bookSlug: string, relativePath: string): Promise<string> =>
+      ipcRenderer.invoke('files:archive', bookSlug, relativePath),
+    listArchive: (bookSlug: string): Promise<ArchivedItem[]> =>
+      ipcRenderer.invoke('files:listArchive', bookSlug),
+    restore: (bookSlug: string, archivedPath: string): Promise<string> =>
+      ipcRenderer.invoke('files:restore', bookSlug, archivedPath),
+    deleteArchived: (bookSlug: string, archivedPath: string): Promise<void> =>
+      ipcRenderer.invoke('files:deleteArchived', bookSlug, archivedPath),
+    /** Reveal a book file or folder in the OS file manager. */
+    showInFolder: (bookSlug: string, relativePath: string): Promise<void> =>
+      ipcRenderer.invoke('files:showInFolder', bookSlug, relativePath),
+    /** Put a book file's full on-disk path on the clipboard. */
+    copyPath: (bookSlug: string, relativePath: string): Promise<void> =>
+      ipcRenderer.invoke('files:copyPath', bookSlug, relativePath),
   },
 
   // Versions (file history)

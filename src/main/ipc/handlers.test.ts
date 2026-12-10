@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron';
+import { BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, shell } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { registerIpcHandlers } from './handlers';
 import { setTrustedUrlConfig } from '../trustedUrl';
@@ -76,7 +76,7 @@ beforeEach(async () => {
     notifications: auto(), version: auto(), providerRegistry: auto(),
     manuscriptImport: auto(), sourceGeneration: auto(), series: auto(),
     seriesImport: auto(), helper: auto(), findReplace: auto(),
-    dashboard: auto(), statistics: auto(), query: auto(),
+    dashboard: auto(), statistics: auto(), query: auto(), fileOrganizer: auto(),
   };
   hooks = { onActiveBookChanged: vi.fn<(slug: string) => void>() };
 
@@ -309,6 +309,41 @@ describe('files + versions namespaces', () => {
     expect(svc.fs.writeFile).toHaveBeenCalledWith('book-a', 'notes.md', 'content');
     expect(svc.version.snapshotContent).toHaveBeenCalledWith('book-a', 'notes.md', 'content', 'user');
     expect(warn).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['files:rename', 'rename', ['book-a', 'notes.md', 'ideas.md']],
+    ['files:move', 'move', ['book-a', 'notes.md', 'research']],
+    ['files:duplicate', 'duplicate', ['book-a', 'notes.md']],
+    ['files:archive', 'archive', ['book-a', 'notes.md']],
+    ['files:listArchive', 'listArchive', ['book-a']],
+    ['files:restore', 'restore', ['book-a', '_archive/notes.md']],
+    ['files:deleteArchived', 'deleteArchived', ['book-a', '_archive/notes.md']],
+  ] as const)('%s delegates to fileOrganizer.%s', async (channel, method, args) => {
+    svc.fileOrganizer[method].mockResolvedValue('result');
+    expect(await invoke(channel, ...args)).toBe('result');
+    expect(svc.fileOrganizer[method]).toHaveBeenCalledWith(...args);
+  });
+
+  it('files:showInFolder and files:copyPath resolve the path inside the book first', async () => {
+    svc.fs.getAbsolutePath.mockReturnValue('/fake/books-dir/book-a/source/pitch.md');
+
+    await invoke('files:showInFolder', 'book-a', 'source/pitch.md');
+    expect(shell.showItemInFolder).toHaveBeenCalledWith('/fake/books-dir/book-a/source/pitch.md');
+
+    await invoke('files:copyPath', 'book-a', 'source/pitch.md');
+    expect(clipboard.writeText).toHaveBeenCalledWith('/fake/books-dir/book-a/source/pitch.md');
+    expect(svc.fs.getAbsolutePath).toHaveBeenCalledWith('book-a', 'source/pitch.md');
+  });
+
+  it('files:showInFolder and files:copyPath refuse paths outside the book', async () => {
+    svc.fs.getAbsolutePath.mockImplementation(() => {
+      throw new Error('Path escapes book directory: ../x');
+    });
+    await expect(Promise.resolve(invoke('files:showInFolder', 'book-a', '../x'))).rejects.toThrow('escapes');
+    await expect(Promise.resolve(invoke('files:copyPath', 'book-a', '../x'))).rejects.toThrow('escapes');
+    expect(shell.showItemInFolder).not.toHaveBeenCalled();
+    expect(clipboard.writeText).not.toHaveBeenCalled();
   });
 
   it('service errors propagate to the caller as rejections', async () => {
