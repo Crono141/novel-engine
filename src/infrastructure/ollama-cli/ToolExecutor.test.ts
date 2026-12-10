@@ -244,7 +244,7 @@ describe('ToolExecutor near-miss names', () => {
 
   it('refuses to guess when several files match', async () => {
     await fs.writeFile(path.join(dir, 'source', 'scene_outline.md'), 'A stray copy.', 'utf-8');
-    const result = await run('Write', { file_path: 'source/Scene-Outline.md', content: 'x' });
+    const result = await run('Write', { file_path: 'source/Scene Outline.md', content: 'x' });
     expect(result.isError).toBe(true);
     expect(result.content).toContain('several files are named like it');
   });
