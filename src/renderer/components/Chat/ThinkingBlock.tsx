@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { renderMarkdown } from '../../util/renderMarkdown';
+import { renderChatMarkdown } from '../../util/renderMarkdown';
 import { useSettingsStore } from '../../stores/settingsStore';
 
 type ThinkingBlockProps = {
@@ -53,7 +53,7 @@ export function ThinkingBlock({
   // Only parse markdown when content changes — avoids re-parsing on every render
   // caused by parent re-renders or state changes (expanded toggle, scroll, etc.)
   const renderedHtml = useMemo(
-    () => (content ? renderMarkdown(content) : ''),
+    () => (content ? renderChatMarkdown(content) : ''),
     [content],
   );
 

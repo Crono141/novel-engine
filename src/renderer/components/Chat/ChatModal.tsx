@@ -1,5 +1,5 @@
 import { useEffect, useRef, useCallback, useMemo, useState } from 'react';
-import { renderMarkdown } from '../../util/renderMarkdown';
+import { renderChatMarkdown } from '../../util/renderMarkdown';
 import { useModalChatStore } from '../../stores/modalChatStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { MessageBubble } from './MessageBubble';
@@ -119,7 +119,7 @@ function ModalMessageList(): React.ReactElement {
 
   const streamHtml = useMemo(() => {
     if (!streamBuffer) return '';
-    return renderMarkdown(streamBuffer);
+    return renderChatMarkdown(streamBuffer);
   }, [streamBuffer]);
 
   const showStatus = isStreaming && !isThinking && !streamHtml;

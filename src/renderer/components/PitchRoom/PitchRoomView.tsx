@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { renderMarkdown } from '../../util/renderMarkdown';
+import { renderChatMarkdown } from '../../util/renderMarkdown';
 import { AGENT_REGISTRY } from '@domain/constants';
 import { randomPitchRoomFlavor } from '@domain/statusMessages';
 import { usePitchRoomStore } from '../../stores/pitchRoomStore';
@@ -26,7 +26,7 @@ function PitchRoomStreamingMessage(): React.ReactElement | null {
 
   const renderedHtml = useMemo(() => {
     if (!streamBuffer) return '';
-    return renderMarkdown(streamBuffer);
+    return renderChatMarkdown(streamBuffer);
   }, [streamBuffer]);
 
   if (!isStreaming) return null;
