@@ -3,6 +3,7 @@ import type { ChapterSection } from '@domain/chapterLayout';
 import type { ChapterStructureResult } from '@domain/interfaces';
 import { useFileChangeStore } from '../../stores/fileChangeStore';
 import { useMotifLedgerStore } from '../../stores/motifLedgerStore';
+import { normalizeBookPath } from '@domain/bookPaths';
 import { STRUCTURE_LOCKED_HINT, useStructureLocked } from '../../hooks/useAgentBusy';
 import { isTextEntryTarget } from '../common/ActionMenu';
 
@@ -56,7 +57,7 @@ export function structuralUndoKey(e: KeyboardEvent): 'undo' | 'redo' | null {
 /** Rewrite `chapters/<old>/…` to `chapters/<new>/…` when that folder was renamed. */
 export function remapChapterPath(path: string | null | undefined, renamed: Record<string, string>): string | null {
   if (!path) return null;
-  const m = /^chapters\/([^/]+)(\/.*)?$/.exec(path);
+  const m = /^chapters\/([^/]+)(\/.*)?$/.exec(normalizeBookPath(path));
   if (!m || !renamed[m[1]]) return path;
   return `chapters/${renamed[m[1]]}${m[2] ?? ''}`;
 }
@@ -74,9 +75,12 @@ export function useChapterStructure(
   {
     onBeforeChange,
     onChanged,
+    hasUnsavedChanges,
   }: {
     onBeforeChange?: () => Promise<void>;
     onChanged?: (renamed: Record<string, string>, focus: string | null) => void;
+    /** Checked once the editor is read-only: anything typed during the pre-change save aborts the change. */
+    hasUnsavedChanges?: () => boolean;
   } = {},
 ): ChapterStructureApi {
   const locked = useStructureLocked(activeSlug);
@@ -86,8 +90,8 @@ export function useChapterStructure(
   const busyRef = useRef(false);
   const lockedRef = useRef(locked);
   lockedRef.current = locked;
-  const callbacks = useRef({ onBeforeChange, onChanged });
-  callbacks.current = { onBeforeChange, onChanged };
+  const callbacks = useRef({ onBeforeChange, onChanged, hasUnsavedChanges });
+  callbacks.current = { onBeforeChange, onChanged, hasUnsavedChanges };
 
   useEffect(() => {
     setNotice(null);
@@ -132,8 +136,18 @@ export function useChapterStructure(
       busyRef.current = true;
       try {
         // Save the open editor first — before `pending` makes it read-only.
-        await callbacks.current.onBeforeChange?.();
+        try {
+          await callbacks.current.onBeforeChange?.();
+        } catch (err) {
+          console.error('Saving before a chapter change failed:', err);
+          throw new Error("Your unsaved changes couldn't be saved first, so the chapters weren't changed. Your text is still in the editor.");
+        }
         setPending(true);
+        // Let the editor go read-only, then make sure nothing was typed while it saved.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        if (callbacks.current.hasUnsavedChanges?.()) {
+          throw new Error('You typed while your changes were being saved, so the chapters weren’t changed. Try again.');
+        }
         const result = await action();
         if (!result) {
           setNotice({ text: kind === 'redo' ? 'Nothing to redo.' : 'Nothing to undo.', tone: 'info', action: null });

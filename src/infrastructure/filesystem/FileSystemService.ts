@@ -363,6 +363,19 @@ export class FileSystemService implements IFileSystemService {
     await fs.writeFile(filePath, content, 'utf-8');
   }
 
+  async writeFileAtomic(bookSlug: string, relativePath: string, content: string): Promise<void> {
+    const filePath = resolveWithinBook(this.booksDir, bookSlug, relativePath);
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    const tempPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+    await fs.writeFile(tempPath, content, 'utf-8');
+    try {
+      await this.renameWithRetry(tempPath, filePath); // replaces the old file in one step
+    } catch (err) {
+      await fs.rm(tempPath, { force: true }).catch(() => undefined);
+      throw err;
+    }
+  }
+
   async deleteFile(bookSlug: string, relativePath: string): Promise<void> {
     const filePath = resolveWithinBook(this.booksDir, bookSlug, relativePath);
     try {
@@ -1184,6 +1197,10 @@ export class FileSystemService implements IFileSystemService {
    * placing back matter before the copyright page.
    */
   private chapterSortKey(name: string): number {
+    // Older books: 00-copyright / 01-dedication are front-matter slots 0 and 1,
+    // so any 00-2-… page added later still sorts after the dedication.
+    if (/^00-copyright$/i.test(name)) return 0;
+    if (/^01-dedication$/i.test(name)) return 0.01;
     if (name.toLowerCase().startsWith('z')) {
       const n = parseInt(name.slice(1), 10);
       return 10000 + (isNaN(n) ? 0 : n);

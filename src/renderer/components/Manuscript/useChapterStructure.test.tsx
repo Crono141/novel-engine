@@ -23,6 +23,7 @@ describe('remapChapterPath', () => {
     expect(remapChapterPath('chapters/04-b/draft.md', renamed)).toBe('chapters/04-b/draft.md');
     expect(remapChapterPath('source/pitch.md', renamed)).toBe('source/pitch.md');
     expect(remapChapterPath(null, renamed)).toBeNull();
+    expect(remapChapterPath('chapters\\02-a\\notes.md', renamed)).toBe('chapters/03-a/notes.md');
   });
 });
 
@@ -172,6 +173,25 @@ describe('useChapterStructure', () => {
     bridge.chapters.recover.mockRejectedValue(new Error("Error invoking remote method 'chapters:recover': Error: Still locked."));
     await act(() => hook.current.recover());
     expect(hook.current.notice).toEqual({ text: 'Still locked.', tone: 'error', action: null });
+  });
+
+  it('aborts the change when the pre-change save fails, or when text was typed during it', async () => {
+    const bridge = installNovelEngineMock({ chapters: { reorder: vi.fn(async () => result()) } });
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const failing = renderHook(() =>
+      useChapterStructure('book', { onBeforeChange: async () => { throw new Error('EIO'); } }),
+    );
+    await act(() => failing.result.current.reorder('body', ['a']));
+    expect(bridge.chapters.reorder).not.toHaveBeenCalled();
+    expect(failing.result.current.notice?.text).toMatch(/couldn't be saved first, so the chapters weren't changed/);
+    expect(failing.result.current.pending).toBe(false);
+
+    const typedDuringSave = renderHook(() =>
+      useChapterStructure('book', { onBeforeChange: async () => undefined, hasUnsavedChanges: () => true }),
+    );
+    await act(() => typedDuringSave.result.current.reorder('body', ['a']));
+    expect(bridge.chapters.reorder).not.toHaveBeenCalled();
+    expect(typedDuringSave.result.current.notice?.text).toMatch(/You typed while your changes were being saved/);
   });
 });
 

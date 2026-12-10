@@ -312,3 +312,26 @@ describe('saves never recreate a chapter folder that moved away', () => {
   });
 });
 
+describe('a failed save before a chapter change', () => {
+  it('stops the change and keeps the unsaved text in the editor', async () => {
+    const book = makeBook({ '01-alpha': 'Alpha prose.', '02-beta': 'Beta prose.' });
+    const { bridge } = renderApp(<ManuscriptView />, { stores: [[useBookStore, { activeSlug: 'b' }]], bridge: book.bridge });
+    await screen.findByText('Alpha prose.');
+    await openRaw();
+    await waitFor(() => expect(rawBox()).toHaveValue('Alpha prose.'));
+    fireEvent.change(rawBox(), { target: { value: 'NEW WORDS' } });
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    book.bridge.files.write.mockRejectedValue(new Error('EIO'));
+
+    menu('Alpha', 'Rename');
+    const box = screen.getByRole('textbox', { name: 'New title for Alpha' });
+    fireEvent.change(box, { target: { value: 'First' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+
+    expect(await screen.findByText(/couldn't be saved first, so the chapters weren't changed/)).toBeInTheDocument();
+    expect(bridge.chapters.rename).not.toHaveBeenCalled();
+    expect(rawBox()).toHaveValue('NEW WORDS');
+    expect(rawBox()).not.toHaveAttribute('readonly');
+  });
+});
+

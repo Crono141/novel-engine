@@ -18,6 +18,7 @@ import {
   slugifyTitle,
   bodyNumberWidth,
   RESTRUCTURE_TEMP_PREFIX,
+  chapterNameFromTempFolder,
   type ChapterSection,
   type ParsedChapterFolder,
 } from '@domain/chapterLayout';
@@ -65,6 +66,8 @@ type RestructureJournal = {
   phase: 1 | 2;
   /** `at` is where the chapter folder currently is. */
   moves: { from: string; temp: string; to: string; at: 'from' | 'temp' | 'to' }[];
+  /** The change finished but the journal couldn't be deleted — nothing to recover. */
+  completed?: true;
 };
 
 export type ChapterStructureOptions = {
@@ -237,7 +240,11 @@ export class ChapterStructureService implements IChapterStructureService {
       const key = normalizeBookPath(archivedPath);
       const item = (await this.organizer.listArchive(bookSlug)).find((i) => i.archivedPath === key);
       if (!item) throw new Error("That chapter isn't in this book's archive.");
-      const originalFolder = item.originalPath.slice(CHAPTERS.length + 1);
+      const originalName = item.originalPath.slice(CHAPTERS.length + 1);
+      // A leftover temp folder archived by an earlier build: its name says which chapter it is.
+      const originalFolder = originalName.startsWith(RESTRUCTURE_TEMP_PREFIX)
+        ? (chapterNameFromTempFolder(originalName) ?? originalName)
+        : originalName;
       const parsed = parseChapterFolder(originalFolder);
       if (!isChapterFolderPath(item.originalPath) || !parsed) {
         throw new Error("That archived item isn't a chapter.");
@@ -498,8 +505,11 @@ export class ChapterStructureService implements IChapterStructureService {
       // with an on-disk journal so an interruption can always be undone.
       const moves = step.moves.filter((m) => m.from !== m.to);
       if (moves.length > 0) {
-        await this.moveChapters(bookSlug, moves);
-        journal.push(() => this.moveChapters(bookSlug, moves.map((m) => ({ from: m.to, to: m.from }))));
+        // The reverse is queued the moment all folders have their new names —
+        // before any bookkeeping that might still fail.
+        await this.moveChapters(bookSlug, moves, () =>
+          journal.push(() => this.moveChapters(bookSlug, moves.map((m) => ({ from: m.to, to: m.from })))),
+        );
       }
       for (const m of moves) done.renamed[m.from] = m.to;
 
@@ -562,7 +572,11 @@ export class ChapterStructureService implements IChapterStructureService {
    * restructure (or the next start) can finish putting things back, and the
    * error says where the chapter is.
    */
-  private async moveChapters(bookSlug: string, moves: { from: string; to: string }[]): Promise<void> {
+  private async moveChapters(
+    bookSlug: string,
+    moves: { from: string; to: string }[],
+    onCommitted?: () => void,
+  ): Promise<void> {
     const stamp = Date.now().toString(36);
     const journal: RestructureJournal = {
       version: 1,
@@ -599,7 +613,31 @@ export class ChapterStructureService implements IChapterStructureService {
       }
       throw err;
     }
-    await this.clearJournal(bookSlug);
+    // Every folder has its new name: the move has happened, whatever follows.
+    onCommitted?.();
+    await this.finishJournal(bookSlug, journal);
+  }
+
+  /**
+   * Remove the journal of a finished move. Best effort: a file briefly held
+   * by antivirus or sync must not turn a finished move into a failure, so if
+   * it can't be deleted it's marked completed (recovery then ignores it).
+   */
+  private async finishJournal(bookSlug: string, journal: RestructureJournal): Promise<void> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await this.clearJournal(bookSlug);
+        return;
+      } catch (err) {
+        console.error('[ChapterStructure] Could not remove the chapter-change journal yet:', err);
+        await new Promise((resolve) => setTimeout(resolve, 50 * (attempt + 1)));
+      }
+    }
+    try {
+      await this.writeJournal(bookSlug, { ...journal, completed: true });
+    } catch (err) {
+      console.error('[ChapterStructure] Could not mark the chapter-change journal completed:', err);
+    }
   }
 
   private async relocateChapter(bookSlug: string, from: string, to: string): Promise<void> {
@@ -622,7 +660,7 @@ export class ChapterStructureService implements IChapterStructureService {
       m.at = 'from';
       await this.writeJournal(bookSlug, journal);
     }
-    await this.clearJournal(bookSlug);
+    await this.finishJournal(bookSlug, journal);
   }
 
   private strandedMessage(journal: RestructureJournal): string {
@@ -642,14 +680,17 @@ export class ChapterStructureService implements IChapterStructureService {
    * done, in plain words.
    */
   async recover(bookSlug: string): Promise<string[]> {
-    return this.organizer.runExclusive(bookSlug, () => this.recoverUnlocked(bookSlug));
+    return this.organizer.runExclusive(bookSlug, () => {
+      this.assertNotBusy(bookSlug);
+      return this.recoverUnlocked(bookSlug);
+    });
   }
 
-  /** Recover every book (at startup). Failures are logged, not thrown. */
+  /** Recover every book (at startup, before any agent can be running). Failures are logged, not thrown. */
   async recoverAll(bookSlugs: string[]): Promise<void> {
     for (const slug of bookSlugs) {
       try {
-        const notes = await this.recover(slug);
+        const notes = await this.organizer.runExclusive(slug, () => this.recoverUnlocked(slug));
         if (notes.length > 0) console.log(`[ChapterStructure] Recovered "${slug}":`, notes.join(' '));
       } catch (err) {
         console.error(`[ChapterStructure] Recovery failed for "${slug}":`, err);
@@ -659,7 +700,22 @@ export class ChapterStructureService implements IChapterStructureService {
 
   private async recoverUnlocked(bookSlug: string): Promise<string[]> {
     const notes: string[] = [];
-    const journal = await this.readJournal(bookSlug);
+    let journal: RestructureJournal | null = null;
+    try {
+      journal = await this.readJournal(bookSlug);
+    } catch (err) {
+      // A half-written or damaged journal: set it aside and fall back to the
+      // folder names, which still say which chapter each one holds.
+      console.error('[ChapterStructure] Damaged chapter-change journal:', err);
+      const aside = `${RESTRUCTURE_JOURNAL_PATH.replace(/\.json$/, '')}.damaged-${Date.now()}.json`;
+      await this.fs.movePath(bookSlug, RESTRUCTURE_JOURNAL_PATH, aside);
+      notes.push(`The record of an interrupted chapter change was damaged (kept as ${aside}).`);
+      this.history.delete(bookSlug);
+    }
+    if (journal?.completed) {
+      await this.finishJournal(bookSlug, journal);
+      journal = null;
+    }
     if (journal) {
       // Find where each chapter really is — the app may have stopped between a move and its journal update.
       const present = new Set(await this.listChapterFolderNames(bookSlug));
@@ -677,12 +733,33 @@ export class ChapterStructureService implements IChapterStructureService {
       // Undo/redo history no longer matches what's on disk.
       this.history.delete(bookSlug);
     }
+    // Leftover temporary folders with no journal: the folder name says which
+    // chapter it is. Put it back under that name, or at the end of its
+    // section if the name is taken. Never archive it (it couldn't be restored
+    // as a chapter), and leave anything unrecognisable where it is.
     for (const name of await this.listChapterFolderNames(bookSlug)) {
       if (!name.startsWith(RESTRUCTURE_TEMP_PREFIX)) continue;
-      const archivedPath = await this.organizer.archiveUnchecked(bookSlug, `${CHAPTERS}/${name}`, true);
-      notes.push(`Moved a leftover folder (${name}) into the archive: ${archivedPath}.`);
+      const chapter = chapterNameFromTempFolder(name);
+      if (!chapter) {
+        notes.push(`Couldn't tell which chapter "chapters/${name}" holds, so it was left where it is — open it in the file manager to check.`);
+        continue;
+      }
+      const target = await this.freeChapterName(bookSlug, chapter);
+      await this.relocateChapter(bookSlug, name, target);
+      notes.push(`Put chapter "${target}" back from a leftover folder.`);
+      this.history.delete(bookSlug);
     }
     return notes;
+  }
+
+  /** `name` if no chapter folder has it, else a free slot at the end of its section. */
+  private async freeChapterName(bookSlug: string, name: string): Promise<string> {
+    const chapters = await this.listChapters(bookSlug);
+    if (!chapters.some((c) => c.folder === name)) return name;
+    const parsed = parseChapterFolder(name);
+    if (!parsed) return name; // unreachable: callers pass parsed names
+    const section: ChapterSection = parsed.fixed ? 'front' : parsed.section;
+    return this.nextFreeFolder(chapters, section, parsed.titleSlug, this.movable(chapters, section));
   }
 
   private async readJournal(bookSlug: string): Promise<RestructureJournal | null> {
@@ -705,7 +782,7 @@ export class ChapterStructureService implements IChapterStructureService {
   }
 
   private async writeJournal(bookSlug: string, journal: RestructureJournal): Promise<void> {
-    await this.fs.writeFile(bookSlug, RESTRUCTURE_JOURNAL_PATH, JSON.stringify(journal, null, 2));
+    await this.fs.writeFileAtomic(bookSlug, RESTRUCTURE_JOURNAL_PATH, JSON.stringify(journal, null, 2));
   }
 
   private async clearJournal(bookSlug: string): Promise<void> {

@@ -118,6 +118,37 @@ describe('rename retries', () => {
   });
 });
 
+describe('writeFileAtomic', () => {
+  it('replaces a file in one step and leaves no temp file behind', async () => {
+    await lib.service.writeFile('book', '_archive/j.json', 'old');
+    await lib.service.writeFileAtomic('book', '_archive/j.json', 'new');
+    expect(await lib.service.readFile('book', '_archive/j.json')).toBe('new');
+    expect((await lib.service.listDirectory('book', '_archive')).map((e) => e.name)).toEqual(['j.json']);
+  });
+
+  it('cleans up its temp file when the final rename fails', async () => {
+    const { FileSystemService } = await import('./FileSystemService');
+    const failing = new FileSystemService(lib.booksDir, lib.userDataDir, {
+      rename: async () => {
+        throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+      },
+    });
+    await expect(failing.writeFileAtomic('book', 'x/j.json', 'new')).rejects.toThrow('ENOSPC');
+    expect(await lib.service.listDirectory('book', 'x')).toEqual([]);
+  });
+});
+
+describe('older books: front matter order', () => {
+  it('sorts a 00-2-… page after 00-copyright and 01-dedication', async () => {
+    for (const dir of ['00-copyright', '01-dedication', '00-2-epigraph', '02-start']) {
+      await lib.service.writeFile('book', `chapters/${dir}/draft.md`, 'x');
+    }
+    expect((await lib.service.countWordsPerChapter('book')).map((c) => c.slug)).toEqual([
+      '00-copyright', '01-dedication', '00-2-epigraph', '02-start',
+    ]);
+  });
+});
+
 describe('copyPath', () => {
   it('copies files and folders recursively', async () => {
     await lib.service.writeFile('book', 'research/a.md', 'a');

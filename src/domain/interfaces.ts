@@ -205,6 +205,8 @@ export interface IFileSystemService {
   // File operations
   readFile(bookSlug: string, relativePath: string): Promise<string>;
   writeFile(bookSlug: string, relativePath: string, content: string): Promise<void>;
+  /** Write via a temporary file and a rename, so a crash never leaves a half-written file. */
+  writeFileAtomic(bookSlug: string, relativePath: string, content: string): Promise<void>;
   deleteFile(bookSlug: string, relativePath: string): Promise<void>;
   deletePath(bookSlug: string, relativePath: string): Promise<void>;
   renameFile(bookSlug: string, oldPath: string, newPath: string): Promise<void>;

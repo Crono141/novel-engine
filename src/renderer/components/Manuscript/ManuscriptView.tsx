@@ -370,7 +370,7 @@ export function ManuscriptView(): React.ReactElement {
     if (restructuringRef.current) {
       throw new Error('Chapters are being rearranged — try saving again in a moment.');
     }
-    const chapterFolder = /^chapters\/([^/]+)\//.exec(editorPath)?.[1];
+    const chapterFolder = /^chapters\/([^/]+)\//.exec(normalizeBookPath(editorPath))?.[1];
     if (chapterFolder && !(await window.novelEngine.files.exists(activeSlug, `chapters/${chapterFolder}`))) {
       throw new Error(`Chapter folder "${chapterFolder}" has moved, so this save was skipped rather than recreate it.`);
     }
@@ -441,6 +441,7 @@ export function ManuscriptView(): React.ReactElement {
       if (!editing || !api?.isDirty() || (isTrackedDraft && agentBusy)) return;
       await api.save();
     },
+    hasUnsavedChanges: () => editorApiRef.current?.isDirty() ?? false,
     onChanged: (renamed, focus) => {
       setSelectedSlug((prev) => {
         const next = focus ?? (prev && renamed[prev] ? renamed[prev] : prev);

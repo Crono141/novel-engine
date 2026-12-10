@@ -385,15 +385,51 @@ describe('interrupted moves (journal + recovery)', () => {
     expect(await folders()).not.toContain('04-arrival');
   });
 
-  it('archives a stray temporary folder that has no journal, and clears undo history after a recovery', async () => {
-    await service.rename('book', '02-the-map', 'Map');
-    await lib.service.makeDirectory('book', 'chapters/.restructure-z-9-0-07-lost');
-    await lib.service.writeFile('book', 'chapters/.restructure-z-9-0-07-lost/draft.md', 'lost words');
+  it('puts a leftover folder with no journal back under its chapter name (current format), keeping its history', async () => {
+    await lib.service.movePath('book', 'chapters/03-the-storm', 'chapters/.restructure-z-9-0-03-the-storm');
+    await versions.snapshotContent('book', 'chapters/.restructure-z-9-0-03-the-storm/draft.md', 'storm', 'agent');
     const notes = await service.recover('book');
-    expect(notes[0]).toMatch(/leftover folder \(\.restructure-z-9-0-07-lost\) into the archive/);
-    expect((await organizer.listArchive('book')).map((i) => i.originalPath)).toEqual(['chapters/.restructure-z-9-0-07-lost']);
-    // No journal was replayed, so undo history is kept.
-    expect((await service.undo('book'))?.label).toBe('Undid: Chapter renamed');
+    expect(notes).toEqual(['Put chapter "03-the-storm" back from a leftover folder.']);
+    expect(await folders()).toContain('03-the-storm');
+    expect(await versions.getVersionCount('book', 'chapters/03-the-storm/draft.md')).toBe(1);
+    expect(await organizer.listArchive('book')).toEqual([]);
+  });
+
+  it('understands the early "<stamp>-<n>-<to>" leftover format, and uses the end of the section when the name is taken', async () => {
+    // Early builds named the temp folder after where the chapter was going.
+    await lib.service.makeDirectory('book', 'chapters/.restructure-mxh4nixc-1-03-the-storm');
+    await lib.service.writeFile('book', 'chapters/.restructure-mxh4nixc-1-03-the-storm/draft.md', 'second storm');
+    await lib.service.makeDirectory('book', 'chapters/.restructure-mxh4nixc-2-z1-notes');
+    const notes = await service.recover('book');
+    expect(notes).toEqual([
+      'Put chapter "04-the-storm" back from a leftover folder.', // 03-the-storm already exists
+      'Put chapter "z1-notes" back from a leftover folder.',
+    ]);
+    expect(await draft('04-the-storm')).toBe('second storm');
+  });
+
+  it('leaves an unrecognisable leftover where it is and says so (never archives it)', async () => {
+    await lib.service.makeDirectory('book', 'chapters/.restructure-what-is-this');
+    const notes = await service.recover('book');
+    expect(notes[0]).toMatch(/Couldn't tell which chapter "chapters\/\.restructure-what-is-this" holds/);
+    expect(await folders()).toContain('.restructure-what-is-this');
+    expect(await organizer.listArchive('book')).toEqual([]);
+    // It doesn't block other changes.
+    expect((await service.rename('book', '02-the-map', 'Map')).label).toBe('Chapter renamed');
+  });
+
+  it('a chapter archived as a leftover by an earlier build can still be restored as a chapter', async () => {
+    await lib.service.movePath('book', 'chapters/03-the-storm', 'chapters/.restructure-mxh4nixc-1-03-the-storm');
+    const archived = await organizer.archiveUnchecked('book', 'chapters/.restructure-mxh4nixc-1-03-the-storm', true);
+    const result = await service.restoreArchived('book', archived);
+    expect(result.focus).toBe('03-the-storm');
+    expect(await folders()).toContain('03-the-storm');
+  });
+
+  it('refuses to run "Fix now" while an agent is working', async () => {
+    busy = true;
+    await expect(service.recover('book')).rejects.toThrow(/agent is working/);
+    busy = false;
   });
 
   it('undo after a journal recovery explains that the history was cleared', async () => {
@@ -406,16 +442,57 @@ describe('interrupted moves (journal + recovery)', () => {
     await expect(service.undo('book')).rejects.toThrow(/Undo history was cleared/);
   });
 
-  it('refuses a damaged journal', async () => {
+  it('a damaged (e.g. empty) journal is set aside and recovery falls back to the folder names', async () => {
+    await lib.service.movePath('book', 'chapters/01-arrival', 'chapters/.restructure-k-1-0-01-arrival');
+    await lib.service.writeFile('book', '_archive/.restructure-journal.json', '');
+    const notes = await service.recover('book');
+    expect(notes[0]).toMatch(/record of an interrupted chapter change was damaged \(kept as _archive\/\.restructure-journal\.damaged-\d+\.json\)/);
+    expect(notes[1]).toBe('Put chapter "01-arrival" back from a leftover folder.');
+    expect(await lib.service.fileExists('book', '_archive/.restructure-journal.json')).toBe(false);
+    // Unsafe names count as damage too, and changes keep working afterwards.
     await lib.service.writeFile('book', '_archive/.restructure-journal.json', '{"moves":[{"from":"../x","temp":"t","to":"y"}]}');
-    await expect(service.recover('book')).rejects.toThrow(/journal .* is damaged/);
-    await lib.service.writeFile('book', '_archive/.restructure-journal.json', 'nope');
-    await expect(service.recover('book')).rejects.toThrow(/damaged/);
+    expect((await service.rename('book', '02-the-map', 'Map')).label).toBe('Chapter renamed');
   });
 
-  it('recoverAll logs instead of throwing', async () => {
-    await lib.service.writeFile('book', '_archive/.restructure-journal.json', 'nope');
+  it('a journal marked completed is just cleared', async () => {
+    await lib.service.writeFile(
+      'book',
+      '_archive/.restructure-journal.json',
+      JSON.stringify({ version: 1, startedAt: 'x', phase: 2, completed: true, moves: [{ from: '09-gone', temp: '.restructure-a-1-0-09-gone', to: '10-gone', at: 'to' }] }),
+    );
+    expect(await service.recover('book')).toEqual([]);
+    expect(await lib.service.fileExists('book', '_archive/.restructure-journal.json')).toBe(false);
+  });
+
+  it('a journal that can\'t be deleted after a finished move doesn\'t turn it into a failure', async () => {
+    const deleteFile = lib.service.deleteFile.bind(lib.service);
+    vi.spyOn(lib.service, 'deleteFile').mockImplementation(async (slug, p) => {
+      if (p === '_archive/.restructure-journal.json') throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+      return deleteFile(slug, p);
+    });
+    const result = await service.reorder('book', 'body', ['02-the-map', '01-arrival', '03-the-storm']);
+    expect(result.label).toBe('Chapters reordered');
+    expect(revisionQueue.rewriteChapterReferences).toHaveBeenCalled();
+    const marker = JSON.parse(await lib.service.readFile('book', '_archive/.restructure-journal.json')) as { completed?: boolean };
+    expect(marker.completed).toBe(true);
+    vi.mocked(lib.service.deleteFile).mockRestore();
+    // The next change sees the completed marker and leaves the chapters alone.
+    await service.rename('book', '03-the-storm', 'Gale');
+    expect(await folders()).toEqual(['00-0-copyright', '00-1-dedication', '01-the-map', '02-arrival', '03-gale', 'z0-afterword']);
+  });
+
+  it('if a later step fails after the folders moved, the move is rolled back too', async () => {
+    vi.spyOn(lib.service, 'makeDirectory').mockRejectedValueOnce(new Error('EIO'));
+    await expect(service.insert('book', '01-arrival', 'after', 'New')).rejects.toThrow('EIO');
+    expect(await folders()).toEqual(['00-0-copyright', '00-1-dedication', '01-arrival', '02-the-map', '03-the-storm', 'z0-afterword']);
+  });
+
+  it('recoverAll logs instead of throwing, and ignores the busy check (startup)', async () => {
+    busy = true;
+    await lib.service.movePath('book', 'chapters/01-arrival', 'chapters/.restructure-k-1-0-01-arrival');
     await expect(service.recoverAll(['book', 'missing'])).resolves.toBeUndefined();
+    expect(await folders()).toContain('01-arrival');
+    busy = false;
   });
 });
 

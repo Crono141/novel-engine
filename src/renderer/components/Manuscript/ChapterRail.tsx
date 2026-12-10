@@ -636,19 +636,32 @@ export function ChapterRail({
                       key={f.name}
                       className="mx-1 mb-1 rounded-md border border-ne-sable/40 bg-ne-sable/10 px-2.5 py-2 text-[11px] text-ne-ink-dim"
                     >
-                      <div className="truncate font-ne-mono text-[10.5px] text-ne-ink" title={f.name}>
-                        {f.name}
+                      <div className="break-all font-ne-mono text-[10.5px] text-ne-ink" title={`chapters/${f.name}`}>
+                        chapters/{f.name}
                       </div>
                       <p className="mt-0.5">A chapter change was interrupted and left this folder behind. Nothing is lost.</p>
-                      <button
-                        type="button"
-                        onClick={() => void structure.recover()}
-                        disabled={locked}
-                        title={locked ? STRUCTURE_LOCKED_HINT : undefined}
-                        className="mt-1 font-semibold text-ne-brass hover:underline disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        Fix now
-                      </button>
+                      <div className="mt-1 flex gap-3">
+                        <button
+                          type="button"
+                          onClick={() => void structure.recover()}
+                          disabled={locked}
+                          title={locked ? STRUCTURE_LOCKED_HINT : undefined}
+                          className="font-semibold text-ne-brass hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          Fix now
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            window.novelEngine.files
+                              .showInFolder(activeSlug, `chapters/${f.name}`)
+                              .catch((err: unknown) => console.error('Show in file manager failed:', err));
+                          }}
+                          className="text-ne-ink-dim hover:text-ne-ink hover:underline"
+                        >
+                          Show in file manager
+                        </button>
+                      </div>
                     </div>
                   ))}
               </>

@@ -51,6 +51,7 @@ if (squirrelStartup) {
 // Linux: prefer X11 over native Wayland (GPU crashes on some drivers); the
 // AppImage cannot pass the flag itself, so it relaunches once with it.
 import { hasOzoneArg, x11RelaunchTarget, X11_SWITCH } from './linuxDisplay';
+import { runStartup } from './startup';
 const x11Relaunch = x11RelaunchTarget({
   platform: process.platform,
   env: process.env,
@@ -58,24 +59,8 @@ const x11Relaunch = x11RelaunchTarget({
   // --ozone-platform to app.commandLine before this code runs.
   hasOzoneSwitch: hasOzoneArg(process.argv),
 });
-/** Start the app unless this process is handing over to an X11 copy of itself. */
-let startApp = true;
 if (x11Relaunch) {
   console.log(`[startup] Wayland session: relaunching with ${X11_SWITCH} (pass --ozone-platform=wayland to use native Wayland)`);
-  // Not app.relaunch(): its relauncher helper runs from the AppImage's FUSE
-  // mount, which is torn down when this process exits, so the new copy never
-  // starts. Run the AppImage file again instead (it gets its own mount), and
-  // exit only once that process has started.
-  startApp = false;
-  const child = spawn(x11Relaunch, [...process.argv.slice(1), X11_SWITCH], { detached: true, stdio: 'ignore' });
-  child.once('spawn', () => {
-    child.unref();
-    app.exit(0);
-  });
-  child.once('error', (err) => {
-    console.error('[startup] Relaunch on X11 failed; continuing on Wayland:', err);
-    void app.whenReady().then(initializeApp);
-  });
 }
 
 // Infrastructure
@@ -864,7 +849,22 @@ async function initializeApp(): Promise<void> {
 
 // ── App Lifecycle ──────────────────────────────────────────────────
 
-if (startApp) void app.whenReady().then(initializeApp);
+runStartup({
+  app,
+  x11Relaunch,
+  // Not app.relaunch(): its relauncher helper runs from the AppImage's FUSE
+  // mount, which is torn down when this process exits, so the new copy never
+  // starts. Run the AppImage file again instead (it gets its own mount), and
+  // exit only once that process has started.
+  relaunch: (target) => spawn(target, [...process.argv.slice(1), X11_SWITCH], { detached: true, stdio: 'ignore' }),
+  initialize: initializeApp,
+  focusExisting: () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  },
+});
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {

@@ -24,6 +24,24 @@ export type ParsedChapterFolder = {
 /** Temporary folder-name prefix used while chapters are being renumbered. Never a chapter. */
 export const RESTRUCTURE_TEMP_PREFIX = '.restructure-';
 
+/**
+ * The chapter folder name a leftover `.restructure-…` folder stands for, or
+ * null if it can't be told. Two formats exist:
+ *   `.restructure-<stamp>-<n>-<i>-<from>` (current: the chapter's own name)
+ *   `.restructure-<stamp>-<n>-<to>`       (early builds: the name it was moving to)
+ * `<i>` never has a leading zero and chapter folders never start with "0-",
+ * so the two can't be confused.
+ */
+export function chapterNameFromTempFolder(name: string): string | null {
+  if (!name.startsWith(RESTRUCTURE_TEMP_PREFIX)) return null;
+  const rest = name.slice(RESTRUCTURE_TEMP_PREFIX.length);
+  const current = /^[0-9a-z]+-\d+-(?:0|[1-9]\d*)-(.+)$/.exec(rest);
+  if (current && parseChapterFolder(current[1])) return current[1];
+  const early = /^[0-9a-z]+-\d+-(.+)$/.exec(rest);
+  if (early && parseChapterFolder(early[1])) return early[1];
+  return null;
+}
+
 /** Front-matter slots 0 and 1 belong to the copyright page and the dedication. */
 export const FIRST_FREE_FRONT_MATTER_SLOT = 2;
 

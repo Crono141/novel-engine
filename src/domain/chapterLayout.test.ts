@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   bodyNumberWidth,
+  chapterNameFromTempFolder,
   formatChapterFolder,
   humanizeSlug,
   numberSection,
@@ -130,3 +131,17 @@ describe('renumberChapterHeading', () => {
     expect(replaceFirstHeading('Body', '# Chapter 5', '# Chapter 3')).toBeNull();
   });
 });
+
+describe('chapterNameFromTempFolder', () => {
+  it('reads both leftover formats and refuses anything else', () => {
+    expect(chapterNameFromTempFolder('.restructure-mxh5bola-2-1-02-the-return')).toBe('02-the-return');
+    expect(chapterNameFromTempFolder('.restructure-mxh5bola-1-0-00-2-epigraph')).toBe('00-2-epigraph');
+    expect(chapterNameFromTempFolder('.restructure-mxh4nixc-1-03-the-storm')).toBe('03-the-storm');
+    expect(chapterNameFromTempFolder('.restructure-mxh4nixc-1-00-2-epigraph')).toBe('00-2-epigraph');
+    expect(chapterNameFromTempFolder('.restructure-mxh4nixc-1-z0-afterword')).toBe('z0-afterword');
+    expect(chapterNameFromTempFolder('.restructure-mxh4nixc-1-10-tenth')).toBe('10-tenth');
+    expect(chapterNameFromTempFolder('.restructure-what')).toBeNull();
+    expect(chapterNameFromTempFolder('03-the-storm')).toBeNull();
+  });
+});
+
