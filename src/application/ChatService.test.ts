@@ -576,7 +576,7 @@ describe('story planning ("Plan the story")', () => {
 });
 
 describe('abort + recovery', () => {
-  it('abortStream saves the partial response, marks it aborted, and ends the session', async () => {
+  it('Stop ends the turn: the partial reply is saved once, marked stopped, with no error (#53)', async () => {
     const conversationId = await newConversation();
     let releaseProvider: (() => void) | undefined;
     h.provider.setImpl(async (params) => {
@@ -587,21 +587,44 @@ describe('abort + recovery', () => {
     });
 
     const pending = send(conversationId);
-    await vi.waitFor(() => {
-      expect(h.chat.getActiveStream()).not.toBeNull();
-    });
+    await vi.waitFor(() => expect(h.chat.getActiveStream()).not.toBeNull());
 
     h.chat.abortStream(conversationId);
-
     expect(h.provider.abortStream).toHaveBeenCalledWith(conversationId);
-    const assistant = h.db.getMessages(conversationId).find((m) => m.role === 'assistant');
-    expect(assistant?.content).toContain('partial prose');
-    expect(assistant?.content).toContain('[Aborted by user]');
+    releaseProvider?.(); // the provider stops without reporting how
+    await pending;
+
+    const replies = h.db.getMessages(conversationId).filter((m) => m.role === 'assistant');
+    expect(replies.map((m) => m.content)).toEqual(['partial prose\n\n*[Stopped by the writer]*']);
+    expect(events.some((e) => e.type === 'error')).toBe(false);
+    expect(events.at(-1)?.type).toBe('done');
     expect(h.db.getActiveStreamSessions()).toEqual([]);
     expect(h.chat.getActiveStream()).toBeNull();
+  });
 
-    releaseProvider?.();
+  it("Stop on a CLI: its exit after being stopped isn't shown as an error (#53)", async () => {
+    const conversationId = await newConversation();
+    let kill: (() => void) | undefined;
+    h.provider.setImpl(async (params) => {
+      await new Promise<void>((resolve) => {
+        kill = () => {
+          params.onEvent({ type: 'error', message: 'Claude CLI exited with code 143' });
+          resolve();
+        };
+      });
+      throw new Error('Claude CLI exited with code 143');
+    });
+
+    const pending = send(conversationId);
+    await vi.waitFor(() => expect(h.chat.getActiveStream()).not.toBeNull());
+    h.chat.abortStream(conversationId);
+    kill?.();
     await pending;
+
+    expect(events.some((e) => e.type === 'error')).toBe(false);
+    expect(h.db.getMessages(conversationId).filter((m) => m.role === 'assistant').map((m) => m.content)).toEqual([
+      '*[Stopped by the writer before a reply arrived.]*',
+    ]);
   });
 
   it('recoverOrphanedSessions marks stale sessions interrupted and caches them', async () => {

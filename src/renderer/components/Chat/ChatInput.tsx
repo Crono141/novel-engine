@@ -8,6 +8,12 @@ import { Tooltip } from '../common/Tooltip';
 type ChatInputProps = {
   onSend: (message: string) => void;
   disabled: boolean;
+  /**
+   * While a turn is running: Send becomes Stop, and Esc in the box stops it
+   * too (like Esc in Claude Code). The box stays usable to draft the next
+   * message; it can't be sent until the turn has ended.
+   */
+  onStop?: () => void;
   lockedAgentName?: string | null;
   /** The current agent for quick-action prompts. */
   agentName?: CreativeAgentName | null;
@@ -72,7 +78,7 @@ function ThinkingChip({
   );
 }
 
-export function ChatInput({ onSend, disabled, lockedAgentName, agentName, quickActions, placeholder, readOnly = false, thinkingBudget, defaultThinkingBudget, onThinkingBudgetChange, compact = false }: ChatInputProps): React.ReactElement {
+export function ChatInput({ onSend, disabled, onStop, lockedAgentName, agentName, quickActions, placeholder, readOnly = false, thinkingBudget, defaultThinkingBudget, onThinkingBudgetChange, compact = false }: ChatInputProps): React.ReactElement {
   const [value, setValue] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -87,12 +93,17 @@ export function ChatInput({ onSend, disabled, lockedAgentName, agentName, quickA
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      if (e.key === 'Escape' && onStop) {
+        e.preventDefault();
+        onStop();
+        return;
+      }
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         handleSend();
       }
     },
-    [handleSend]
+    [handleSend, onStop]
   );
 
   // When a quick action is selected, populate the textarea and focus it
@@ -181,19 +192,31 @@ export function ChatInput({ onSend, disabled, lockedAgentName, agentName, quickA
               ? `Message ${lockedAgentName}...`
               : 'Type a message...'
           }
-          disabled={disabled}
+          disabled={disabled && !onStop}
           rows={3}
           className="min-h-[72px] flex-1 resize-none rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-800 px-4 py-3 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:border-blue-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
         />
-        <Tooltip content="Send message (Enter)" placement="top">
-        <button
-          onClick={handleSend}
-          disabled={!canSend}
-          className="shrink-0 rounded-lg bg-blue-600 px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          Send
-        </button>
-        </Tooltip>
+        {onStop ? (
+          <Tooltip content="Stop the reply (Esc). What arrived so far is kept." placement="top">
+          <button
+            onClick={onStop}
+            className="flex shrink-0 items-center gap-2 rounded-lg border border-red-500/50 bg-red-500/10 px-5 py-3 text-sm font-medium text-red-400 transition-colors hover:bg-red-500/20"
+          >
+            <span className="inline-block h-2.5 w-2.5 rounded-[2px] bg-current" aria-hidden="true" />
+            Stop
+          </button>
+          </Tooltip>
+        ) : (
+          <Tooltip content="Send message (Enter)" placement="top">
+          <button
+            onClick={handleSend}
+            disabled={!canSend}
+            className="shrink-0 rounded-lg bg-blue-600 px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Send
+          </button>
+          </Tooltip>
+        )}
       </div>
     </div>
   );

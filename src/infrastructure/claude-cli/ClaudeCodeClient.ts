@@ -16,7 +16,7 @@ const execFileAsync = promisify(execFile);
 const CLI_NOT_FOUND_MESSAGE =
   'Claude Code CLI not found. Install it from https://docs.anthropic.com/en/docs/claude-code';
 
-/** Grace period (ms) between SIGTERM and SIGKILL on abort. */
+/** Grace period (ms) between SIGINT and SIGKILL on abort. */
 const ABORT_KILL_GRACE_MS = 2000;
 
 export class ClaudeCodeClient implements IClaudeClient, IModelProvider {
@@ -74,7 +74,7 @@ export class ClaudeCodeClient implements IClaudeClient, IModelProvider {
   /**
    * Immediately kill the CLI child process for the given conversation.
    *
-   * Sends SIGTERM first, then SIGKILL after a 2-second grace period if
+   * Sends SIGINT first (an interrupt), then SIGKILL after a 2-second grace period if
    * the process hasn't exited. No-op if no process is active.
    */
   abortStream(conversationId: string): void {
@@ -85,7 +85,7 @@ export class ClaudeCodeClient implements IClaudeClient, IModelProvider {
     this.activeProcesses.delete(conversationId);
 
     // Graceful termination first
-    child.kill('SIGTERM');
+    child.kill('SIGINT'); // an interrupt, like Ctrl+C — the CLI stops what it's doing
 
     // Force kill after grace period if still running
     const forceKillTimer = setTimeout(() => {

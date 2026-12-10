@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StreamEvent } from '@domain/types';
-import { StreamManager } from './StreamManager';
+import { STOPPED_BEFORE_REPLY, StreamManager } from './StreamManager';
 import { makeConversation, makeDb } from '../test/db';
 import { makeUsageRecorder } from '../test/fakes';
 
@@ -188,30 +188,65 @@ describe('file tracking', () => {
 });
 
 describe('cleanup paths', () => {
-  it('cleanupAbortedStream returns partial state once and removes the stream', () => {
-    const stream = start();
-    stream.onEvent({ type: 'textDelta', text: 'partial' });
-    stream.onEvent({ type: 'thinkingDelta', text: 'thought' });
-    stream.onEvent({ type: 'progressStage', stage: 'drafting' });
-
-    const aborted = manager.cleanupAbortedStream(conversationId);
-    expect(aborted).toMatchObject({
-      textBuffer: 'partial',
-      thinkingBuffer: 'thought',
-      sessionId: 'session-1',
-      progressStage: 'drafting',
-    });
-
-    expect(manager.getActiveStream()).toBeNull();
-    expect(manager.cleanupAbortedStream(conversationId)).toBeNull(); // already gone
-    expect(manager.cleanupAbortedStream('unknown')).toBeNull();
-  });
-
   it('cleanupErroredStream ends the session and clears the entry', () => {
     start();
     manager.cleanupErroredStream(conversationId, 'session-1');
 
     expect(manager.getActiveStream()).toBeNull();
     expect(db.getActiveStreamSessions()).toEqual([]);
+  });
+});
+
+describe('stopped by the writer (#53)', () => {
+  it('a provider that reports a normal finish after the stop: the partial reply is saved once, marked stopped', () => {
+    const onDone = vi.fn();
+    const stream = start({ onDone });
+    stream.onEvent({ type: 'textDelta', text: 'The stairs wound up' });
+    manager.markStopped(conversationId);
+    stream.onEvent({ type: 'textDelta', text: ' into the dark' });
+    stream.onEvent(doneEvent());
+    stream.onEvent(doneEvent()); // a straggler
+
+    const saved = db.getMessages(conversationId);
+    expect(saved).toHaveLength(1);
+    expect(saved[0].content).toBe('The stairs wound up into the dark\n\n*[Stopped by the writer]*');
+    expect(forwarded.filter((e) => e.type === 'done')).toHaveLength(1);
+    expect(onDone).not.toHaveBeenCalled(); // no post-turn processing of half a reply
+    expect(manager.getActiveStream()).toBeNull();
+    expect(usageRecords).toHaveLength(1);
+  });
+
+  it("a CLI killed by the stop exits like an error: it's a stop, not an error", () => {
+    const stream = start();
+    manager.markStopped(conversationId);
+    stream.onEvent({ type: 'error', message: 'Claude CLI exited with code 143' });
+
+    expect(forwarded.some((e) => e.type === 'error')).toBe(false);
+    expect(forwarded.at(-1)?.type).toBe('done');
+    expect(db.getMessages(conversationId)[0].content).toBe(STOPPED_BEFORE_REPLY);
+  });
+
+  it('a provider that never reports back: the turn is ended by finishStopped, once', () => {
+    const stream = start();
+    stream.onEvent({ type: 'textDelta', text: 'Partial.' });
+    manager.markStopped(conversationId);
+    manager.finishStopped(conversationId);
+    manager.finishStopped(conversationId);
+    stream.onEvent(doneEvent()); // late
+
+    expect(db.getMessages(conversationId).map((m) => m.content)).toEqual(['Partial.\n\n*[Stopped by the writer]*']);
+    expect(forwarded.filter((e) => e.type === 'done')).toHaveLength(1);
+  });
+
+  it('the next turn is not treated as stopped', () => {
+    start();
+    manager.markStopped(conversationId);
+    manager.finishStopped(conversationId);
+    expect(manager.wasStopped(conversationId)).toBe(true);
+    const next = start();
+    expect(manager.wasStopped(conversationId)).toBe(false);
+    next.onEvent({ type: 'textDelta', text: 'Full reply.' });
+    next.onEvent(doneEvent());
+    expect(db.getMessages(conversationId).at(-1)?.content).toBe('Full reply.');
   });
 });

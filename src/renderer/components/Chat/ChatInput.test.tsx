@@ -36,6 +36,25 @@ describe('ChatInput', () => {
     expect(textarea).toHaveValue('');
   });
 
+  it('while a turn runs: Stop replaces Send, Esc stops too, and the next message can be drafted but not sent (#53)', () => {
+    const onStop = vi.fn();
+    const { onSend } = renderInput({ disabled: true, onStop });
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    expect(onStop).toHaveBeenCalledTimes(1);
+
+    const textarea = screen.getByPlaceholderText('Type a message...');
+    expect(textarea).not.toBeDisabled();
+    fireEvent.change(textarea, { target: { value: 'Next, try it from her side.' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(textarea).toHaveValue('Next, try it from her side.');
+
+    fireEvent.keyDown(textarea, { key: 'Escape' });
+    expect(onStop).toHaveBeenCalledTimes(2);
+  });
+
   it('does not send on Shift+Enter (newline instead)', () => {
     const { onSend } = renderInput();
     const textarea = screen.getByPlaceholderText('Type a message...');

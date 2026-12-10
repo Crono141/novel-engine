@@ -72,6 +72,9 @@ import { resolveThinkingBudget } from './thinkingBudget';
  *
  * Depends entirely on injected interfaces — no concrete infrastructure imports.
  */
+/** How long a stopped provider gets to report back before the turn is ended anyway. */
+const STOP_FALLBACK_MS = 5_000;
+
 export class ChatService implements IChatService {
   private diagnosticsMap: Map<string, ContextDiagnostics> = new Map();
   private static readonly MAX_DIAGNOSTICS_ENTRIES = 20;
@@ -655,6 +658,9 @@ export class ChatService implements IChatService {
         onEvent: providerOnEvent,
       });
 
+      // Stopped, and the provider returned without reporting how it ended: end it now.
+      if (this.streamManager.wasStopped(conversationId)) this.streamManager.finishStopped(conversationId);
+
       // Await any pending async hooks (onDone/onError) to ensure post-stream
       // file extraction completes before we return. Without this, the file
       // write is fire-and-forget and can be interrupted by HMR or process exit.
@@ -662,6 +668,11 @@ export class ChatService implements IChatService {
 
       return { changedFiles: stream.getChangedFiles() };
     } catch (err) {
+      if (this.streamManager.wasStopped(conversationId)) {
+        // Stopped by the writer: the provider's exit is not an error.
+        this.streamManager.finishStopped(conversationId);
+        return { changedFiles: [] }; // changes made before the stop were reported as they happened
+      }
       this.streamManager.cleanupErroredStream(conversationId, sessionId);
       const errorMessage = err instanceof Error ? err.message : String(err);
       onEvent({ type: 'error', message: errorMessage });
@@ -766,28 +777,17 @@ export class ChatService implements IChatService {
    * marks the stream session as interrupted, and cleans up active stream state.
    * No-op if no active stream exists for the given conversationId.
    */
+  /**
+   * Stop the conversation's turn (the chat's Stop button, the Activity panel's
+   * Kill). The provider is stopped — the CLI process ended, a local request
+   * cancelled — and the turn then ends as a stop (see StreamManager): what
+   * arrived is saved once, marked "[Stopped by the writer]", and no error is shown.
+   */
   abortStream(conversationId: string): void {
-    // Kill the CLI child process
+    this.streamManager.markStopped(conversationId);
     this.providers.abortStream(conversationId);
-
-    // Clean up active stream state and save partial response
-    const aborted = this.streamManager.cleanupAbortedStream(conversationId);
-    if (aborted) {
-      // Save whatever was accumulated so far (if anything)
-      if (aborted.textBuffer || aborted.thinkingBuffer) {
-        this.db.saveMessage({
-          conversationId,
-          role: 'assistant',
-          content: aborted.textBuffer
-            ? aborted.textBuffer + '\n\n---\n*[Aborted by user]*'
-            : '*[Aborted by user — no response received]*',
-          thinking: aborted.thinkingBuffer,
-        });
-      }
-
-      // Mark the session as interrupted
-      this.db.endStreamSession(aborted.sessionId, aborted.progressStage, aborted.filesTouched);
-    }
+    // A provider that just stops without reporting back: end the turn anyway.
+    setTimeout(() => this.streamManager.finishStopped(conversationId), STOP_FALLBACK_MS);
   }
 
   /**

@@ -410,16 +410,16 @@ describe('process lifecycle', () => {
     expect(client.hasActiveProcessesForBook('my-book')).toBe(false);
   });
 
-  it('abortStream sends SIGTERM and is a no-op for unknown conversations', async () => {
+  it('abortStream sends SIGINT and is a no-op for unknown conversations', async () => {
     const promise = send();
     const child = await fake.waitForChild();
 
     client.abortStream('conv-1');
-    expect(child.killSignals).toEqual(['SIGTERM']);
+    expect(child.killSignals).toEqual(['SIGINT']);
     expect(client.hasActiveProcesses()).toBe(false);
 
     client.abortStream('conv-1'); // second abort: process already removed
-    expect(child.killSignals).toEqual(['SIGTERM']);
+    expect(child.killSignals).toEqual(['SIGINT']);
 
     child.exit(1);
     await expect(promise).rejects.toThrow();
