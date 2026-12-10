@@ -325,5 +325,23 @@ describe('ManuscriptView structural undo', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Undid: Chapter renamed');
     expect(screen.getByRole('button', { name: 'Redo' })).toBeInTheDocument();
   });
-});
 
+  it('selects a newly inserted chapter once the chapter list catches up', async () => {
+    const dirs: FileEntry[] = [...CHAPTER_DIRS];
+    const { bridge } = renderView({ currentView: 'manuscript' });
+    bridge.files.listDir.mockImplementation(async () => dirs);
+    bridge.chapters.insert.mockImplementation(async () => {
+      dirs.push({ name: '03-interlude', path: 'chapters/03-interlude', isDirectory: true });
+      return { label: 'Chapter inserted', renamed: {}, focus: '03-interlude', warnings: [], canUndo: true, canRedo: false };
+    });
+    await screen.findByText('Opening prose.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for The Burger' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Insert chapter after' }));
+    const input = screen.getByRole('textbox', { name: 'Chapter title' });
+    fireEvent.change(input, { target: { value: 'Interlude' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(await screen.findByText('No draft yet for Interlude.')).toBeInTheDocument();
+  });
+});

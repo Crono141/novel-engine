@@ -160,9 +160,20 @@ export function ManuscriptView(): React.ReactElement {
   // Preferring drafted chapters avoids repeatedly calling files:read on a
   // chapter dir whose draft.md doesn't exist yet (especially during auto-draft
   // runs that bump fileChangeStore.revision on every agent write).
+  /**
+   * A folder name a chapter change just selected (renamed or newly inserted)
+   * that the chapter list hasn't caught up with yet — don't "fix" the
+   * selection away from it in the meantime.
+   */
+  const awaitedSlugRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (chapters.length === 0) return;
-    if (selectedSlug !== null && chapters.some((c) => c.slug === selectedSlug)) return;
+    if (selectedSlug !== null && chapters.some((c) => c.slug === selectedSlug)) {
+      if (awaitedSlugRef.current === selectedSlug) awaitedSlugRef.current = null;
+      return;
+    }
+    if (selectedSlug !== null && selectedSlug === awaitedSlugRef.current) return;
     const draftedBody = chapters.find((c) => c.kind === 'body' && c.hasDraft);
     const firstBody = chapters.find((c) => c.kind === 'body');
     setSelectedSlug((draftedBody ?? firstBody ?? chapters[0]).slug);
@@ -362,7 +373,17 @@ export function ManuscriptView(): React.ReactElement {
       setEditorContent(markdown);
     },
     onChanged: (renamed, focus) => {
-      setSelectedSlug((prev) => focus ?? (prev && renamed[prev] ? renamed[prev] : prev));
+      setSelectedSlug((prev) => {
+        const next = focus ?? (prev && renamed[prev] ? renamed[prev] : prev);
+        if (next !== prev) {
+          awaitedSlugRef.current = next;
+          // Never wait forever (e.g. if the list refresh fails).
+          setTimeout(() => {
+            if (awaitedSlugRef.current === next) awaitedSlugRef.current = null;
+          }, 5000);
+        }
+        return next;
+      });
       setFileOverride((prev) => remapChapterPath(prev, renamed));
     },
   });
