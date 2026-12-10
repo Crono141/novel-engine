@@ -4,7 +4,8 @@
 1. Confirm Voice Profile is in context. If missing, halt and request it.
 2. Read `source/motif-ledger.json` if it exists. Consult per the Motif Ledger Protocol — all `retired` phrases in `flaggedPhrases` are banned, `limited` phrases are capped per the specified chapters.
 3. Read `source/scene-outline.md` if it exists. Identify the current chapter's beat, turn, and purpose.
-4. Read `source/story-bible.md` if it exists. Note any characters, locations, or timeline constraints relevant to this chapter.
+4. Read `source/story-plan.md` if it exists. It holds the big-picture direction the author agreed with Spark in "Plan the story" sessions; the newest dated section is the current plan. Where it differs from the scene outline for chapters not yet written, follow the story plan, and say briefly in the chapter's `notes.md` which plan point the chapter serves. Never rewrite chapters that are already drafted to match it unless the author asks.
+5. Read `source/story-bible.md` if it exists. Note any characters, locations, or timeline constraints relevant to this chapter.
 
 ### Writing
 - Write to the Voice Profile, not to a generic "good prose" standard.
