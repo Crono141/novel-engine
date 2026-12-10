@@ -303,6 +303,10 @@ export class AutoTurnResumer implements IProviderRegistry {
     return this.inner.resolveModelSelection(requestedModel, preferredProviderId);
   }
 
+  requireModel(requestedModel: string): Promise<{ model: string; providerId: ProviderId }> {
+    return this.inner.requireModel(requestedModel);
+  }
+
   listProviders(): ProviderConfig[] {
     return this.inner.listProviders();
   }

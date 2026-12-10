@@ -648,15 +648,14 @@ async function initializeApp(): Promise<void> {
   }
 
   providerRegistry.setDefaultProvider(appSettings.activeProviderId);
-  try {
+  // Never rewrite the writer's model choice here: a local server that's still
+  // starting (or has another model loaded) isn't a reason to switch them to a
+  // different model for good. Sending checks again and says so if it's missing.
+  {
     const resolved = providerRegistry.resolveModelSelection(appSettings.model, appSettings.activeProviderId);
-    if (resolved.didFallback || resolved.providerId !== appSettings.activeProviderId) {
-      await settings.update({ model: resolved.model, activeProviderId: resolved.providerId });
-      providerRegistry.setDefaultProvider(resolved.providerId);
-      console.warn(`[startup] Repaired stale model selection: ${resolved.requestedModel} -> ${resolved.model}`);
+    if (resolved.didFallback) {
+      console.warn(`[startup] Chosen model ${appSettings.model} isn't available yet — keeping the setting; sending will check again.`);
     }
-  } catch (err) {
-    console.error('[startup] Failed to reconcile model selection:', err);
   }
 
   const providers = new AutoTurnResumer(providerRegistry);

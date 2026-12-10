@@ -6,6 +6,7 @@ import type {
   IHotTakeService,
   IPitchRoomService,
   IChapterValidator,
+  IModelProvider,
   IProviderRegistry,
   IDatabaseService,
   IFileSystemService,
@@ -148,27 +149,27 @@ export class ChatService implements IChatService {
   }): Promise<{ changedFiles: string[] }> {
     const { agentName, message, conversationId, bookSlug, onEvent } = params;
 
-    // Step 1: Check provider availability
-    const available = await this.providers.getDefaultProvider().isAvailable();
-    if (!available) {
+    // Step 1–2: exactly the model the writer chose (never a silent
+    // substitute), and its provider must be up.
+    const appSettings = await this.settings.load();
+    let effectiveModel: string;
+    let chosenProvider: IModelProvider | null;
+    try {
+      const chosen = await this.providers.requireModel(appSettings.model);
+      effectiveModel = chosen.model;
+      chosenProvider = this.providers.getProvider(chosen.providerId);
+    } catch (err) {
+      onEvent({ type: 'error', message: err instanceof Error ? err.message : String(err) });
+      return { changedFiles: [] };
+    }
+    if (!chosenProvider || !(await chosenProvider.isAvailable())) {
       onEvent({
         type: 'error',
-        message: 'No model provider is available. Check your provider settings.',
+        message: `The provider for ${effectiveModel} isn't available right now, so nothing was sent. Check it's running (Settings → Providers), then send again.`,
       });
       return { changedFiles: [] };
     }
-
-    // Step 2: Load settings for model, maxTokens, thinking config
-    const appSettings = await this.settings.load();
-    const resolvedModel = this.providers.resolveModelSelection(appSettings.model, appSettings.activeProviderId);
-    const effectiveModel = resolvedModel.model;
     const effectiveAppSettings = { ...appSettings, model: effectiveModel };
-    if (resolvedModel.didFallback) {
-      onEvent({
-        type: 'warning',
-        message: `Selected model ${resolvedModel.requestedModel} is unavailable. Using ${effectiveModel} instead.`,
-      });
-    }
 
     // Step 2b: Check provider capabilities for pipeline conversations
     const activeProvider = this.providers.getProviderForModel(effectiveModel)

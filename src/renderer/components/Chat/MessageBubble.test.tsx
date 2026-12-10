@@ -37,6 +37,13 @@ describe('MessageBubble', () => {
     expect(screen.getByText('Denial → anger → acceptance, costs $5 and $10')).toBeInTheDocument();
   });
 
+  it('shows which model wrote a reply, when known', () => {
+    const { rerender } = render(<MessageBubble message={makeMessage({ role: 'assistant', content: 'Hi.', model: 'gemma4-12b' })} />);
+    expect(screen.getByText('gemma4-12b')).toHaveAttribute('title', 'The model that wrote this reply');
+    rerender(<MessageBubble message={makeMessage({ role: 'assistant', content: 'Older reply.' })} />);
+    expect(screen.queryByTitle('The model that wrote this reply')).toBeNull();
+  });
+
   it('shows a collapsed thinking block with a token estimate when the message has thinking', () => {
     // 400 chars / CHARS_PER_TOKEN (4) = 100 tokens
     const thinking = 'x'.repeat(400);

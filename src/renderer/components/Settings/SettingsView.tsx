@@ -125,8 +125,8 @@ function ModelSelectionSection(): React.ReactElement {
   }, [loadProviders]);
 
   const primaryModelExists = Boolean(settings?.model && models.some((model) => model.id === settings.model));
-  const primaryFallback = models[0] ?? null;
-  const primarySelected = primaryModelExists ? (settings?.model ?? '') : (primaryFallback?.id ?? '');
+  // Highlight only the model the writer chose — never a stand-in.
+  const primarySelected = settings?.model ?? '';
   const secondarySelected = settings?.secondaryModel || '';
 
   // Primary: change model + potentially switch active provider
@@ -256,9 +256,10 @@ function ModelSelectionSection(): React.ReactElement {
             Used for all agent sessions, chat, revision queue, and hot-take reads. Choosing a model also switches the active provider.
           </p>
         </div>
-        {!primaryModelExists && settings?.model && primaryFallback && (
+        {!primaryModelExists && settings?.model && (
           <HelpText>
-            Selected model is no longer available. Choose an available model below; Novel Engine will use {primaryFallback.label} until updated.
+            Your chosen model, <strong>{settings.model}</strong>, isn't available right now (for example, its server isn't running or has
+            another model loaded). Nothing will be sent until it is — start it, or choose another model below.
           </HelpText>
         )}
         <div className="space-y-4">

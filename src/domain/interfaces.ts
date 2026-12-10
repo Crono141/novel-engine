@@ -398,6 +398,12 @@ export interface IProviderRegistry {
 
   /** Resolve stale model/provider settings to an available model and provider. */
   resolveModelSelection(requestedModel: string, preferredProviderId?: ProviderId): ResolvedModelSelection;
+  /**
+   * The provider for exactly this model, refreshing local servers' model
+   * lists once if needed. Throws a plain-words error if it isn't available —
+   * never substitutes another model.
+   */
+  requireModel(requestedModel: string): Promise<{ model: string; providerId: ProviderId }>;
 
   /** List all registered provider configs. */
   listProviders(): ProviderConfig[];

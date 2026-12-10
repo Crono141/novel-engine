@@ -104,6 +104,14 @@ describe('conversations', () => {
 });
 
 describe('messages', () => {
+  it('keeps the model that wrote a reply (and none for messages without one)', () => {
+    const conv = makeConversation(db);
+    db.saveMessage({ conversationId: conv.id, role: 'user', content: 'Hi', thinking: '' });
+    const reply = db.saveMessage({ conversationId: conv.id, role: 'assistant', content: 'Hello', thinking: '', model: 'gemma4-31b-uncensored' });
+    expect(reply.model).toBe('gemma4-31b-uncensored');
+    expect(db.getMessages(conv.id).map((m) => m.model)).toEqual([undefined, 'gemma4-31b-uncensored']);
+  });
+
   it('saveMessage assigns a nanoid and round-trips role, content, and thinking', () => {
     const conv = makeConversation(db);
     const saved = makeMessage(db, conv.id, {
