@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChapterEditStatus } from '@domain/types';
-import type { ChapterSection } from '@domain/chapterLayout';
+import { parseChapterFolder, RESTRUCTURE_TEMP_PREFIX, type ChapterSection } from '@domain/chapterLayout';
 import { useFileChangeStore } from '../../stores/fileChangeStore';
 import { STRUCTURE_LOCKED_HINT } from '../../hooks/useAgentBusy';
 import { ActionMenu, useActionMenu, type ActionMenuItem } from '../common/ActionMenu';
@@ -38,22 +38,26 @@ function slugify(text: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
-function parseChapterName(folderName: string): { number: number; title: string; kind: ChapterKind } {
-  const zMatch = folderName.match(/^z(\d+)-(.+)$/i);
-  if (zMatch) {
-    return { number: parseInt(zMatch[1], 10), title: humanize(zMatch[2]), kind: 'backmatter' };
+/** Rail kind/title for a chapter folder, using the same rules as chapter restructuring; null if it isn't one. */
+function parseChapterName(folderName: string): { number: number; title: string; kind: ChapterKind } | null {
+  const parsed = parseChapterFolder(folderName);
+  if (!parsed) return null;
+  if (parsed.section === 'back') return { number: parsed.number, title: humanize(parsed.titleSlug), kind: 'backmatter' };
+  if (parsed.section === 'body') return { number: parsed.number, title: humanize(parsed.titleSlug), kind: 'body' };
+  if (parsed.fixed) {
+    return parsed.number === 0
+      ? { number: 0, title: 'Copyright', kind: 'copyright' }
+      : { number: 1, title: 'Dedication', kind: 'dedication' };
   }
-  const fmMatch = folderName.match(/^00-(\d+)-(.+)$/);
-  if (fmMatch) {
-    const subIndex = parseInt(fmMatch[1], 10);
-    if (subIndex === 0) return { number: 0, title: 'Copyright', kind: 'copyright' };
-    if (subIndex === 1) return { number: 1, title: 'Dedication', kind: 'dedication' };
-    return { number: subIndex, title: humanize(fmMatch[2]), kind: 'frontmatter' };
-  }
-  const match = folderName.match(/^(\d+)-(.+)$/);
-  if (!match) return { number: 0, title: folderName, kind: 'body' };
-  return { number: parseInt(match[1], 10), title: humanize(match[2]), kind: 'body' };
+  return { number: parsed.number, title: humanize(parsed.titleSlug), kind: 'frontmatter' };
 }
+
+/** A folder under chapters/ that isn't a chapter. */
+export type OddFolder = {
+  name: string;
+  /** A temporary folder left by an interrupted chapter change — needs fixing. */
+  leftover: boolean;
+};
 
 const KIND_ORDER: Record<ChapterKind, number> = {
   copyright: 0,
@@ -79,14 +83,16 @@ function isFixed(kind: ChapterKind): boolean {
  * Chapter inventory for the manuscript screen — same listDir + wordCount +
  * exists checks ChaptersPanel performs, refreshed on every file change.
  */
-export function useChapterList(activeSlug: string): { chapters: ChapterInfo[]; loading: boolean } {
+export function useChapterList(activeSlug: string): { chapters: ChapterInfo[]; oddFolders: OddFolder[]; loading: boolean } {
   const revision = useFileChangeStore((s) => s.revision);
   const [chapters, setChapters] = useState<ChapterInfo[]>([]);
+  const [oddFolders, setOddFolders] = useState<OddFolder[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (!activeSlug) {
       setChapters([]);
+      setOddFolders([]);
       setLoading(false);
       return;
     }
@@ -98,8 +104,14 @@ export function useChapterList(activeSlug: string): { chapters: ChapterInfo[]; l
         const entries = await window.novelEngine.files.listDir(activeSlug, 'chapters');
         if (cancelled) return;
 
-        // Dot-folders are temporary names used mid-restructure — never chapters.
-        const chapterDirs = entries.filter((e) => e.isDirectory && !e.name.startsWith('.'));
+        // Folders that aren't chapters are listed separately (never as movable rows):
+        // a .restructure-… leftover needs fixing; anything else is just shown.
+        const dirs = entries.filter((e) => e.isDirectory);
+        const chapterDirs = dirs.filter((e) => !e.name.startsWith('.') && parseChapterName(e.name) !== null);
+        const odd = dirs
+          .filter((e) => !chapterDirs.includes(e) && (!e.name.startsWith('.') || e.name.startsWith(RESTRUCTURE_TEMP_PREFIX)))
+          .map((e) => ({ name: e.name, leftover: e.name.startsWith(RESTRUCTURE_TEMP_PREFIX) }));
+        if (!cancelled) setOddFolders(odd);
         if (chapterDirs.length === 0) {
           if (!cancelled) {
             setChapters([]);
@@ -123,7 +135,7 @@ export function useChapterList(activeSlug: string): { chapters: ChapterInfo[]; l
 
         const infos = await Promise.all(
           chapterDirs.map(async (dir) => {
-            const { number, title, kind } = parseChapterName(dir.name);
+            const { number, title, kind } = parseChapterName(dir.name) ?? { number: 0, title: dir.name, kind: 'body' as const };
             let hasDraft = false;
             let hasNotes = false;
             try {
@@ -148,6 +160,7 @@ export function useChapterList(activeSlug: string): { chapters: ChapterInfo[]; l
       } catch {
         if (!cancelled) {
           setChapters([]);
+          setOddFolders([]);
           setLoading(false);
         }
       }
@@ -158,7 +171,7 @@ export function useChapterList(activeSlug: string): { chapters: ChapterInfo[]; l
     };
   }, [activeSlug, revision]);
 
-  return { chapters, loading };
+  return { chapters, oddFolders, loading };
 }
 
 // ── Rail ──────────────────────────────────────────────────────────────────────
@@ -174,6 +187,8 @@ type ChapterRailProps = {
   isDeepDiving: boolean;
   /** Restructuring (reorder, rename, insert, move, archive, undo) — see useChapterStructure. */
   structure: ChapterStructureApi;
+  /** Folders under chapters/ that aren't chapters (shown apart, never movable). */
+  oddFolders?: OddFolder[];
 };
 
 type DropTarget = { slug: string; position: 'before' | 'after' };
@@ -362,6 +377,7 @@ export function ChapterRail({
   onDeepDive,
   isDeepDiving,
   structure,
+  oddFolders = [],
 }: ChapterRailProps): React.ReactElement {
   const notifyChange = useFileChangeStore((s) => s.notifyChange);
 
@@ -610,6 +626,45 @@ export function ChapterRail({
             )}
             {sectionHeader('BACK MATTER')}
             {backMatter.map(renderRow)}
+            {oddFolders.some((f) => f.leftover) && (
+              <>
+                {sectionHeader('NEEDS ATTENTION')}
+                {oddFolders
+                  .filter((f) => f.leftover)
+                  .map((f) => (
+                    <div
+                      key={f.name}
+                      className="mx-1 mb-1 rounded-md border border-ne-sable/40 bg-ne-sable/10 px-2.5 py-2 text-[11px] text-ne-ink-dim"
+                    >
+                      <div className="truncate font-ne-mono text-[10.5px] text-ne-ink" title={f.name}>
+                        {f.name}
+                      </div>
+                      <p className="mt-0.5">A chapter change was interrupted and left this folder behind. Nothing is lost.</p>
+                      <button
+                        type="button"
+                        onClick={() => void structure.recover()}
+                        disabled={locked}
+                        title={locked ? STRUCTURE_LOCKED_HINT : undefined}
+                        className="mt-1 font-semibold text-ne-brass hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Fix now
+                      </button>
+                    </div>
+                  ))}
+              </>
+            )}
+            {oddFolders.some((f) => !f.leftover) && (
+              <>
+                {sectionHeader('OTHER FOLDERS')}
+                {oddFolders
+                  .filter((f) => !f.leftover)
+                  .map((f) => (
+                    <div key={f.name} className="truncate px-2.5 py-1 text-[11px] text-ne-ink-faint" title="Not a chapter — its name doesn't start with a chapter number">
+                      {f.name}
+                    </div>
+                  ))}
+              </>
+            )}
             {addingBackMatter ? (
               <div className="mt-1 flex items-center gap-1.5 rounded-md border border-ne-line bg-ne-bg1 px-2 py-1.5">
                 <input
@@ -663,7 +718,9 @@ export function ChapterRail({
             <button
               type="button"
               onClick={() => void (structure.notice?.action === 'redo' ? structure.redo() : structure.undo())}
-              className="shrink-0 font-semibold text-ne-brass hover:underline"
+              disabled={locked}
+              title={locked ? STRUCTURE_LOCKED_HINT : undefined}
+              className="shrink-0 font-semibold text-ne-brass hover:underline disabled:cursor-not-allowed disabled:opacity-50"
             >
               {structure.notice.action === 'redo' ? 'Redo' : 'Undo'}
             </button>

@@ -84,9 +84,11 @@ describe('reorder', () => {
     expect(await draft('03-the-map')).toMatch(/^## Chapter 3\n/);
     expect(await lib.service.readFile('book', 'chapters/03-the-map/notes.md')).toBe('Map notes.');
 
-    // History followed the folder (agent baseline + the heading edit as a user version).
+    // History followed the folder. The heading renumber is an app edit: the agent
+    // baseline moves with it, so the chapter isn't flagged as author-edited.
     const history = await versions.getHistory('book', 'chapters/01-the-storm/draft.md');
-    expect(history.map((v) => v.source)).toEqual(['user', 'agent']);
+    expect(history.map((v) => v.source)).toEqual(['agent', 'agent']);
+    expect(await versions.getUserEditsSinceAgentBaseline('book', 'chapters/01-the-storm/draft.md')).toBeNull();
     expect(await versions.getVersionCount('book', 'chapters/03-the-storm/draft.md')).toBe(0);
 
     expect(revisionQueue.rewriteChapterReferences).toHaveBeenCalledWith('book', result.renamed);
@@ -305,3 +307,144 @@ describe('safety', () => {
     await expect(service.rename('book', '01-arrival', 'X')).rejects.toThrow(/no longer exists/);
   });
 });
+
+describe('heading renumbers keep real author edits visible', () => {
+  it('still reports the author\'s own edits, but not the app\'s heading change', async () => {
+    const original = await draft('03-the-storm');
+    await versions.snapshotContent('book', 'chapters/03-the-storm/draft.md', original, 'agent');
+    await lib.service.writeFile('book', 'chapters/03-the-storm/draft.md', `${original}\nThe author added this.`);
+    await versions.snapshotContent('book', 'chapters/03-the-storm/draft.md', `${original}\nThe author added this.`, 'user');
+
+    await service.reorder('book', 'body', ['03-the-storm', '01-arrival', '02-the-map']);
+
+    const diff = await versions.getUserEditsSinceAgentBaseline('book', 'chapters/01-the-storm/draft.md');
+    const changed = diff?.hunks.flatMap((h) => h.lines.filter((l) => l.type !== 'context').map((l) => l.content));
+    expect(changed).toContain('The author added this.');
+    expect(changed?.some((l) => /CHAPTER/.test(l))).toBe(false); // the renumbered heading isn't an author edit
+  });
+});
+
+describe('interrupted moves (journal + recovery)', () => {
+  const lockedFolder = () => {
+    throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+  };
+
+  it('says where a chapter is when it can\'t be put back, and recovers it later with its history', async () => {
+    await versions.snapshotContent('book', 'chapters/01-arrival/draft.md', await draft('01-arrival'), 'agent');
+    const stuck = new ChapterStructureService(
+      lib.service, versions, organizer,
+      revisionQueue as unknown as IRevisionQueueService, motifLedger as unknown as IMotifLedgerService,
+      { injectFault: lockedFolder },
+    );
+    const err = await stuck.reorder('book', 'body', ['02-the-map', '01-arrival', '03-the-storm']).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toMatch(/"01-arrival" is in chapters\/\.restructure-/);
+    expect((err as Error).message).toMatch(/Nothing is lost/);
+    const stranded = (await folders()).filter((f) => f.startsWith('.restructure-'));
+    expect(stranded).toHaveLength(2);
+    expect(await lib.service.fileExists('book', '_archive/.restructure-journal.json')).toBe(true);
+
+    // Recovery (startup, "Fix now", or the next change) puts everything back.
+    const notes = await service.recover('book');
+    expect(notes[0]).toMatch(/Put back 2 chapter folder/);
+    expect(await folders()).toEqual([
+      '00-0-copyright', '00-1-dedication', '01-arrival', '02-the-map', '03-the-storm', 'z0-afterword',
+    ]);
+    expect(await versions.getVersionCount('book', 'chapters/01-arrival/draft.md')).toBe(1);
+    expect(await lib.service.fileExists('book', '_archive/.restructure-journal.json')).toBe(false);
+    expect(await service.recover('book')).toEqual([]);
+  });
+
+  it('recovers after a crash between a move and its journal update', async () => {
+    await lib.service.movePath('book', 'chapters/01-arrival', 'chapters/.restructure-x-1-0-02-arrival');
+    await lib.service.writeFile(
+      'book',
+      '_archive/.restructure-journal.json',
+      JSON.stringify({
+        version: 1, startedAt: 'x', phase: 1,
+        moves: [{ from: '01-arrival', temp: '.restructure-x-1-0-02-arrival', to: '02-arrival', at: 'from' }],
+      }),
+    );
+    await service.rename('book', '03-the-storm', 'The Gale'); // recovery runs first
+    expect(await folders()).toContain('01-arrival');
+    expect(await folders()).toContain('03-the-gale');
+  });
+
+  it('finishes putting back moves that had reached their new names', async () => {
+    await lib.service.movePath('book', 'chapters/01-arrival', 'chapters/04-arrival');
+    await lib.service.writeFile(
+      'book',
+      '_archive/.restructure-journal.json',
+      JSON.stringify({
+        version: 1, startedAt: 'x', phase: 2,
+        moves: [{ from: '01-arrival', temp: '.restructure-y-1-0-04-arrival', to: '04-arrival', at: 'to' }],
+      }),
+    );
+    await service.recover('book');
+    expect(await folders()).toContain('01-arrival');
+    expect(await folders()).not.toContain('04-arrival');
+  });
+
+  it('archives a stray temporary folder that has no journal, and clears undo history after a recovery', async () => {
+    await service.rename('book', '02-the-map', 'Map');
+    await lib.service.makeDirectory('book', 'chapters/.restructure-z-9-0-07-lost');
+    await lib.service.writeFile('book', 'chapters/.restructure-z-9-0-07-lost/draft.md', 'lost words');
+    const notes = await service.recover('book');
+    expect(notes[0]).toMatch(/leftover folder \(\.restructure-z-9-0-07-lost\) into the archive/);
+    expect((await organizer.listArchive('book')).map((i) => i.originalPath)).toEqual(['chapters/.restructure-z-9-0-07-lost']);
+    // No journal was replayed, so undo history is kept.
+    expect((await service.undo('book'))?.label).toBe('Undid: Chapter renamed');
+  });
+
+  it('undo after a journal recovery explains that the history was cleared', async () => {
+    await service.rename('book', '02-the-map', 'Map');
+    await lib.service.writeFile(
+      'book',
+      '_archive/.restructure-journal.json',
+      JSON.stringify({ version: 1, startedAt: 'x', phase: 1, moves: [] }),
+    );
+    await expect(service.undo('book')).rejects.toThrow(/Undo history was cleared/);
+  });
+
+  it('refuses a damaged journal', async () => {
+    await lib.service.writeFile('book', '_archive/.restructure-journal.json', '{"moves":[{"from":"../x","temp":"t","to":"y"}]}');
+    await expect(service.recover('book')).rejects.toThrow(/journal .* is damaged/);
+    await lib.service.writeFile('book', '_archive/.restructure-journal.json', 'nope');
+    await expect(service.recover('book')).rejects.toThrow(/damaged/);
+  });
+
+  it('recoverAll logs instead of throwing', async () => {
+    await lib.service.writeFile('book', '_archive/.restructure-journal.json', 'nope');
+    await expect(service.recoverAll(['book', 'missing'])).resolves.toBeUndefined();
+  });
+});
+
+describe('archived chapter files follow their chapter', () => {
+  it('restores a file archived from a chapter into the chapter\'s new folder', async () => {
+    const archived = await organizer.archive('book', 'chapters/02-the-map/notes.md');
+    await service.reorder('book', 'body', ['02-the-map', '01-arrival', '03-the-storm']);
+    expect(await organizer.restore('book', archived)).toBe('chapters/01-the-map/notes.md');
+    expect(await folders()).not.toContain('02-the-map');
+  });
+});
+
+describe('older books', () => {
+  it('treats 00-copyright / 01-dedication as fixed front matter and keeps story chapters starting at 02', async () => {
+    const legacyLib = await makeLibrary(await makeTempDir());
+    await seedBook(legacyLib, 'old', {
+      chapters: { '00-copyright': '# Copyright', '01-dedication': '# Dedication', '02-start': '# Chapter One', '03-end': '# Chapter Two' },
+    });
+    const legacyVersions = new VersionService(db, legacyLib.service);
+    const legacyOrganizer = new FileOrganizerService(legacyLib.service, legacyVersions, () => false);
+    const legacy = new ChapterStructureService(
+      legacyLib.service, legacyVersions, legacyOrganizer,
+      revisionQueue as unknown as IRevisionQueueService, motifLedger as unknown as IMotifLedgerService,
+    );
+    await legacy.reorder('old', 'body', ['03-end', '02-start']);
+    const names = (await legacyLib.service.listDirectory('old', 'chapters')).map((e) => e.name).sort();
+    expect(names).toEqual(['00-copyright', '01-dedication', '02-end', '03-start']);
+    expect(await legacyLib.service.readFile('old', 'chapters/02-end/draft.md')).toBe('# Chapter One');
+    await expect(legacy.rename('old', '01-dedication', 'For You')).rejects.toThrow(/dedication keeps/);
+  });
+});
+

@@ -783,6 +783,19 @@ export interface IVersionService {
   /** Permanently drop history for a file or folder (and everything inside it). */
   deleteHistory(bookSlug: string, filePath: string): Promise<number>;
 
+  /**
+   * Record a change the app made on the author's behalf (e.g. renumbering a
+   * "Chapter N" heading). The latest agent baseline gets the same change
+   * (`changeBaseline` returns the edited baseline, or null to leave it), so
+   * the app's edit is neither shown as an author edit nor reported to agents.
+   */
+  recordAppEdit(
+    bookSlug: string,
+    filePath: string,
+    newContent: string,
+    changeBaseline: (baselineContent: string) => string | null,
+  ): Promise<void>;
+
   /** Pending user-edit status for every body-chapter draft in the book. */
   getChapterEditStatuses(bookSlug: string): Promise<ChapterEditStatus[]>;
 
@@ -981,6 +994,11 @@ export interface IFileOrganizerService {
   relocate(bookSlug: string, from: string, to: string): Promise<void>;
   /** Archive without Explorer policy checks or the queue (caller holds runExclusive). */
   archiveUnchecked(bookSlug: string, path: string, isDirectory: boolean): Promise<string>;
+  /**
+   * Chapter folders were renamed: archived files that came from inside them
+   * now go back into the renamed folder (old folder name → new).
+   */
+  remapArchivedOrigins(bookSlug: string, folderRenames: Record<string, string>): Promise<void>;
   /** Restore without the queue; `target` overrides where it goes (caller holds runExclusive). */
   restoreUnchecked(bookSlug: string, archivedPath: string, target?: string): Promise<string>;
 }
@@ -1015,6 +1033,11 @@ export interface IChapterStructureService {
   archive(bookSlug: string, folder: string): Promise<ChapterStructureResult>;
   /** Restore an archived chapter into a free slot at the end of its section. */
   restoreArchived(bookSlug: string, archivedPath: string): Promise<ChapterStructureResult>;
+  /**
+   * Finish an interrupted restructure (put journaled chapter folders back,
+   * archive stray temporary folders). Returns what was done, in plain words.
+   */
+  recover(bookSlug: string): Promise<string[]>;
   /** Undo the last structural change for the book; null when there's nothing to undo. */
   undo(bookSlug: string): Promise<ChapterStructureResult | null>;
   redo(bookSlug: string): Promise<ChapterStructureResult | null>;

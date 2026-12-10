@@ -88,6 +88,9 @@ const api = {
 
   // Books
   books: {
+    /** Tell main an auto-draft run started/stopped (keeps chapter restructuring blocked). */
+    setAutoDraftActive: (bookSlug: string, running: boolean): Promise<void> =>
+      ipcRenderer.invoke('books:setAutoDraftActive', bookSlug, running),
     list: (): Promise<BookSummary[]> => ipcRenderer.invoke('books:list'),
     getActiveSlug: (): Promise<string> => ipcRenderer.invoke('books:getActiveSlug'),
     setActive: (slug: string): Promise<void> => ipcRenderer.invoke('books:setActive', slug),
@@ -162,8 +165,6 @@ const api = {
       ipcRenderer.invoke('files:exists', bookSlug, path),
     listDir: (bookSlug: string, path?: string): Promise<FileEntry[]> =>
       ipcRenderer.invoke('files:listDir', bookSlug, path),
-    delete: (bookSlug: string, relativePath: string): Promise<void> =>
-      ipcRenderer.invoke('files:delete', bookSlug, relativePath),
     rename: (bookSlug: string, relativePath: string, newName: string): Promise<string> =>
       ipcRenderer.invoke('files:rename', bookSlug, relativePath, newName),
     move: (bookSlug: string, relativePath: string, destFolder: string): Promise<string> =>
@@ -201,6 +202,9 @@ const api = {
       ipcRenderer.invoke('chapters:archive', bookSlug, folder),
     restore: (bookSlug: string, archivedPath: string): Promise<ChapterStructureResult> =>
       ipcRenderer.invoke('chapters:restore', bookSlug, archivedPath),
+    /** Finish an interrupted chapter change; returns what was done. */
+    recover: (bookSlug: string): Promise<string[]> =>
+      ipcRenderer.invoke('chapters:recover', bookSlug),
     undo: (bookSlug: string): Promise<ChapterStructureResult | null> =>
       ipcRenderer.invoke('chapters:undo', bookSlug),
     redo: (bookSlug: string): Promise<ChapterStructureResult | null> =>

@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { structuredPatch } from 'diff';
 import type { IDatabaseService, IFileSystemService, IVersionService } from '@domain/interfaces';
-import { ARCHIVE_INDEX_PATH } from '@domain/bookPaths';
 import type {
   ChapterEditStatus,
   DiffHunk,
@@ -254,6 +253,31 @@ export class VersionService implements IVersionService {
     });
   }
 
+  async recordAppEdit(
+    bookSlug: string,
+    filePath: string,
+    newContent: string,
+    changeBaseline: (baselineContent: string) => string | null,
+  ): Promise<void> {
+    const baseline = this.db.getLatestFileVersionBySource(bookSlug, filePath, 'agent');
+    if (baseline) {
+      const shifted = changeBaseline(baseline.content);
+      if (shifted !== null && shifted !== baseline.content) {
+        this.db.insertFileVersion({
+          bookSlug,
+          filePath,
+          content: shifted,
+          contentHash: this.hashContent(shifted),
+          byteSize: Buffer.byteLength(shifted, 'utf-8'),
+          source: 'agent',
+        });
+      }
+    }
+    // Dedups against the shifted baseline when the author hadn't edited the file;
+    // otherwise records the file as it now is (still carrying their edits).
+    await this.snapshotContent(bookSlug, filePath, newContent, 'user');
+  }
+
   async getChapterEditStatuses(bookSlug: string): Promise<ChapterEditStatus[]> {
     let entries;
     try {
@@ -352,7 +376,8 @@ export class VersionService implements IVersionService {
   // ── Private Helpers ───────────────────────────────────────────────
 
   private isVersionable(filePath: string): boolean {
-    if (filePath.replace(/\\/g, '/').endsWith(ARCHIVE_INDEX_PATH)) return false; // app bookkeeping, not writing
+    // App bookkeeping in the archive folder (index, restructure journal) isn't writing.
+    if (/(^|\/)_archive\/\.[^/]+$/.test(filePath.replace(/\\/g, '/'))) return false;
     const ext = filePath.slice(filePath.lastIndexOf('.'));
     return VERSIONABLE_EXTENSIONS.has(ext.toLowerCase());
   }

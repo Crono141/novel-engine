@@ -115,6 +115,7 @@ import { SeriesImportService } from '@app/SeriesImportService';
 import { FindReplaceService } from '@app/FindReplaceService';
 import { FileOrganizerService } from '@app/FileOrganizerService';
 import { ChapterStructureService } from '@app/ChapterStructureService';
+import { BookActivityRegistry } from '@app/BookActivityRegistry';
 import { DashboardService } from '@app/DashboardService';
 import { StatisticsService } from '@app/StatisticsService';
 import { QueryService } from '@app/QueryService';
@@ -139,6 +140,8 @@ let db: DatabaseService;
 let bookWatcher: BookWatcher | null = null;
 let booksDirWatcher: BooksDirWatcher | null = null;
 let mainWindow: BrowserWindow | null = null;
+/** Renderer-reported activity (auto-draft) that keeps a book busy; cleared when the renderer reloads. */
+let bookActivity: BookActivityRegistry | null = null;
 
 // Variable captured by the protocol handler (assigned during initializeApp)
 let booksDir: string;
@@ -419,6 +422,8 @@ function createWindow(): void {
   const blockNav = (e: Electron.Event, url: string): void => {
     if (!isTrustedAppUrl(url)) e.preventDefault();
   };
+  // A reloaded renderer forgets its auto-draft runs — so does main.
+  mainWindow.webContents.on('did-start-loading', () => bookActivity?.clear());
   mainWindow.webContents.on('will-navigate', blockNav);
   mainWindow.webContents.on('will-redirect', blockNav);
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -722,10 +727,27 @@ async function initializeApp(): Promise<void> {
   const queryService = new QueryService(fs, chat);
   // A book is "busy" while an agent streams into it or its revision queue runs —
   // the Explorer and chapter list refuse to restructure it then.
+  const activity = new BookActivityRegistry();
+  bookActivity = activity;
   const isBookBusy = (bookSlug: string): boolean =>
-    chat.getActiveStreamForBook(bookSlug) !== null || revisionQueue.getQueueStatus(bookSlug).isRunning;
+    streamManager.isBookBusy(bookSlug) ||
+    revisionQueue.getQueueStatus(bookSlug).isRunning ||
+    activity.isBusy(bookSlug);
   const fileOrganizer = new FileOrganizerService(fs, version, isBookBusy);
-  const chapterStructure = new ChapterStructureService(fs, version, fileOrganizer, revisionQueue, motifLedger);
+  // NOVEL_ENGINE_TEST_FAULTS=restructure-stuck simulates a locked chapter folder
+  // (phase-2 moves and in-process rollback fail) — for testing recovery only.
+  const restructureFaults = (process.env.NOVEL_ENGINE_TEST_FAULTS ?? '').split(',').includes('restructure-stuck');
+  const chapterStructure = new ChapterStructureService(fs, version, fileOrganizer, revisionQueue, motifLedger, {
+    injectFault: restructureFaults
+      ? () => {
+          throw Object.assign(new Error('EPERM: operation not permitted (test fault)'), { code: 'EPERM' });
+        }
+      : undefined,
+  });
+  // Finish any chapter restructure a crash or locked folder interrupted.
+  fs.listBooks()
+    .then((books) => chapterStructure.recoverAll(books.map((b) => b.slug)))
+    .catch((err: unknown) => console.error('[startup] Chapter recovery failed:', err));
   const notifications = new NotificationManager(settings);
 
   // 4b. Recover orphaned stream sessions and prune old event data
@@ -824,7 +846,7 @@ async function initializeApp(): Promise<void> {
 
   // 8. Register IPC handlers (with hook to switch watcher on book change)
   registerIpcHandlers(
-    { settings, agents, db, fs, chat, audit, pipeline, build, usage, revisionQueue, motifLedger, notifications, version, providerRegistry: providers, manuscriptImport, sourceGeneration, series, seriesImport, helper, findReplace, dashboard, statistics, query: queryService, updates: new GitHubReleaseChecker(app.getVersion(), UPDATE_REPOSITORY), fileOrganizer, chapterStructure },
+    { settings, agents, db, fs, chat, audit, pipeline, build, usage, revisionQueue, motifLedger, notifications, version, providerRegistry: providers, manuscriptImport, sourceGeneration, series, seriesImport, helper, findReplace, dashboard, statistics, query: queryService, updates: new GitHubReleaseChecker(app.getVersion(), UPDATE_REPOSITORY), fileOrganizer, chapterStructure, bookActivity: activity },
     { userDataPath, booksDir },
     {
       onActiveBookChanged: (slug: string) => {

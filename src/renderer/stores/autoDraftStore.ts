@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { NEXT_CHAPTER_FOLDER_RULE } from '@domain/constants';
 import { usePipelineStore } from './pipelineStore';
 import { useViewStore } from './viewStore';
 import { useBookStore } from './bookStore';
@@ -16,7 +17,7 @@ const AUTO_DRAFT_PROMPT = `Write the next chapter of this novel according to the
 Instructions:
 1. Read source/scene-outline.md to identify all planned chapters in order. If source/story-plan.md exists, read it too — it holds the big-picture direction the author agreed with Spark, and where it differs from the outline for chapters not yet written, follow the story plan.
 2. Check the chapters/ directory to see which chapters already have a draft.md.
-3. Find the next chapter that is missing a draft.md and write the complete prose for it as chapters/[NN-slug]/draft.md. Use the correct zero-padded chapter number and a descriptive slug.
+3. Find the next chapter that is missing a draft.md and write the complete prose for it. ${NEXT_CHAPTER_FOLDER_RULE}
 4. After writing the chapter, update source/story-bible.md to record any new characters, locations, or significant plot developments introduced.
 5. If all chapters in the scene outline already have draft files, respond with only the text: DRAFT_COMPLETE`;
 
@@ -184,10 +185,15 @@ async function waitForCliIdle(bookSlug: string, maxWaitMs = 30_000): Promise<voi
   console.warn('[auto-draft] waitForCliIdle timed out after', maxWaitMs, 'ms for', bookSlug);
 }
 
+/**
+ * Chapters that have prose. Counting written chapters (not folders) means a
+ * draft Verity writes into an empty folder the author inserted counts as
+ * progress too.
+ */
 async function getChapterSlugs(bookSlug: string): Promise<string[] | null> {
   try {
     const chapters = await window.novelEngine.books.wordCount(bookSlug);
-    return chapters.map((c) => c.slug);
+    return chapters.filter((c) => c.wordCount > 0).map((c) => c.slug);
   } catch {
     return null; // sentinel: chapter list unreadable — caller should bail
   }
@@ -196,7 +202,7 @@ async function getChapterSlugs(bookSlug: string): Promise<string[] | null> {
 async function getChapterCount(bookSlug: string): Promise<number> {
   try {
     const chapters = await window.novelEngine.books.wordCount(bookSlug);
-    return chapters.length;
+    return chapters.filter((c) => c.wordCount > 0).length;
   } catch {
     return -1; // sentinel: chapter count unreadable — caller should bail
   }
@@ -663,3 +669,16 @@ export const useAutoDraftStore = create<AutoDraftState>((set, get) => ({
     }
   },
 }));
+
+// Main can't see the loop between agent calls — tell it when a book's run
+// starts and stops so chapter restructuring stays blocked for the whole run.
+useAutoDraftStore.subscribe((state, prev) => {
+  const slugs = new Set([...Object.keys(state.sessions), ...Object.keys(prev.sessions)]);
+  for (const slug of slugs) {
+    const running = state.sessions[slug]?.isRunning ?? false;
+    if (running === (prev.sessions[slug]?.isRunning ?? false)) continue;
+    window.novelEngine.books
+      .setAutoDraftActive(slug, running)
+      .catch((err: unknown) => console.error('[auto-draft] Could not report run state:', err));
+  }
+});

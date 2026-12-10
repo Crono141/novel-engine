@@ -385,7 +385,7 @@ export class MotifLedgerService implements IMotifLedgerService {
     try {
       const entries = await this.fs.listDirectory(bookSlug, 'chapters');
       const chapterSlugs = entries
-        .filter((e) => e.isDirectory)
+        .filter((e) => e.isDirectory && !e.name.startsWith('.'))
         .map((e) => e.name)
         .sort();
       return chapterSlugs.filter((slug) => !auditedSlugs.has(slug));

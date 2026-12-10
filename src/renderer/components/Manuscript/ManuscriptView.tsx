@@ -99,7 +99,7 @@ function Segmented<T extends string>({
 export function ManuscriptView(): React.ReactElement {
   const activeSlug = useBookStore((s) => s.activeSlug);
   const { currentView, payload } = useViewStore();
-  const { chapters, loading: chaptersLoading } = useChapterList(activeSlug);
+  const { chapters, oddFolders, loading: chaptersLoading } = useChapterList(activeSlug);
   const { deepDive, isDeepDiving } = useChapterDeepDive(activeSlug);
 
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
@@ -392,12 +392,12 @@ export function ManuscriptView(): React.ReactElement {
   // ── Chapter restructuring (reorder/rename/insert/move/archive + undo) ─────
   const structure = useChapterStructure(activeSlug, {
     // Save the open editor first so nothing is written to a folder that's about to be renamed.
+    // Save through the editor itself, so its unsaved flag clears and it
+    // won't auto-save again (to a folder that's about to be renamed) when it closes.
     onBeforeChange: async () => {
       const api = editorApiRef.current;
       if (!editing || !api?.isDirty() || (isTrackedDraft && agentBusy)) return;
-      const markdown = api.getMarkdown();
-      await saveEditorContent(markdown);
-      setEditorContent(markdown);
+      await api.save();
     },
     onChanged: (renamed, focus) => {
       setSelectedSlug((prev) => {
@@ -469,6 +469,7 @@ export function ManuscriptView(): React.ReactElement {
         onDeepDive={(slug) => void deepDive(slug)}
         isDeepDiving={isDeepDiving}
         structure={structure}
+        oddFolders={oddFolders}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -555,7 +556,7 @@ export function ManuscriptView(): React.ReactElement {
         )}
 
         {editing && (
-          <div className="flex min-h-0 flex-1 flex-col">
+          <div data-editor-pane className="flex min-h-0 flex-1 flex-col">
             {isTrackedDraft && editorPath && (
               <div className="flex shrink-0 items-center gap-2 border-b border-ne-spark/30 bg-ne-spark/10 px-6 py-2">
                 {agentBusy ? (
@@ -606,7 +607,7 @@ export function ManuscriptView(): React.ReactElement {
                   key={`wysiwyg:${editorPath}:${editorReloadKey}`}
                   filePath={editorPath}
                   initialContent={editorContent}
-                  disabled={isTrackedDraft && agentBusy}
+                  disabled={(isTrackedDraft && agentBusy) || structure.pending}
                   onSave={saveEditorContent}
                   onApi={setEditorApi}
                   onClose={() => {
@@ -619,7 +620,7 @@ export function ManuscriptView(): React.ReactElement {
                   key={`raw:${editorPath}:${editorReloadKey}`}
                   filePath={editorPath}
                   initialContent={editorContent}
-                  disabled={isTrackedDraft && agentBusy}
+                  disabled={(isTrackedDraft && agentBusy) || structure.pending}
                   onSave={saveEditorContent}
                   onApi={setEditorApi}
                   onClose={() => {

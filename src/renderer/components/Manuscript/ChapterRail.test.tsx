@@ -43,6 +43,7 @@ function makeStructure(overrides: Partial<ChapterStructureApi> = {}): ChapterStr
     archive: vi.fn(async () => undefined),
     undo: vi.fn(async () => undefined),
     redo: vi.fn(async () => undefined),
+    recover: vi.fn(async () => undefined),
     ...overrides,
   };
 }
@@ -343,4 +344,31 @@ describe('ChapterRail restructuring', () => {
     expect(labels()).toContain('Move to story chapters');
     expect(sectionOf('frontmatter')).toBe('front');
   });
+
+  it('shows leftover restructure folders as needing attention, and other folders apart', () => {
+    const { structure } = renderRail({
+      chapters: RICH,
+      oddFolders: [
+        { name: '.restructure-abc-1-0-02-the-map', leftover: true },
+        { name: 'scraps', leftover: false },
+      ],
+    });
+    expect(screen.getByText('NEEDS ATTENTION')).toBeInTheDocument();
+    expect(screen.getByText('.restructure-abc-1-0-02-the-map')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Fix now' }));
+    expect(structure.recover).toHaveBeenCalled();
+    expect(screen.getByText('OTHER FOLDERS')).toBeInTheDocument();
+    expect(screen.getByText('scraps')).toBeInTheDocument();
+    // Odd folders are never movable chapter rows.
+    expect(document.querySelector('[data-chapter="scraps"]')).toBeNull();
+  });
+
+  it('disables the notice Undo while locked', () => {
+    renderRail({
+      chapters: RICH,
+      structure: makeStructure({ locked: true, notice: { text: 'Chapters reordered', tone: 'info', action: 'undo' } }),
+    });
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled();
+  });
 });
+

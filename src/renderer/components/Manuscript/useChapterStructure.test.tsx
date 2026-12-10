@@ -42,6 +42,14 @@ describe('structuralUndoKey', () => {
     expect(key({ key: 'x', ctrlKey: true })).toBeNull();
   });
 
+  it('ignores Ctrl+Z anywhere inside the editor pane (e.g. on its Save button)', () => {
+    const pane = document.createElement('div');
+    pane.setAttribute('data-editor-pane', '');
+    const save = document.createElement('button');
+    pane.appendChild(save);
+    expect(key({ key: 'z', ctrlKey: true }, save)).toBeNull();
+  });
+
   it('leaves text undo alone in inputs, textareas, the editor, dialogs and menus', () => {
     expect(key({ key: 'z', ctrlKey: true }, document.createElement('textarea'))).toBeNull();
     expect(key({ key: 'z', ctrlKey: true }, document.createElement('input'))).toBeNull();
@@ -77,7 +85,11 @@ describe('useChapterStructure', () => {
     expect(useViewStore.getState().payload).toMatchObject({ chapterSlug: '01-a', filePath: 'chapters/01-a/notes.md' });
     expect(bridge.motifLedger.load).toHaveBeenCalledWith('book');
     expect(useFileChangeStore.getState().revision).toBe(1);
-    expect(hook.current.notice).toEqual({ text: 'Chapters reordered', tone: 'info', action: 'undo' });
+    expect(hook.current.notice).toEqual({
+      text: 'Chapters reordered The outline may still use the old chapter numbers.',
+      tone: 'info',
+      action: 'undo',
+    });
   });
 
   it('offers Redo after an undo, and says when there is nothing to undo', async () => {
@@ -135,4 +147,30 @@ describe('useChapterStructure', () => {
     await act(() => none.result.current.insert('02-a', 'after', 'X'));
     expect(bridge.chapters.insert).toHaveBeenCalledTimes(1);
   });
+
+  it('refuses changes, undo and redo while the book is locked', async () => {
+    const bridge = installNovelEngineMock();
+    useCliActivityStore.setState({ calls: { c: { isActive: true, callMeta: { bookSlug: 'book' } } } } as never);
+    const { result: hook } = renderHook(() => useChapterStructure('book'));
+    await act(() => hook.current.undo());
+    await act(() => hook.current.reorder('body', ['a']));
+    expect(bridge.chapters.undo).not.toHaveBeenCalled();
+    expect(bridge.chapters.reorder).not.toHaveBeenCalled();
+    expect(hook.current.notice).toEqual({ text: 'Paused while an agent is working on this book.', tone: 'error', action: null });
+  });
+
+  it('recovers an interrupted change and reports what it did', async () => {
+    const bridge = installNovelEngineMock({ chapters: { recover: vi.fn(async () => ['Put back 2 chapter folder(s).']) } });
+    const { result: hook } = renderHook(() => useChapterStructure('book'));
+    await act(() => hook.current.recover());
+    expect(hook.current.notice?.text).toBe('Put back 2 chapter folder(s).');
+    bridge.chapters.recover.mockResolvedValue([]);
+    await act(() => hook.current.recover());
+    expect(hook.current.notice?.text).toBe('Nothing needed fixing.');
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    bridge.chapters.recover.mockRejectedValue(new Error("Error invoking remote method 'chapters:recover': Error: Still locked."));
+    await act(() => hook.current.recover());
+    expect(hook.current.notice).toEqual({ text: 'Still locked.', tone: 'error', action: null });
+  });
 });
+

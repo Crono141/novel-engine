@@ -298,6 +298,7 @@ export function installNovelEngineMock(overrides: BridgeOverrides = {}): NovelEn
       unarchive: vi.fn(async () => makeBookMeta()),
       listArchived: vi.fn(async () => []),
       assembleManuscript: notStubbed('books.assembleManuscript'),
+      setAutoDraftActive: vi.fn(async () => undefined),
       onChanged: vi.fn((callback: () => void) => subscribe('books:changed', callback)),
     },
     import: {
@@ -319,7 +320,6 @@ export function installNovelEngineMock(overrides: BridgeOverrides = {}): NovelEn
       write: vi.fn(async () => undefined),
       exists: vi.fn(async () => false),
       listDir: vi.fn(async () => []),
-      delete: vi.fn(async () => undefined),
       rename: vi.fn(async () => ''),
       move: vi.fn(async () => ''),
       duplicate: vi.fn(async () => ''),
@@ -337,6 +337,7 @@ export function installNovelEngineMock(overrides: BridgeOverrides = {}): NovelEn
       moveToSection: notStubbed('chapters.moveToSection'),
       archive: notStubbed('chapters.archive'),
       restore: notStubbed('chapters.restore'),
+      recover: vi.fn(async () => []),
       undo: vi.fn(async () => null),
       redo: vi.fn(async () => null),
     },

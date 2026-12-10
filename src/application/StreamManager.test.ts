@@ -136,6 +136,24 @@ describe('stream lifecycle', () => {
 });
 
 describe('file tracking', () => {
+  it('keeps the book busy until the onDone/onError follow-up work has finished', async () => {
+    let finish: () => void = () => undefined;
+    const handle = start({ onDone: () => new Promise<void>((r) => { finish = r; }) });
+    expect(manager.isBookBusy('test-book')).toBe(true); // streaming
+    handle.onEvent(doneEvent());
+    expect(manager.getActiveStreamForBook('test-book')).toBeNull();
+    expect(manager.isBookBusy('test-book')).toBe(true); // validator/extraction still running
+    finish();
+    await handle.awaitPendingHook();
+    expect(manager.isBookBusy('test-book')).toBe(false);
+
+    const failing = start({ onError: async () => { throw new Error('boom'); } });
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    failing.onEvent({ type: 'error', message: 'x' } as StreamEvent);
+    await failing.awaitPendingHook();
+    expect(manager.isBookBusy('test-book')).toBe(false);
+  });
+
   it('accumulates deduplicated filesChanged paths and tracks Write/Edit tool durations', () => {
     const stream = start();
 

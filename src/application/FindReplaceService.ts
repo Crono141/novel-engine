@@ -64,7 +64,7 @@ export class FindReplaceService implements IFindReplaceService {
     let totalMatchCount = 0;
 
     for (const entry of chapterEntries) {
-      if (!entry.isDirectory) continue;
+      if (!entry.isDirectory || entry.name.startsWith('.')) continue;
 
       const draftPath = `chapters/${entry.name}/draft.md`;
       let content: string;

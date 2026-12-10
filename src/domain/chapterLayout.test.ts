@@ -23,6 +23,10 @@ describe('chapter folder names', () => {
     expect(parseChapterFolder('z1-afterword')).toMatchObject({ section: 'back', number: 1, titleSlug: 'afterword' });
     expect(parseChapterFolder('Z2-notes')).toMatchObject({ section: 'back', number: 2 });
     expect(parseChapterFolder('loose-folder')).toBeNull();
+    // Older books: 00-copyright and 01-dedication are fixed front matter, not chapters 0 and 1.
+    expect(parseChapterFolder('00-copyright')).toMatchObject({ section: 'front', number: 0, fixed: true });
+    expect(parseChapterFolder('01-dedication')).toMatchObject({ section: 'front', number: 1, fixed: true });
+    expect(parseChapterFolder('01-dedications-galore')).toMatchObject({ section: 'body', number: 1 });
   });
 
   it('formats and numbers sections', () => {

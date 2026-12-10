@@ -21,10 +21,19 @@ export type ParsedChapterFolder = {
   fixed: boolean;
 };
 
+/** Temporary folder-name prefix used while chapters are being renumbered. Never a chapter. */
+export const RESTRUCTURE_TEMP_PREFIX = '.restructure-';
+
 /** Front-matter slots 0 and 1 belong to the copyright page and the dedication. */
 export const FIRST_FREE_FRONT_MATTER_SLOT = 2;
 
 export function parseChapterFolder(folder: string): ParsedChapterFolder | null {
+  // Books from before the 00-N- front-matter scheme: 00-copyright / 01-dedication.
+  const legacy = /^(00-copyright|01-dedication)$/i.exec(folder);
+  if (legacy) {
+    const dedication = legacy[1].toLowerCase() === '01-dedication';
+    return { folder, section: 'front', number: dedication ? 1 : 0, titleSlug: dedication ? 'dedication' : 'copyright', fixed: true };
+  }
   const front = /^00-(\d+)-(.+)$/.exec(folder);
   if (front) {
     const number = parseInt(front[1], 10);

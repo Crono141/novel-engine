@@ -71,6 +71,38 @@ describe('movePath', () => {
   });
 });
 
+describe('rename retries', () => {
+  it('retries a move while the folder is briefly locked, then gives up', async () => {
+    const { FileSystemService } = await import('./FileSystemService');
+    const { rename } = await import('node:fs/promises');
+    let failures = 2;
+    const flaky = new FileSystemService(lib.booksDir, lib.userDataDir, {
+      renameRetryDelaysMs: [1, 1, 1],
+      rename: async (a, b) => {
+        if (failures-- > 0) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+        await rename(a, b);
+      },
+    });
+    await lib.service.writeFile('book', 'notes/a.md', 'a');
+    await flaky.movePath('book', 'notes/a.md', 'notes/b.md');
+    expect(await lib.service.readFile('book', 'notes/b.md')).toBe('a');
+
+    const locked = new FileSystemService(lib.booksDir, lib.userDataDir, {
+      renameRetryDelaysMs: [1, 1],
+      rename: async () => {
+        throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+      },
+    });
+    await expect(locked.movePath('book', 'notes/b.md', 'notes/c.md')).rejects.toThrow('EPERM');
+    const other = new FileSystemService(lib.booksDir, lib.userDataDir, {
+      rename: async () => {
+        throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+      },
+    });
+    await expect(other.movePath('book', 'notes/b.md', 'notes/c.md')).rejects.toThrow('ENOSPC');
+  });
+});
+
 describe('copyPath', () => {
   it('copies files and folders recursively', async () => {
     await lib.service.writeFile('book', 'research/a.md', 'a');
@@ -119,6 +151,15 @@ describe('the book archive folder stays out of normal listings', () => {
     const recent = await lib.service.getRecentFiles('book', 50);
     expect(recent.map((r) => r.path)).toContain('source/pitch.md');
     expect(recent.some((r) => r.path.startsWith('_archive'))).toBe(false);
+  });
+
+  it('word counts and the manifest never treat a .restructure-… folder as a chapter', async () => {
+    await mkdir(path.join(bookRoot, 'chapters', '.restructure-x-1-0-02-a'), { recursive: true });
+    await writeFile(path.join(bookRoot, 'chapters', '.restructure-x-1-0-02-a', 'draft.md'), 'stranded words', 'utf-8');
+    expect((await lib.service.countWordsPerChapter('book')).map((c) => c.slug)).toEqual([]);
+    expect(await lib.service.countWords('book')).toBe(0);
+    expect((await lib.service.getProjectManifest('book')).chapterCount).toBe(0);
+    expect((await lib.service.assembleManuscript('book')).chapterCount).toBe(0);
   });
 
   it('word counts and the manifest ignore archived chapters', async () => {

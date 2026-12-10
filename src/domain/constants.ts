@@ -93,6 +93,14 @@ export const PIPELINE_PHASES: { id: PipelinePhaseId; label: string; agent: Agent
 ];
 
 /**
+ * How Verity picks the folder for the next chapter she drafts. The author can
+ * reorder and insert chapters from the Manuscript, so the outline's chapter
+ * numbers may be out of date — the folders are the truth.
+ */
+export const NEXT_CHAPTER_FOLDER_RULE =
+  'Use the chapter folders, not the outline\'s numbering, to name it: if an empty folder for that chapter already exists in chapters/ (one the author inserted), write chapters/<that folder>/draft.md. Otherwise create chapters/NN-slug/draft.md where NN is one more than the highest existing story-chapter number in chapters/ (zero-padded, e.g. 07), with a descriptive slug. Never reuse a number that a folder in chapters/ already has.';
+
+/**
  * Maps pipeline phases to the output file(s) each agent is expected to write.
  *
  * Used by:
@@ -304,7 +312,7 @@ export const AGENT_QUICK_ACTIONS: Record<CreativeAgentName, QuickAction[]> = {
     { label: 'Revisit the pitch', prompt: 'Read the current pitch in source/pitch.md. Let\'s refine it — something isn\'t clicking yet. Ask me what feels off, then revise and rewrite the pitch file.' },
   ],
   Verity: [
-    { label: 'Next chapter', prompt: 'Write the next chapter of this novel according to the scene outline.\nInstructions:\n1. Read source/scene-outline.md to identify all planned chapters in order. If source/story-plan.md exists, read it too — it holds the big-picture direction I agreed with Spark, and where it differs from the outline for chapters not yet written, follow the story plan.\n2. Check the chapters/ directory to see which chapters already have a draft.md.\n3. Find the next chapter that is missing a draft.md and write the complete prose for it as chapters/[NN-slug]/draft.md. Use the correct zero-padded chapter number and a descriptive slug.\n4. After writing the chapter, update source/story-bible.md to record any new characters, locations, or significant plot developments introduced.\n5. If all chapters in the scene outline already have draft files, tell me the draft is complete.' },
+    { label: 'Next chapter', prompt: 'Write the next chapter of this novel according to the scene outline.\nInstructions:\n1. Read source/scene-outline.md to identify all planned chapters in order. If source/story-plan.md exists, read it too — it holds the big-picture direction I agreed with Spark, and where it differs from the outline for chapters not yet written, follow the story plan.\n2. Check the chapters/ directory to see which chapters already have a draft.md.\n3. Find the next chapter that is missing a draft.md and write the complete prose for it. ' + NEXT_CHAPTER_FOLDER_RULE + '\n4. After writing the chapter, update source/story-bible.md to record any new characters, locations, or significant plot developments introduced.\n5. If all chapters in the scene outline already have draft files, tell me the draft is complete.' },
     { label: 'Build scene outline', prompt: 'Read the pitch in source/pitch.md and build a complete scene outline. Create a chapter-by-chapter structural plan with scene beats, POV, and dramatic purpose for each chapter. Write it to source/scene-outline.md.' },
     { label: 'Build story bible', prompt: 'Read the pitch in source/pitch.md and the scene outline in source/scene-outline.md. Build the story bible — characters (with arcs, wants, needs, flaws), key relationships, world rules, locations, and timeline. Write it to source/story-bible.md.' },
     { label: 'Revise chapter...', prompt: 'Revise chapter' },

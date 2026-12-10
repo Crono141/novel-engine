@@ -12,6 +12,9 @@ export const BOOK_ARCHIVE_DIR = '_archive';
 /** Index of archived items (original path, archived path, time) kept inside the archive folder. */
 export const ARCHIVE_INDEX_PATH = `${BOOK_ARCHIVE_DIR}/.archive-index.json`;
 
+/** Journal of an in-progress chapter restructure (see ChapterStructureService). */
+export const RESTRUCTURE_JOURNAL_PATH = `${BOOK_ARCHIVE_DIR}/.restructure-journal.json`;
+
 /** Top-level folders every book is built around. They can't be renamed, moved or archived. */
 export const STRUCTURAL_FOLDERS: readonly string[] = ['source', 'chapters', 'dist', 'assets'];
 

@@ -4,7 +4,7 @@ import type { ChapterStructureResult } from '@domain/interfaces';
 import { useFileChangeStore } from '../../stores/fileChangeStore';
 import { useMotifLedgerStore } from '../../stores/motifLedgerStore';
 import { useViewStore } from '../../stores/viewStore';
-import { useStructureLocked } from '../../hooks/useAgentBusy';
+import { STRUCTURE_LOCKED_HINT, useStructureLocked } from '../../hooks/useAgentBusy';
 import { isTextEntryTarget } from '../common/ActionMenu';
 
 export type StructureNotice = {
@@ -26,7 +26,12 @@ export type ChapterStructureApi = {
   archive: (folder: string) => Promise<void>;
   undo: () => Promise<void>;
   redo: () => Promise<void>;
+  /** Finish an interrupted chapter change (put leftover folders back). */
+  recover: () => Promise<void>;
 };
+
+/** Shown after inserts and reorders: the plan files still use the numbers they were written with. */
+export const OUTLINE_NUMBERS_HINT = 'The outline may still use the old chapter numbers.';
 
 const NOTICE_MS = 10000;
 
@@ -42,7 +47,7 @@ export function structuralUndoKey(e: KeyboardEvent): 'undo' | 'redo' | null {
   const mod = IS_MAC ? e.metaKey : e.ctrlKey;
   if (!mod || e.altKey) return null;
   if (isTextEntryTarget(e.target)) return null;
-  if (e.target instanceof Element && e.target.closest('[role="dialog"], [role="menu"]')) return null;
+  if (e.target instanceof Element && e.target.closest('[role="dialog"], [role="menu"], [data-editor-pane]')) return null;
   const key = e.key.toLowerCase();
   if (key === 'z') return e.shiftKey ? 'redo' : 'undo';
   if (key === 'y' && !IS_MAC && !e.shiftKey) return 'redo';
@@ -80,6 +85,8 @@ export function useChapterStructure(
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<StructureNotice | null>(null);
   const busyRef = useRef(false);
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
   const callbacks = useRef({ onBeforeChange, onChanged });
   callbacks.current = { onBeforeChange, onChanged };
 
@@ -123,17 +130,24 @@ export function useChapterStructure(
       kind: 'change' | 'undo' | 'redo',
     ): Promise<void> => {
       if (!activeSlug || busyRef.current) return;
+      if (lockedRef.current) {
+        // Same lock as the grip and menu items — also covers Ctrl+Z and the notice buttons.
+        setNotice({ text: `${STRUCTURE_LOCKED_HINT}.`, tone: 'error', action: null });
+        return;
+      }
       busyRef.current = true;
-      setPending(true);
       try {
+        // Save the open editor first — before `pending` makes it read-only.
         await callbacks.current.onBeforeChange?.();
+        setPending(true);
         const result = await action();
         if (!result) {
           setNotice({ text: kind === 'redo' ? 'Nothing to redo.' : 'Nothing to undo.', tone: 'info', action: null });
           return;
         }
         apply(result);
-        const extra = result.warnings.length > 0 ? ` ${result.warnings.join(' ')}` : '';
+        const hint = kind === 'change' && /reordered|inserted/i.test(result.label) ? ` ${OUTLINE_NUMBERS_HINT}` : '';
+        const extra = `${hint}${result.warnings.length > 0 ? ` ${result.warnings.join(' ')}` : ''}`;
         setNotice({
           text: `${result.label}${extra}`,
           tone: 'info',
@@ -164,5 +178,17 @@ export function useChapterStructure(
     archive: (folder) => run(() => api.archive(activeSlug, folder), 'change'),
     undo: () => run(() => api.undo(activeSlug), 'undo'),
     redo: () => run(() => api.redo(activeSlug), 'redo'),
+    recover: async () => {
+      if (!activeSlug) return;
+      try {
+        const notes = await api.recover(activeSlug);
+        setNotice({ text: notes.length > 0 ? notes.join(' ') : 'Nothing needed fixing.', tone: 'info', action: null });
+        notifyChange();
+      } catch (err) {
+        console.error('Chapter recovery failed:', err);
+        const message = err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : 'That didn’t work.';
+        setNotice({ text: message, tone: 'error', action: null });
+      }
+    },
   };
 }

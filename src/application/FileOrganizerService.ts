@@ -224,6 +224,20 @@ export class FileOrganizerService implements IFileOrganizerService {
     return to;
   }
 
+  async remapArchivedOrigins(bookSlug: string, folderRenames: Record<string, string>): Promise<void> {
+    const index = await this.readIndex(bookSlug);
+    let changed = false;
+    for (const item of index.items) {
+      const m = /^chapters\/([^/]+)(\/.+)$/.exec(item.originalPath);
+      const renamed = m ? folderRenames[m[1]] : undefined;
+      if (m && renamed && renamed !== m[1]) {
+        item.originalPath = `chapters/${renamed}${m[2]}`;
+        changed = true;
+      }
+    }
+    if (changed) await this.writeIndex(bookSlug, index);
+  }
+
   async deleteArchived(bookSlug: string, archivedPath: string): Promise<void> {
     return this.runExclusive(bookSlug, async () => {
       const key = normalizeBookPath(archivedPath);

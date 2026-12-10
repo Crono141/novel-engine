@@ -105,6 +105,7 @@ export function registerIpcHandlers(services: {
   updates: IUpdateChecker;
   fileOrganizer: IFileOrganizerService;
   chapterStructure: IChapterStructureService;
+  bookActivity: { set(bookSlug: string, activity: string, running: boolean): void };
 }, paths: {
   userDataPath: string;
   booksDir: string;
@@ -407,10 +408,6 @@ export function registerIpcHandlers(services: {
     services.fs.listDirectory(bookSlug, path),
   );
 
-  handle('files:delete', (_, bookSlug: string, relativePath: string) =>
-    services.fs.deletePath(bookSlug, relativePath),
-  );
-
   handle('files:rename', (_, bookSlug: string, relativePath: string, newName: string) =>
     services.fileOrganizer.rename(bookSlug, relativePath, newName),
   );
@@ -472,6 +469,13 @@ export function registerIpcHandlers(services: {
 
   handle('chapters:restore', (_, bookSlug: string, archivedPath: string) =>
     services.chapterStructure.restoreArchived(bookSlug, archivedPath),
+  );
+
+  handle('chapters:recover', (_, bookSlug: string) => services.chapterStructure.recover(bookSlug));
+
+  // The renderer-driven auto-draft loop reports itself so restructuring stays blocked between its agent calls.
+  handle('books:setAutoDraftActive', (_, bookSlug: string, running: boolean) =>
+    services.bookActivity.set(bookSlug, 'auto-draft', running),
   );
 
   handle('chapters:undo', (_, bookSlug: string) => services.chapterStructure.undo(bookSlug));
