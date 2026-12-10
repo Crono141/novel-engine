@@ -41,6 +41,8 @@ export function resultEvent(opts: {
   outputTokens?: number;
   subtype?: string;
   isError?: boolean;
+  /** The CLI's own API-rate price for the run (`total_cost_usd`). */
+  costUsd?: number;
 }): Json {
   return {
     type: 'result',
@@ -48,6 +50,7 @@ export function resultEvent(opts: {
     is_error: opts.isError ?? false,
     result: opts.result ?? '',
     usage: { input_tokens: opts.inputTokens ?? 0, output_tokens: opts.outputTokens ?? 0 },
+    ...(opts.costUsd !== undefined ? { total_cost_usd: opts.costUsd } : {}),
   };
 }
 

@@ -270,6 +270,24 @@ describe('sendMessage — stream parsing edges', () => {
     expect(events.find((e) => e.type === 'done')).toMatchObject({ inputTokens: 7, outputTokens: 3 });
   });
 
+  it('passes on the cost the CLI reports for the run', async () => {
+    const promise = send();
+    const child = await fake.waitForChild();
+    child.pushStdout(ndjson([resultEvent({ inputTokens: 7, outputTokens: 3, costUsd: 0.0421 })]));
+    child.exit(0);
+    await promise;
+    expect(events.find((e) => e.type === 'done')).toMatchObject({ costUsd: 0.0421 });
+  });
+
+  it('reports no cost when the CLI reports none', async () => {
+    const promise = send();
+    const child = await fake.waitForChild();
+    child.pushStdout(ndjson([resultEvent({ inputTokens: 7, outputTokens: 3 })]));
+    child.exit(0);
+    await promise;
+    expect(events.find((e) => e.type === 'done')).not.toHaveProperty('costUsd');
+  });
+
   it('skips malformed NDJSON lines without emitting errors', async () => {
     const promise = send();
     const child = await fake.waitForChild();

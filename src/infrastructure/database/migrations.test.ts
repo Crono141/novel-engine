@@ -107,4 +107,17 @@ describe('runMigrations', () => {
     expect(tableNames()).toContain('word_count_snapshots');
     expect(tableNames()).not.toContain('file_versions');
   });
+  it('adds cost_usd to an existing token_usage table, keeping its rows', () => {
+    db.exec(`
+      CREATE TABLE conversations (id TEXT PRIMARY KEY, purpose TEXT);
+      CREATE TABLE token_usage (id INTEGER PRIMARY KEY, conversation_id TEXT, input_tokens INTEGER, model TEXT);
+      INSERT INTO token_usage (conversation_id, input_tokens, model) VALUES ('c1', 42, 'opus');
+    `);
+
+    runMigrations(db);
+
+    const columns = (db.pragma('table_info(token_usage)') as { name: string }[]).map((c) => c.name);
+    expect(columns).toContain('cost_usd');
+    expect(db.prepare('SELECT input_tokens, cost_usd FROM token_usage').get()).toEqual({ input_tokens: 42, cost_usd: null });
+  });
 });

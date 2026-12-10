@@ -148,6 +148,7 @@ export class StreamManager {
           inputTokens: event.inputTokens,
           outputTokens: event.outputTokens,
           thinkingTokens: event.thinkingTokens,
+          costUsd: event.costUsd,
           model,
         });
 

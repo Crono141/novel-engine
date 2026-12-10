@@ -513,6 +513,11 @@ export class ClaudeCodeClient implements IClaudeClient, IModelProvider {
       // event, which triggered ChatService's post-stream extraction and
       // auto-saved partial narration into pipeline output files.
       const subtype = event.subtype as string | undefined;
+      // The CLI prices each run itself (cache reads/writes included) from its
+      // own, self-updating price table — more accurate than estimating here.
+      const costUsd = typeof event.total_cost_usd === 'number' && Number.isFinite(event.total_cost_usd)
+        ? event.total_cost_usd
+        : undefined;
       const isErrorResult =
         event.is_error === true || (subtype !== undefined && subtype !== 'success');
       if (isErrorResult) {
@@ -525,7 +530,7 @@ export class ClaudeCodeClient implements IClaudeClient, IModelProvider {
           `[ClaudeCodeClient] Error result event: subtype=${subtype ?? '(none)'}, ` +
           `is_error=${event.is_error === true}`,
         );
-        onEvent({ type: 'error', message, isMaxTurns: subtype === 'error_max_turns' });
+        onEvent({ type: 'error', message, isMaxTurns: subtype === 'error_max_turns', ...(costUsd !== undefined ? { costUsd } : {}) });
         return;
       }
 
@@ -555,6 +560,7 @@ export class ClaudeCodeClient implements IClaudeClient, IModelProvider {
         outputTokens,
         thinkingTokens,
         filesTouched: tracker.getFileTouches(),
+        ...(costUsd !== undefined ? { costUsd } : {}),
       });
       return;
     }

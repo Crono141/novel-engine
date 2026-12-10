@@ -96,6 +96,49 @@ describe('AutoTurnResumer', () => {
     expect(events.filter(e => e.type === 'error')).toHaveLength(0);
   });
 
+  it('adds up the reported cost of every attempt, including one cut off at its turn limit', async () => {
+    const events: StreamEvent[] = [];
+    let callCount = 0;
+    const inner = makeMockRegistry({
+      onSend: (onEvent) => {
+        callCount++;
+        if (callCount === 1) {
+          onEvent({ type: 'textDelta', text: 'partial work' });
+          onEvent({ type: 'error', message: 'max turns', isMaxTurns: true, costUsd: 0.25 });
+          return Promise.reject(new Error('max turns'));
+        }
+        onEvent({ type: 'done', inputTokens: 10, outputTokens: 20, thinkingTokens: 0, filesTouched: {}, costUsd: 0.5 });
+        return Promise.resolve();
+      },
+    });
+
+    await new AutoTurnResumer(inner).sendMessage({
+      model: 'opus',
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'do work' }],
+      maxTokens: 4096,
+      maxTurns: 30,
+      conversationId: 'conv-1',
+      onEvent: (e) => events.push(e),
+    });
+
+    expect(events.find(e => e.type === 'done')).toMatchObject({ costUsd: 0.75 });
+  });
+
+  it('reports no cost when no attempt reported one', async () => {
+    const events: StreamEvent[] = [];
+    await new AutoTurnResumer(makeMockRegistry({})).sendMessage({
+      model: 'gemma4-12b',
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hello' }],
+      maxTokens: 4096,
+      maxTurns: 10,
+      conversationId: 'conv-1',
+      onEvent: (e) => events.push(e),
+    });
+    expect(events.find(e => e.type === 'done')).not.toHaveProperty('costUsd');
+  });
+
   it('auto-resumes when done has isMaxTurns: true (Ollama/Llama pattern)', async () => {
     const events: StreamEvent[] = [];
     let callCount = 0;

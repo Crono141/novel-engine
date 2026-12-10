@@ -101,6 +101,14 @@ describe('stream lifecycle', () => {
     expect(forwarded.at(-1)?.type).toBe('done'); // still forwarded to caller
   });
 
+  it('records the cost the provider reported with the usage', () => {
+    const stream = start();
+    stream.onEvent({ ...doneEvent(), costUsd: 0.37 } as StreamEvent);
+    expect(usageRecords).toEqual([
+      { conversationId, inputTokens: 10, outputTokens: 5, thinkingTokens: 2, model: 'test-model', costUsd: 0.37 },
+    ]);
+  });
+
   it('error ends the session without saving a message and invokes onError with the partial buffer', async () => {
     const onError = vi.fn(async () => undefined);
     const stream = start({ onError });

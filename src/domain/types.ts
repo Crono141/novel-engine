@@ -284,12 +284,12 @@ export type StreamEvent =
   | { type: 'blockEnd'; blockType: StreamBlockType }
   | { type: 'toolUse'; tool: ToolUseInfo }
   | { type: 'filesChanged'; paths: string[] }
-  | { type: 'done'; inputTokens: number; outputTokens: number; thinkingTokens: number; filesTouched: FileTouchMap; isMaxTurns?: boolean }
+  | { type: 'done'; inputTokens: number; outputTokens: number; thinkingTokens: number; filesTouched: FileTouchMap; isMaxTurns?: boolean; /** What the call cost at API rates, when the provider reports it (the Claude CLI does). */ costUsd?: number }
   | { type: 'progressStage'; stage: ProgressStage }
   | { type: 'thinkingSummary'; summary: ThinkingSummary }
   | { type: 'toolDuration'; tool: TimestampedToolUse }
   | { type: 'warning'; message: string }
-  | { type: 'error'; message: string; isMaxTurns?: boolean }
+  | { type: 'error'; message: string; isMaxTurns?: boolean; /** Cost the provider reported for the failed run, if any (the Claude CLI reports one even when a run stops at its turn limit). */ costUsd?: number }
   | { type: 'multiCallProgress'; step: number; totalSteps: number; label: string }
   | { type: 'maxTurnsResume'; attempt: number; newMaxTurns: number };
 
@@ -424,7 +424,22 @@ export type UsageRecord = {
   outputTokens: number;
   thinkingTokens: number;
   model: string;
+  /** API-rate cost reported by the provider for this call; absent when it doesn't report one. */
+  costUsd?: number | null;
   timestamp: string;
+};
+
+/** Usage cost inputs for one (agent, phase, model) group — see IDatabaseService.getUsageCostBreakdown. */
+export type UsageCostRow = {
+  agentName: string;
+  phase: string;
+  model: string;
+  /** Sum of provider-reported costs (calls that reported one). */
+  reportedCostUsd: number;
+  /** Tokens of calls that reported no cost — priced from the model's API rates. */
+  unpricedInputTokens: number;
+  unpricedOutputTokens: number;
+  unpricedThinkingTokens: number;
 };
 
 export type UsageSummary = {
