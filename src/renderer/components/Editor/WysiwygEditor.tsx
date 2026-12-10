@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { EditorContent, useEditor } from '@tiptap/react';
+import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import { EditorState } from '@tiptap/pm/state';
 import { Node as PMNode } from '@tiptap/pm/model';
 import { useBookStore } from '../../stores/bookStore';
@@ -75,6 +75,8 @@ export function WysiwygEditor({
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [showHistory, setShowHistory] = useState(false);
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Whether the current mouse press started in the margin (see the scroll area's onClick). */
+  const marginPressRef = useRef(false);
 
   const setDirty = (value: boolean): void => {
     dirtyRef.current = value;
@@ -248,9 +250,21 @@ export function WysiwygEditor({
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div
           className={`min-h-0 overflow-y-auto px-10 py-12 pb-24 ${showHistory ? 'w-1/2' : 'flex-1'} ${disabled ? 'opacity-60' : ''}`}
+          onMouseDown={(e) => {
+            marginPressRef.current = e.target === e.currentTarget;
+          }}
           onClick={(e) => {
-            // Clicking the margin below the text puts the caret at the end.
-            if (e.target === e.currentTarget) editor?.commands.focus('end');
+            // A plain click in the margin puts the caret at the nearest text
+            // (below the last paragraph: the end). Only a real margin click —
+            // a drag-selection that ends in the margin also fires a click
+            // here, and must keep its selection and scroll position.
+            const pressedInMargin = marginPressRef.current;
+            marginPressRef.current = false;
+            if (!editor || e.target !== e.currentTarget || !pressedInMargin) return;
+            if (!editor.state.selection.empty) return;
+            const domSelection = window.getSelection();
+            if (domSelection && !domSelection.isCollapsed) return;
+            placeCaretNear(editor, e.clientX, e.clientY);
           }}
         >
           <EditorContent editor={editor} className="h-full" />
@@ -277,4 +291,14 @@ export function WysiwygEditor({
       </div>
     </div>
   );
+}
+
+/** Put the caret at the text position nearest to a point (clamped into the text column). */
+function placeCaretNear(editor: Editor, clientX: number, clientY: number): void {
+  const box = (editor.view.dom as HTMLElement).getBoundingClientRect();
+  const x = Math.min(Math.max(clientX, box.left + 1), box.right - 1);
+  const y = Math.min(Math.max(clientY, box.top + 1), box.bottom - 1);
+  const hit = box.width > 0 && box.height > 0 ? editor.view.posAtCoords({ left: x, top: y }) : null;
+  if (hit) editor.chain().focus().setTextSelection(hit.pos).run();
+  else editor.commands.focus('end');
 }

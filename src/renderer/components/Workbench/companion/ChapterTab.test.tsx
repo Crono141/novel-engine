@@ -325,4 +325,27 @@ describe('ChapterTab editing (the Manuscript editor, in the Workspace)', () => {
     await waitFor(() => expect(discard).toHaveBeenCalledWith('k2'));
     await waitFor(() => expect(useUnsavedTextStore.getState().items).toEqual([]));
   });
+
+  it('keeps a drag-selection that ends in the margin (no jump to the end) — #42', async () => {
+    const files = fakeDisk({ [BURGER]: 'First paragraph here.\n\nSecond paragraph.' });
+    renderApp(<ChapterTab />, { stores: [seedBook()], bridge: { files } });
+    await screen.findByText('First paragraph here.');
+    fireEvent.click(screen.getByRole('button', { name: 'Editor' }));
+    const surface = await screen.findByLabelText('Chapter editor');
+    type Tiptap = { state: { selection: { from: number; to: number; empty: boolean }; doc: { content: { size: number } } }; commands: { setTextSelection: (r: { from: number; to: number }) => void } };
+    const editor = (surface as HTMLElement & { editor: Tiptap }).editor;
+    const scrollArea = surface.closest('.overflow-y-auto') as HTMLElement;
+
+    // Drag from inside the text, released in the margin: the click lands on the scroll area.
+    act(() => editor.commands.setTextSelection({ from: 2, to: 9 }));
+    fireEvent.mouseDown(surface.parentElement as HTMLElement); // pressed inside the text area, not the margin
+    fireEvent.click(scrollArea);
+    expect(editor.state.selection).toMatchObject({ from: 2, to: 9 });
+
+    // A plain click in the empty margin still places the caret (here: the end, as jsdom has no layout).
+    act(() => editor.commands.setTextSelection({ from: 3, to: 3 }));
+    fireEvent.mouseDown(scrollArea);
+    fireEvent.click(scrollArea);
+    expect(editor.state.selection.from).toBe(editor.state.doc.content.size - 1);
+  });
 });
