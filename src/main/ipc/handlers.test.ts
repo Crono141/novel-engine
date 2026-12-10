@@ -76,7 +76,7 @@ beforeEach(async () => {
     notifications: auto(), version: auto(), providerRegistry: auto(),
     manuscriptImport: auto(), sourceGeneration: auto(), series: auto(),
     seriesImport: auto(), helper: auto(), findReplace: auto(),
-    dashboard: auto(), statistics: auto(), query: auto(), fileOrganizer: auto(), unsavedText: auto(),
+    dashboard: auto(), statistics: auto(), query: auto(), fileOrganizer: auto(), chapterStructure: auto(), bookActivity: auto(), unsavedText: auto(),
   };
   hooks = { onActiveBookChanged: vi.fn<(slug: string) => void>() };
 
@@ -323,6 +323,28 @@ describe('files + versions namespaces', () => {
     svc.fileOrganizer[method].mockResolvedValue('result');
     expect(await invoke(channel, ...args)).toBe('result');
     expect(svc.fileOrganizer[method]).toHaveBeenCalledWith(...args);
+  });
+
+  it.each([
+    ['chapters:reorder', 'reorder', ['book-a', 'body', ['02-b', '01-a']]],
+    ['chapters:rename', 'rename', ['book-a', '02-b', 'New Title']],
+    ['chapters:insert', 'insert', ['book-a', '02-b', 'after', 'Inserted']],
+    ['chapters:moveToSection', 'moveToSection', ['book-a', '02-b', 'back']],
+    ['chapters:archive', 'archive', ['book-a', '02-b']],
+    ['chapters:restore', 'restoreArchived', ['book-a', '_archive/chapters/02-b']],
+    ['chapters:undo', 'undo', ['book-a']],
+    ['chapters:recover', 'recover', ['book-a']],
+    ['chapters:takeStartupNotes', 'takeStartupNotes', ['book-a']],
+    ['chapters:redo', 'redo', ['book-a']],
+  ] as const)('%s delegates to chapterStructure.%s', async (channel, method, args) => {
+    svc.chapterStructure[method].mockResolvedValue({ label: 'ok' });
+    expect(await invoke(channel, ...args)).toEqual({ label: 'ok' });
+    expect(svc.chapterStructure[method]).toHaveBeenCalledWith(...args);
+  });
+
+  it('books:setAutoDraftActive reports the auto-draft run to the activity registry', async () => {
+    await invoke('books:setAutoDraftActive', 'book-a', true);
+    expect(svc.bookActivity.set).toHaveBeenCalledWith('book-a', 'auto-draft', true);
   });
 
   it.each([

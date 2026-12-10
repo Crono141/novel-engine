@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ArchivedItem } from '@domain/types';
+import { isChapterFolderPath } from '@domain/bookPaths';
 import { useFileChangeStore } from '../../stores/fileChangeStore';
 import { STRUCTURE_LOCKED_HINT, useStructureLocked } from '../../hooks/useAgentBusy';
 import { ActionMenu, useActionMenu, type ActionMenuItem } from '../common/ActionMenu';
@@ -103,8 +104,14 @@ export function ArchiveGroup({
 
   const restore = async (item: ArchivedItem): Promise<void> => {
     try {
-      const restoredTo = await window.novelEngine.files.restore(bookSlug, item.archivedPath);
-      onNotice(`Restored to ${restoredTo}.`, 'info');
+      if (isChapterFolderPath(item.originalPath)) {
+        // Chapters go back at the end of their section, with references updated.
+        const result = await window.novelEngine.chapters.restore(bookSlug, item.archivedPath);
+        onNotice(`Restored to chapters/${result.focus ?? ''}.`, 'info');
+      } else {
+        const restoredTo = await window.novelEngine.files.restore(bookSlug, item.archivedPath);
+        onNotice(`Restored to ${restoredTo}.`, 'info');
+      }
       notifyChange();
     } catch (err) {
       onNotice(err instanceof Error ? err.message : 'Restore failed.', 'error');

@@ -223,6 +223,8 @@ export function makeFakeFs(
       const n = parseInt(name.slice(1), 10);
       return 10_000 + (isNaN(n) ? 0 : n);
     }
+    if (/^00-copyright$/i.test(name)) return 0;
+    if (/^01-dedication$/i.test(name)) return 0.01;
     const fm = name.match(/^00-(\d+)-/);
     if (fm) return parseInt(fm[1], 10) * 0.01;
     const n = parseInt(name, 10);

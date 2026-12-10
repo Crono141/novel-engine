@@ -44,7 +44,7 @@ export class ChapterValidator implements IChapterValidator {
           if (correctionResult) {
             corrected.push(correctionResult);
           }
-        } else if (entry.isDirectory()) {
+        } else if (entry.isDirectory() && !entry.name.startsWith('.')) {
           // Check if this directory has the correct structure
           const validationResult = await this.validateChapterDirectory(bookSlug, entry.name, fullPath);
           if (validationResult) {

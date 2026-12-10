@@ -65,6 +65,8 @@ import type {
   BookDashboardData,
   BookStatistics,
 } from '@domain/types';
+import type { ChapterStructureResult } from '@domain/interfaces';
+import type { ChapterSection } from '@domain/chapterLayout';
 
 const api = {
   // Settings
@@ -88,6 +90,9 @@ const api = {
 
   // Books
   books: {
+    /** Tell main an auto-draft run started/stopped (keeps chapter restructuring blocked). */
+    setAutoDraftActive: (bookSlug: string, running: boolean): Promise<void> =>
+      ipcRenderer.invoke('books:setAutoDraftActive', bookSlug, running),
     list: (): Promise<BookSummary[]> => ipcRenderer.invoke('books:list'),
     getActiveSlug: (): Promise<string> => ipcRenderer.invoke('books:getActiveSlug'),
     setActive: (slug: string): Promise<void> => ipcRenderer.invoke('books:setActive', slug),
@@ -162,8 +167,6 @@ const api = {
       ipcRenderer.invoke('files:exists', bookSlug, path),
     listDir: (bookSlug: string, path?: string): Promise<FileEntry[]> =>
       ipcRenderer.invoke('files:listDir', bookSlug, path),
-    delete: (bookSlug: string, relativePath: string): Promise<void> =>
-      ipcRenderer.invoke('files:delete', bookSlug, relativePath),
     rename: (bookSlug: string, relativePath: string, newName: string): Promise<string> =>
       ipcRenderer.invoke('files:rename', bookSlug, relativePath, newName),
     move: (bookSlug: string, relativePath: string, destFolder: string): Promise<string> =>
@@ -187,6 +190,31 @@ const api = {
   },
 
   // Versions (file history)
+  /** Restructure chapters from the Manuscript chapter list (undoable). */
+  chapters: {
+    reorder: (bookSlug: string, section: ChapterSection, orderedFolders: string[]): Promise<ChapterStructureResult> =>
+      ipcRenderer.invoke('chapters:reorder', bookSlug, section, orderedFolders),
+    rename: (bookSlug: string, folder: string, title: string): Promise<ChapterStructureResult> =>
+      ipcRenderer.invoke('chapters:rename', bookSlug, folder, title),
+    insert: (bookSlug: string, anchorFolder: string, position: 'before' | 'after', title: string): Promise<ChapterStructureResult> =>
+      ipcRenderer.invoke('chapters:insert', bookSlug, anchorFolder, position, title),
+    moveToSection: (bookSlug: string, folder: string, section: ChapterSection): Promise<ChapterStructureResult> =>
+      ipcRenderer.invoke('chapters:moveToSection', bookSlug, folder, section),
+    archive: (bookSlug: string, folder: string): Promise<ChapterStructureResult> =>
+      ipcRenderer.invoke('chapters:archive', bookSlug, folder),
+    restore: (bookSlug: string, archivedPath: string): Promise<ChapterStructureResult> =>
+      ipcRenderer.invoke('chapters:restore', bookSlug, archivedPath),
+    /** Finish an interrupted chapter change; returns what was done. */
+    recover: (bookSlug: string): Promise<string[]> =>
+      ipcRenderer.invoke('chapters:recover', bookSlug),
+    /** What startup recovery did for this book (returned once). */
+    takeStartupNotes: (bookSlug: string): Promise<string[]> =>
+      ipcRenderer.invoke('chapters:takeStartupNotes', bookSlug),
+    undo: (bookSlug: string): Promise<ChapterStructureResult | null> =>
+      ipcRenderer.invoke('chapters:undo', bookSlug),
+    redo: (bookSlug: string): Promise<ChapterStructureResult | null> =>
+      ipcRenderer.invoke('chapters:redo', bookSlug),
+  },
   /** Editor text that couldn't be saved when its editor closed (kept in recovery files). */
   unsaved: {
     list: (): Promise<KeptText[]> => ipcRenderer.invoke('unsaved:list'),

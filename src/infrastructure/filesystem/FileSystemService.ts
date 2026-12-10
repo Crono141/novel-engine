@@ -30,10 +30,22 @@ const KNOWN_BOOK_META_KEYS: ReadonlySet<keyof BookMeta> = new Set([
 ]);
 
 export class FileSystemService implements IFileSystemService {
+  private renameRetryDelaysMs: number[];
+  private renameImpl: (from: string, to: string) => Promise<void>;
+
   constructor(
     private booksDir: string,
     private userDataDir: string,
-  ) {}
+    options: {
+      /** Waits between retries when a rename hits EPERM/EBUSY/EACCES (a folder briefly held by antivirus, sync or the indexer). */
+      renameRetryDelaysMs?: number[];
+      /** Test seam for fs.rename. */
+      rename?: (from: string, to: string) => Promise<void>;
+    } = {},
+  ) {
+    this.renameRetryDelaysMs = options.renameRetryDelaysMs ?? [50, 100, 200, 400, 800, 1600];
+    this.renameImpl = options.rename ?? ((from, to) => fs.rename(from, to));
+  }
 
   getBooksPath(): string {
     return this.booksDir;
@@ -299,6 +311,8 @@ export class FileSystemService implements IFileSystemService {
         // (auto-generated copyright page, author-written dedication).
         // They are concatenated by BuildService/Pandoc, not read by agents.
         if (/^00-\d+-/.test(entry.name)) continue;
+        // Dot-folders (e.g. .restructure-… during a chapter renumber) are never chapters.
+        if (entry.name.startsWith('.')) continue;
 
         chapterCount++;
 
@@ -347,6 +361,19 @@ export class FileSystemService implements IFileSystemService {
     const filePath = resolveWithinBook(this.booksDir, bookSlug, relativePath);
     await fs.mkdir(path.dirname(filePath), { recursive: true });
     await fs.writeFile(filePath, content, 'utf-8');
+  }
+
+  async writeFileAtomic(bookSlug: string, relativePath: string, content: string): Promise<void> {
+    const filePath = resolveWithinBook(this.booksDir, bookSlug, relativePath);
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    const tempPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+    await fs.writeFile(tempPath, content, 'utf-8');
+    try {
+      await this.renameWithRetry(tempPath, filePath); // replaces the old file in one step
+    } catch (err) {
+      await fs.rm(tempPath, { force: true }).catch(() => undefined);
+      throw err;
+    }
   }
 
   async deleteFile(bookSlug: string, relativePath: string): Promise<void> {
@@ -413,7 +440,22 @@ export class FileSystemService implements IFileSystemService {
       throw new Error(`Cannot move "${fromPath}" inside itself`);
     }
     await fs.mkdir(path.dirname(destPath), { recursive: true });
-    await fs.rename(sourcePath, destPath);
+    await this.renameWithRetry(sourcePath, destPath);
+  }
+
+  /** fs.rename, retried with backoff while the OS reports the entry as temporarily locked. */
+  private async renameWithRetry(from: string, to: string): Promise<void> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.renameImpl(from, to);
+        return;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        const transient = code === 'EPERM' || code === 'EBUSY' || code === 'EACCES';
+        if (!transient || attempt >= this.renameRetryDelaysMs.length) throw err;
+        await new Promise((resolve) => setTimeout(resolve, this.renameRetryDelaysMs[attempt]));
+      }
+    }
   }
 
   async copyPath(bookSlug: string, fromPath: string, toPath: string): Promise<void> {
@@ -430,6 +472,10 @@ export class FileSystemService implements IFileSystemService {
     }
     await fs.mkdir(path.dirname(destPath), { recursive: true });
     await fs.cp(sourcePath, destPath, { recursive: true, errorOnExist: true, force: false });
+  }
+
+  async makeDirectory(bookSlug: string, relativePath: string): Promise<void> {
+    await fs.mkdir(resolveWithinBook(this.booksDir, bookSlug, relativePath), { recursive: true });
   }
 
   async getPathKind(bookSlug: string, relativePath: string): Promise<'file' | 'directory' | null> {
@@ -472,6 +518,7 @@ export class FileSystemService implements IFileSystemService {
       // Skip front-matter chapters (00-0-copyright, 00-1-dedication, etc.)
       // to match the manuscript word count reported by agents via getProjectManifest()
       if (/^00-\d+-/.test(entry)) continue;
+      if (entry.startsWith('.')) continue; // never a chapter (see getProjectManifest)
 
       const draftPath = path.join(chaptersDir, entry, 'draft.md');
       const content = await this.safeRead(draftPath);
@@ -495,6 +542,7 @@ export class FileSystemService implements IFileSystemService {
 
     const results: { slug: string; wordCount: number }[] = [];
     for (const entry of entries) {
+      if (entry.startsWith('.')) continue; // never a chapter (e.g. a .restructure-… temp folder)
       const stat = await fs.stat(path.join(chaptersDir, entry)).catch(() => null);
       if (!stat || !stat.isDirectory()) continue;
 
@@ -1149,6 +1197,10 @@ export class FileSystemService implements IFileSystemService {
    * placing back matter before the copyright page.
    */
   private chapterSortKey(name: string): number {
+    // Older books: 00-copyright / 01-dedication are front-matter slots 0 and 1,
+    // so any 00-2-… page added later still sorts after the dedication.
+    if (/^00-copyright$/i.test(name)) return 0;
+    if (/^01-dedication$/i.test(name)) return 0.01;
     if (name.toLowerCase().startsWith('z')) {
       const n = parseInt(name.slice(1), 10);
       return 10000 + (isNaN(n) ? 0 : n);

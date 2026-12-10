@@ -51,6 +51,7 @@ if (squirrelStartup) {
 // Linux: prefer X11 over native Wayland (GPU crashes on some drivers); the
 // AppImage cannot pass the flag itself, so it relaunches once with it.
 import { hasOzoneArg, x11RelaunchTarget, X11_SWITCH } from './linuxDisplay';
+import { runStartup } from './startup';
 const x11Relaunch = x11RelaunchTarget({
   platform: process.platform,
   env: process.env,
@@ -58,24 +59,8 @@ const x11Relaunch = x11RelaunchTarget({
   // --ozone-platform to app.commandLine before this code runs.
   hasOzoneSwitch: hasOzoneArg(process.argv),
 });
-/** Start the app unless this process is handing over to an X11 copy of itself. */
-let startApp = true;
 if (x11Relaunch) {
   console.log(`[startup] Wayland session: relaunching with ${X11_SWITCH} (pass --ozone-platform=wayland to use native Wayland)`);
-  // Not app.relaunch(): its relauncher helper runs from the AppImage's FUSE
-  // mount, which is torn down when this process exits, so the new copy never
-  // starts. Run the AppImage file again instead (it gets its own mount), and
-  // exit only once that process has started.
-  startApp = false;
-  const child = spawn(x11Relaunch, [...process.argv.slice(1), X11_SWITCH], { detached: true, stdio: 'ignore' });
-  child.once('spawn', () => {
-    child.unref();
-    app.exit(0);
-  });
-  child.once('error', (err) => {
-    console.error('[startup] Relaunch on X11 failed; continuing on Wayland:', err);
-    void app.whenReady().then(initializeApp);
-  });
 }
 
 // Infrastructure
@@ -114,6 +99,8 @@ import { SourceGenerationService } from '@app/SourceGenerationService';
 import { SeriesImportService } from '@app/SeriesImportService';
 import { FindReplaceService } from '@app/FindReplaceService';
 import { FileOrganizerService } from '@app/FileOrganizerService';
+import { ChapterStructureService } from '@app/ChapterStructureService';
+import { BookActivityRegistry } from '@app/BookActivityRegistry';
 import { UnsavedTextService } from '@app/UnsavedTextService';
 import { DashboardService } from '@app/DashboardService';
 import { StatisticsService } from '@app/StatisticsService';
@@ -139,6 +126,8 @@ let db: DatabaseService;
 let bookWatcher: BookWatcher | null = null;
 let booksDirWatcher: BooksDirWatcher | null = null;
 let mainWindow: BrowserWindow | null = null;
+/** Renderer-reported activity (auto-draft) that keeps a book busy; cleared when the renderer reloads. */
+let bookActivity: BookActivityRegistry | null = null;
 
 // Variable captured by the protocol handler (assigned during initializeApp)
 let booksDir: string;
@@ -419,6 +408,8 @@ function createWindow(): void {
   const blockNav = (e: Electron.Event, url: string): void => {
     if (!isTrustedAppUrl(url)) e.preventDefault();
   };
+  // A reloaded renderer forgets its auto-draft runs — so does main.
+  mainWindow.webContents.on('did-start-loading', () => bookActivity?.clear());
   mainWindow.webContents.on('will-navigate', blockNav);
   mainWindow.webContents.on('will-redirect', blockNav);
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -722,9 +713,27 @@ async function initializeApp(): Promise<void> {
   const queryService = new QueryService(fs, chat);
   // A book is "busy" while an agent streams into it or its revision queue runs —
   // the Explorer and chapter list refuse to restructure it then.
+  const activity = new BookActivityRegistry();
+  bookActivity = activity;
   const isBookBusy = (bookSlug: string): boolean =>
-    chat.getActiveStreamForBook(bookSlug) !== null || revisionQueue.getQueueStatus(bookSlug).isRunning;
+    streamManager.isBookBusy(bookSlug) ||
+    revisionQueue.getQueueStatus(bookSlug).isRunning ||
+    activity.isBusy(bookSlug);
   const fileOrganizer = new FileOrganizerService(fs, version, isBookBusy);
+  // NOVEL_ENGINE_TEST_FAULTS=restructure-stuck simulates a locked chapter folder
+  // (phase-2 moves and in-process rollback fail) — for testing recovery only.
+  const restructureFaults = (process.env.NOVEL_ENGINE_TEST_FAULTS ?? '').split(',').includes('restructure-stuck');
+  const chapterStructure = new ChapterStructureService(fs, version, fileOrganizer, revisionQueue, motifLedger, {
+    injectFault: restructureFaults
+      ? () => {
+          throw Object.assign(new Error('EPERM: operation not permitted (test fault)'), { code: 'EPERM' });
+        }
+      : undefined,
+  });
+  // Finish any chapter restructure a crash or locked folder interrupted.
+  fs.listBooks()
+    .then((books) => chapterStructure.recoverAll(books.map((b) => b.slug)))
+    .catch((err: unknown) => console.error('[startup] Chapter recovery failed:', err));
   const unsavedText = new UnsavedTextService(new KeptTextStore(userDataPath), fs, version, isBookBusy);
   const notifications = new NotificationManager(settings);
 
@@ -824,7 +833,7 @@ async function initializeApp(): Promise<void> {
 
   // 8. Register IPC handlers (with hook to switch watcher on book change)
   registerIpcHandlers(
-    { settings, agents, db, fs, chat, audit, pipeline, build, usage, revisionQueue, motifLedger, notifications, version, providerRegistry: providers, manuscriptImport, sourceGeneration, series, seriesImport, helper, findReplace, dashboard, statistics, query: queryService, updates: new GitHubReleaseChecker(app.getVersion(), UPDATE_REPOSITORY), fileOrganizer, unsavedText },
+    { settings, agents, db, fs, chat, audit, pipeline, build, usage, revisionQueue, motifLedger, notifications, version, providerRegistry: providers, manuscriptImport, sourceGeneration, series, seriesImport, helper, findReplace, dashboard, statistics, query: queryService, updates: new GitHubReleaseChecker(app.getVersion(), UPDATE_REPOSITORY), fileOrganizer, chapterStructure, bookActivity: activity, unsavedText },
     { userDataPath, booksDir },
     {
       onActiveBookChanged: (slug: string) => {
@@ -842,7 +851,26 @@ async function initializeApp(): Promise<void> {
 
 // ── App Lifecycle ──────────────────────────────────────────────────
 
-if (startApp) void app.whenReady().then(initializeApp);
+runStartup({
+  app,
+  x11Relaunch,
+  // Not app.relaunch(): its relauncher helper runs from the AppImage's FUSE
+  // mount, which is torn down when this process exits, so the new copy never
+  // starts. Run the AppImage file again instead (it gets its own mount), and
+  // exit only once that process has started.
+  relaunch: (target) => spawn(target, [...process.argv.slice(1), X11_SWITCH], { detached: true, stdio: 'ignore' }),
+  initialize: initializeApp,
+  focusExisting: () => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      // macOS keeps running with no windows open — a second launch should open one.
+      if (app.isReady()) createWindow();
+      return;
+    }
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  },
+});
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {

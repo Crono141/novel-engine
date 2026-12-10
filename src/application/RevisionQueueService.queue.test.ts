@@ -112,6 +112,43 @@ describe('loadPlan', () => {
     expect(plan.sessions.length).toBe(2);
   });
 
+  it('follows renamed chapter folders without losing the cache or saved progress', async () => {
+    fs.files.set('book/source/revision-prompts.md', '## Session 1\nRevise @chapters/02-two/draft.md and 03-three.');
+    provider.scriptNext(wranglerReply(WRANGLER_JSON));
+    const first = await service.loadPlan('book');
+    await service.skipSession(first.id, first.sessions[0].id); // persists state with the plan hash
+
+    await service.rewriteChapterReferences('book', { '02-two': '03-two', '03-three': '02-three' });
+
+    expect(fs.files.get('book/source/revision-prompts.md')).toBe(
+      '## Session 1\nRevise @chapters/03-two/draft.md and 02-three.',
+    );
+    // In-memory plan follows too.
+    expect(first.sessions.map((s) => s.chapters)).toEqual([['03-two'], ['02-three']]);
+
+    const fresh = makeService(fs, provider, db);
+    const plan = await fresh.loadPlan('book');
+    expect(provider.calls.length).toBe(1); // cache still valid — no new Wrangler call
+    expect(plan.sessions.map((s) => s.chapters)).toEqual([['03-two'], ['02-three']]);
+    expect(plan.sessions.find((s) => s.index === 1)?.status).toBe('skipped'); // progress kept
+  });
+
+  it('leaves an already-stale cache stale, skips unreadable files, and ignores empty renames', async () => {
+    provider.scriptNext(wranglerReply(WRANGLER_JSON));
+    await service.loadPlan('book');
+    fs.files.set('book/source/project-tasks.md', TASKS_MD + '\n- [ ] **4. New task');
+    fs.files.set('book/source/.revision-queue-state.json', '{broken');
+    const cacheBefore = JSON.parse(fs.files.get('book/source/revision-plan-cache.json')!);
+
+    await service.rewriteChapterReferences('book', { '02-two': '04-two' });
+    await service.rewriteChapterReferences('book', {});
+
+    const cacheAfter = JSON.parse(fs.files.get('book/source/revision-plan-cache.json')!);
+    expect(cacheAfter.contentHash).toBe(cacheBefore.contentHash);
+    expect(cacheAfter.parsed.sessions[0].chapters).toEqual(['04-two']);
+    expect(fs.files.get('book/source/.revision-queue-state.json')).toBe('{broken');
+  });
+
   it('restores terminal session statuses from the state file but never ephemeral ones', async () => {
     provider.scriptNext(wranglerReply(WRANGLER_JSON));
     const first = await service.loadPlan('book');

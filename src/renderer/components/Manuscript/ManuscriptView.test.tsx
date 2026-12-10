@@ -52,7 +52,7 @@ function renderView(viewSeed: Record<string, unknown> = {}) {
     bridge: {
       files: {
         listDir: vi.fn(async () => CHAPTER_DIRS),
-        exists: vi.fn(async (_slug: string, path: string) => path in DRAFTS),
+        exists: vi.fn(async (_slug: string, path: string) => path in DRAFTS || CHAPTER_DIRS.some((d) => d.path === path)),
         read: vi.fn(async (_slug: string, path: string) => {
           const content = DRAFTS[path];
           if (content === undefined) throw new Error('ENOENT');
@@ -314,7 +314,7 @@ describe('ManuscriptView', () => {
       bridge: {
         files: {
           listDir: vi.fn(async () => chapterDirs),
-          exists: vi.fn(async (_slug: string, path: string) => path in drafts),
+          exists: vi.fn(async (_slug: string, path: string) => path in drafts || chapterDirs.some((d) => d.path === path)),
           read: readMock,
         },
         books: {
@@ -329,6 +329,62 @@ describe('ManuscriptView', () => {
     expect(await screen.findByText('Written prose.')).toBeInTheDocument();
     expect(readMock).not.toHaveBeenCalledWith('book-a', 'chapters/01-empty/draft.md');
     expect(readMock).toHaveBeenCalledWith('book-a', 'chapters/02-written/draft.md');
+  });
+});
+
+describe('ManuscriptView structural undo', () => {
+  it('Ctrl+Z / Ctrl+Shift+Z undo and redo chapter changes outside text fields only', async () => {
+    const { bridge } = renderView({ currentView: 'manuscript' });
+    await screen.findByText('Opening prose.');
+
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    await waitFor(() => expect(bridge.chapters.undo).toHaveBeenCalledWith('book-a'));
+    fireEvent.keyDown(document.body, { key: 'Z', ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(bridge.chapters.redo).toHaveBeenCalledWith('book-a'));
+
+    const box = document.createElement('textarea');
+    document.body.appendChild(box);
+    fireEvent.keyDown(box, { key: 'z', ctrlKey: true });
+    expect(bridge.chapters.undo).toHaveBeenCalledTimes(1); // typing-undo stays with the text box
+    box.remove();
+  });
+
+  it('ignores the shortcut while another view is showing', async () => {
+    const { bridge } = renderView({ currentView: 'workspace' });
+    await screen.findByText('Opening prose.');
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    expect(bridge.chapters.undo).not.toHaveBeenCalled();
+  });
+
+  it('follows a renamed chapter after an undo', async () => {
+    const { bridge } = renderView({ currentView: 'manuscript' });
+    await screen.findByText('Opening prose.');
+    bridge.chapters.undo.mockResolvedValue({
+      label: 'Undid: Chapter renamed', renamed: { '01-opening': '01-the-opening' }, focus: null,
+      warnings: [], canUndo: false, canRedo: true,
+    });
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    expect(await screen.findByRole('status')).toHaveTextContent('Undid: Chapter renamed');
+    expect(screen.getByRole('button', { name: 'Redo' })).toBeInTheDocument();
+  });
+
+  it('selects a newly inserted chapter once the chapter list catches up', async () => {
+    const dirs: FileEntry[] = [...CHAPTER_DIRS];
+    const { bridge } = renderView({ currentView: 'manuscript' });
+    bridge.files.listDir.mockImplementation(async () => dirs);
+    bridge.chapters.insert.mockImplementation(async () => {
+      dirs.push({ name: '03-interlude', path: 'chapters/03-interlude', isDirectory: true });
+      return { label: 'Chapter inserted', renamed: {}, focus: '03-interlude', warnings: [], canUndo: true, canRedo: false };
+    });
+    await screen.findByText('Opening prose.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for The Burger' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Insert chapter after' }));
+    const input = screen.getByRole('textbox', { name: 'Chapter title' });
+    fireEvent.change(input, { target: { value: 'Interlude' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(await screen.findByText('No draft yet for Interlude.')).toBeInTheDocument();
   });
 });
 

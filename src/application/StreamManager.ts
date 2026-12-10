@@ -157,12 +157,14 @@ export class StreamManager {
 
         // Call optional onDone hook (for chapter validation, file extraction, etc.)
         // We track the promise so `awaitPendingHook()` can ensure it completes
-        // before the caller considers the stream finished.
+        // before the caller considers the stream finished. The book counts as
+        // busy until it does — the hook may still be moving chapter files.
         if (options.onDone) {
           const result = options.onDone(event as StreamEvent & { type: 'done' });
           if (result instanceof Promise) {
-            pendingHook = result.catch((err: unknown) =>
-              console.error('[StreamManager] onDone hook error:', err),
+            pendingHook = this.trackPostProcessing(
+              bookSlug,
+              result.catch((err: unknown) => console.error('[StreamManager] onDone hook error:', err)),
             );
           }
         }
@@ -176,8 +178,9 @@ export class StreamManager {
         if (options.onError) {
           const result = options.onError(responseBuffer);
           if (result instanceof Promise) {
-            pendingHook = result.catch((err: unknown) =>
-              console.error('[StreamManager] onError hook error:', err),
+            pendingHook = this.trackPostProcessing(
+              bookSlug,
+              result.catch((err: unknown) => console.error('[StreamManager] onError hook error:', err)),
             );
           }
         }
@@ -205,6 +208,26 @@ export class StreamManager {
       return stream;
     }
     return null;
+  }
+
+  /** Books whose finished streams are still running their onDone/onError hooks. */
+  private postProcessing = new Map<string, number>();
+
+  private trackPostProcessing(bookSlug: string, hook: Promise<void>): Promise<void> {
+    this.postProcessing.set(bookSlug, (this.postProcessing.get(bookSlug) ?? 0) + 1);
+    return hook.finally(() => {
+      const left = (this.postProcessing.get(bookSlug) ?? 1) - 1;
+      if (left > 0) this.postProcessing.set(bookSlug, left);
+      else this.postProcessing.delete(bookSlug);
+    });
+  }
+
+  /**
+   * True while an agent is streaming into the book, or a finished stream's
+   * follow-up work (chapter validation, file extraction) is still running.
+   */
+  isBookBusy(bookSlug: string): boolean {
+    return this.getActiveStreamForBook(bookSlug) !== null || this.postProcessing.has(bookSlug);
   }
 
   /**

@@ -15,6 +15,7 @@ import { Icon } from '../common/Icon';
 import { ProseViewer, useBookFile } from '../common/ProseViewer';
 import { VersionHistoryModal } from '../common/VersionHistoryModal';
 import { ChapterRail, useChapterList } from './ChapterRail';
+import { remapChapterPath, structuralUndoKey, useChapterStructure } from './useChapterStructure';
 import { UserEditsDiffModal } from './UserEditsDiffModal';
 import { UnsavedTextBanner } from './UnsavedTextBanner';
 
@@ -105,7 +106,7 @@ function editorContentKey(slug: string | null, path: string | null, reloadKey: n
 export function ManuscriptView(): React.ReactElement {
   const activeSlug = useBookStore((s) => s.activeSlug);
   const { currentView, payload } = useViewStore();
-  const { chapters, loading: chaptersLoading } = useChapterList(activeSlug);
+  const { chapters, oddFolders, loading: chaptersLoading } = useChapterList(activeSlug);
   const { deepDive, isDeepDiving } = useChapterDeepDive(activeSlug);
 
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
@@ -147,8 +148,13 @@ export function ManuscriptView(): React.ReactElement {
   }, [selectedSlug, activeSlug]);
 
   // Deep links: chapterSlug / manuscriptMode / filePath (Explorer "Edit").
+  // Each payload is applied once — coming back to this view, or anything else
+  // re-rendering, must not re-select a chapter the user has since moved away from.
+  const appliedPayloadRef = useRef<object | null>(null);
   useEffect(() => {
     if (currentView !== 'manuscript') return;
+    if (payload === appliedPayloadRef.current) return;
+    appliedPayloadRef.current = payload;
     if (payload.chapterSlug) {
       setSelectedSlug(payload.chapterSlug);
       setFileOverride(null);
@@ -168,9 +174,20 @@ export function ManuscriptView(): React.ReactElement {
   // Preferring drafted chapters avoids repeatedly calling files:read on a
   // chapter dir whose draft.md doesn't exist yet (especially during auto-draft
   // runs that bump fileChangeStore.revision on every agent write).
+  /**
+   * A folder name a chapter change just selected (renamed or newly inserted)
+   * that the chapter list hasn't caught up with yet — don't "fix" the
+   * selection away from it in the meantime.
+   */
+  const awaitedSlugRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (chapters.length === 0) return;
-    if (selectedSlug !== null && chapters.some((c) => c.slug === selectedSlug)) return;
+    if (selectedSlug !== null && chapters.some((c) => c.slug === selectedSlug)) {
+      if (awaitedSlugRef.current === selectedSlug) awaitedSlugRef.current = null;
+      return;
+    }
+    if (selectedSlug !== null && selectedSlug === awaitedSlugRef.current) return;
     const draftedBody = chapters.find((c) => c.kind === 'body' && c.hasDraft);
     const firstBody = chapters.find((c) => c.kind === 'body');
     setSelectedSlug((draftedBody ?? firstBody ?? chapters[0]).slug);
@@ -341,9 +358,22 @@ export function ManuscriptView(): React.ReactElement {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revision]);
 
+  /** True while a chapter restructure runs (set below, once the structure hook exists). */
+  const restructuringRef = useRef(false);
+
   /** Save from either editor; skips a write identical to what is on disk. */
   const saveEditorContent = async (newContent: string): Promise<void> => {
     if (!activeSlug || !editorPath || newContent === lastDiskContent()) return;
+    // Never write while chapter folders are being renamed, or into a chapter
+    // folder that has since moved or been archived — writing would recreate
+    // it under its old name as a phantom chapter.
+    if (restructuringRef.current) {
+      throw new Error('Chapters are being rearranged — try saving again in a moment.');
+    }
+    const chapterFolder = /^chapters\/([^/]+)\//.exec(normalizeBookPath(editorPath))?.[1];
+    if (chapterFolder && !(await window.novelEngine.files.exists(activeSlug, `chapters/${chapterFolder}`))) {
+      throw new Error(`Chapter folder "${chapterFolder}" has moved, so this save was skipped rather than recreate it.`);
+    }
     const key = contentKey;
     await window.novelEngine.files.write(activeSlug, editorPath, newContent);
     // Keep the staleness baseline in sync so self-saves don't trigger the
@@ -401,6 +431,50 @@ export function ManuscriptView(): React.ReactElement {
     setMode(next);
   };
 
+  // ── Chapter restructuring (reorder/rename/insert/move/archive + undo) ─────
+  const structure = useChapterStructure(activeSlug, {
+    // Save the open editor first so nothing is written to a folder that's about to be renamed.
+    // Save through the editor itself, so its unsaved flag clears and it
+    // won't auto-save again (to a folder that's about to be renamed) when it closes.
+    onBeforeChange: async () => {
+      const api = editorApiRef.current;
+      if (!editing || !api?.isDirty() || (isTrackedDraft && agentBusy)) return;
+      await api.save();
+    },
+    hasUnsavedChanges: () => editorApiRef.current?.isDirty() ?? false,
+    onChanged: (renamed, focus) => {
+      setSelectedSlug((prev) => {
+        const next = focus ?? (prev && renamed[prev] ? renamed[prev] : prev);
+        if (next !== prev) {
+          awaitedSlugRef.current = next;
+          // Never wait forever (e.g. if the list refresh fails).
+          setTimeout(() => {
+            if (awaitedSlugRef.current === next) awaitedSlugRef.current = null;
+          }, 5000);
+        }
+        return next;
+      });
+      setFileOverride((prev) => remapChapterPath(prev, renamed));
+    },
+  });
+
+  restructuringRef.current = structure.pending;
+
+  // Ctrl/Cmd+Z on the Manuscript view (outside text) undoes chapter changes.
+  const structureRef = useRef(structure);
+  structureRef.current = structure;
+  useEffect(() => {
+    if (currentView !== 'manuscript') return;
+    const onKeyDown = (e: KeyboardEvent): void => {
+      const action = structuralUndoKey(e);
+      if (!action) return;
+      e.preventDefault();
+      void (action === 'undo' ? structureRef.current.undo() : structureRef.current.redo());
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [currentView]);
+
   const handleExternalReload = (): void => {
     setExternalChange(false);
     setLoadedContent(null);
@@ -439,6 +513,8 @@ export function ManuscriptView(): React.ReactElement {
         onOpenNotes={handleOpenNotes}
         onDeepDive={(slug) => void deepDive(slug)}
         isDeepDiving={isDeepDiving}
+        structure={structure}
+        oddFolders={oddFolders}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -526,7 +602,7 @@ export function ManuscriptView(): React.ReactElement {
         )}
 
         {editing && (
-          <div className="flex min-h-0 flex-1 flex-col">
+          <div data-editor-pane className="flex min-h-0 flex-1 flex-col">
             {isTrackedDraft && editorPath && (
               <div className="flex shrink-0 items-center gap-2 border-b border-ne-spark/30 bg-ne-spark/10 px-6 py-2">
                 {agentBusy ? (
@@ -577,7 +653,7 @@ export function ManuscriptView(): React.ReactElement {
                   key={`wysiwyg:${editorPath}:${editorReloadKey}`}
                   filePath={editorPath}
                   initialContent={editorContent}
-                  disabled={isTrackedDraft && agentBusy}
+                  disabled={(isTrackedDraft && agentBusy) || structure.pending}
                   onSave={saveEditorContent}
                   onApi={setEditorApi}
                   onClose={() => {
@@ -590,7 +666,7 @@ export function ManuscriptView(): React.ReactElement {
                   key={`raw:${editorPath}:${editorReloadKey}`}
                   filePath={editorPath}
                   initialContent={editorContent}
-                  disabled={isTrackedDraft && agentBusy}
+                  disabled={(isTrackedDraft && agentBusy) || structure.pending}
                   onSave={saveEditorContent}
                   onApi={setEditorApi}
                   onClose={() => {

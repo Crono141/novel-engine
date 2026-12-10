@@ -1,12 +1,17 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChapterEditStatus } from '@domain/types';
+import { parseChapterFolder, RESTRUCTURE_TEMP_PREFIX, type ChapterSection } from '@domain/chapterLayout';
 import { useFileChangeStore } from '../../stores/fileChangeStore';
-import { DeleteConfirmModal, useDeleteFile } from '../Files/DeleteConfirmModal';
+import { STRUCTURE_LOCKED_HINT } from '../../hooks/useAgentBusy';
+import { ActionMenu, useActionMenu, type ActionMenuItem } from '../common/ActionMenu';
+import { ConfirmDialog } from '../common/ConfirmDialog';
 import { Icon } from '../common/Icon';
+import type { ChapterStructureApi } from './useChapterStructure';
 
 // ── Chapter list (same source + parsing as the legacy ChaptersPanel) ─────────
 
-export type ChapterKind = 'copyright' | 'dedication' | 'body' | 'backmatter';
+/** copyright/dedication are the fixed front-matter slots; frontmatter is any other front-matter page. */
+export type ChapterKind = 'copyright' | 'dedication' | 'frontmatter' | 'body' | 'backmatter';
 
 export type ChapterInfo = {
   slug: string;
@@ -33,42 +38,61 @@ function slugify(text: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
-function parseChapterName(folderName: string): { number: number; title: string; kind: ChapterKind } {
-  const zMatch = folderName.match(/^z(\d+)-(.+)$/i);
-  if (zMatch) {
-    return { number: parseInt(zMatch[1], 10), title: humanize(zMatch[2]), kind: 'backmatter' };
+/** Rail kind/title for a chapter folder, using the same rules as chapter restructuring; null if it isn't one. */
+function parseChapterName(folderName: string): { number: number; title: string; kind: ChapterKind } | null {
+  const parsed = parseChapterFolder(folderName);
+  if (!parsed) return null;
+  if (parsed.section === 'back') return { number: parsed.number, title: humanize(parsed.titleSlug), kind: 'backmatter' };
+  if (parsed.section === 'body') return { number: parsed.number, title: humanize(parsed.titleSlug), kind: 'body' };
+  if (parsed.fixed) {
+    return parsed.number === 0
+      ? { number: 0, title: 'Copyright', kind: 'copyright' }
+      : { number: 1, title: 'Dedication', kind: 'dedication' };
   }
-  const fmMatch = folderName.match(/^00-(\d+)-(.+)$/);
-  if (fmMatch) {
-    const subIndex = parseInt(fmMatch[1], 10);
-    if (subIndex === 0) return { number: 0, title: 'Copyright', kind: 'copyright' };
-    if (subIndex === 1) return { number: 1, title: 'Dedication', kind: 'dedication' };
-    return { number: subIndex, title: humanize(fmMatch[2]), kind: 'copyright' };
-  }
-  const match = folderName.match(/^(\d+)-(.+)$/);
-  if (!match) return { number: 0, title: folderName, kind: 'body' };
-  return { number: parseInt(match[1], 10), title: humanize(match[2]), kind: 'body' };
+  return { number: parsed.number, title: humanize(parsed.titleSlug), kind: 'frontmatter' };
 }
+
+/** A folder under chapters/ that isn't a chapter. */
+export type OddFolder = {
+  name: string;
+  /** A temporary folder left by an interrupted chapter change — needs fixing. */
+  leftover: boolean;
+};
 
 const KIND_ORDER: Record<ChapterKind, number> = {
   copyright: 0,
   dedication: 1,
-  body: 2,
-  backmatter: 3,
+  frontmatter: 2,
+  body: 3,
+  backmatter: 4,
 };
+
+/** The section a chapter belongs to in the rail (and in chapter restructuring). */
+export function sectionOf(kind: ChapterKind): ChapterSection {
+  if (kind === 'body') return 'body';
+  if (kind === 'backmatter') return 'back';
+  return 'front';
+}
+
+/** Copyright and dedication keep their slots; everything else can be moved and renamed. */
+function isFixed(kind: ChapterKind): boolean {
+  return kind === 'copyright' || kind === 'dedication';
+}
 
 /**
  * Chapter inventory for the manuscript screen — same listDir + wordCount +
  * exists checks ChaptersPanel performs, refreshed on every file change.
  */
-export function useChapterList(activeSlug: string): { chapters: ChapterInfo[]; loading: boolean } {
+export function useChapterList(activeSlug: string): { chapters: ChapterInfo[]; oddFolders: OddFolder[]; loading: boolean } {
   const revision = useFileChangeStore((s) => s.revision);
   const [chapters, setChapters] = useState<ChapterInfo[]>([]);
+  const [oddFolders, setOddFolders] = useState<OddFolder[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (!activeSlug) {
       setChapters([]);
+      setOddFolders([]);
       setLoading(false);
       return;
     }
@@ -80,7 +104,14 @@ export function useChapterList(activeSlug: string): { chapters: ChapterInfo[]; l
         const entries = await window.novelEngine.files.listDir(activeSlug, 'chapters');
         if (cancelled) return;
 
-        const chapterDirs = entries.filter((e) => e.isDirectory);
+        // Folders that aren't chapters are listed separately (never as movable rows):
+        // a .restructure-… leftover needs fixing; anything else is just shown.
+        const dirs = entries.filter((e) => e.isDirectory);
+        const chapterDirs = dirs.filter((e) => !e.name.startsWith('.') && parseChapterName(e.name) !== null);
+        const odd = dirs
+          .filter((e) => !chapterDirs.includes(e) && (!e.name.startsWith('.') || e.name.startsWith(RESTRUCTURE_TEMP_PREFIX)))
+          .map((e) => ({ name: e.name, leftover: e.name.startsWith(RESTRUCTURE_TEMP_PREFIX) }));
+        if (!cancelled) setOddFolders(odd);
         if (chapterDirs.length === 0) {
           if (!cancelled) {
             setChapters([]);
@@ -104,7 +135,7 @@ export function useChapterList(activeSlug: string): { chapters: ChapterInfo[]; l
 
         const infos = await Promise.all(
           chapterDirs.map(async (dir) => {
-            const { number, title, kind } = parseChapterName(dir.name);
+            const { number, title, kind } = parseChapterName(dir.name) ?? { number: 0, title: dir.name, kind: 'body' as const };
             let hasDraft = false;
             let hasNotes = false;
             try {
@@ -129,6 +160,7 @@ export function useChapterList(activeSlug: string): { chapters: ChapterInfo[]; l
       } catch {
         if (!cancelled) {
           setChapters([]);
+          setOddFolders([]);
           setLoading(false);
         }
       }
@@ -139,7 +171,7 @@ export function useChapterList(activeSlug: string): { chapters: ChapterInfo[]; l
     };
   }, [activeSlug, revision]);
 
-  return { chapters, loading };
+  return { chapters, oddFolders, loading };
 }
 
 // ── Rail ──────────────────────────────────────────────────────────────────────
@@ -153,33 +185,111 @@ type ChapterRailProps = {
   onOpenNotes: (slug: string) => void;
   onDeepDive: (slug: string) => void;
   isDeepDiving: boolean;
+  /** Restructuring (reorder, rename, insert, move, archive, undo) — see useChapterStructure. */
+  structure: ChapterStructureApi;
+  /** Folders under chapters/ that aren't chapters (shown apart, never movable). */
+  oddFolders?: OddFolder[];
 };
+
+type DropTarget = { slug: string; position: 'before' | 'after' };
+
+const DRAG_TYPE = 'application/x-novel-engine-chapter';
+
+function RenameBox({
+  initial,
+  onCommit,
+  onCancel,
+}: {
+  initial: string;
+  onCommit: (title: string) => void;
+  onCancel: () => void;
+}): React.ReactElement {
+  const [value, setValue] = useState(initial);
+  const doneRef = useRef(false);
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    ref.current?.focus();
+    ref.current?.select();
+  }, []);
+  const finish = (commit: boolean): void => {
+    if (doneRef.current) return;
+    doneRef.current = true;
+    if (commit && value.trim() && value.trim() !== initial) onCommit(value.trim());
+    else onCancel();
+  };
+  return (
+    <input
+      ref={ref}
+      aria-label={`New title for ${initial}`}
+      value={value}
+      onChange={(e) => setValue(e.target.value)}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') finish(true);
+        if (e.key === 'Escape') finish(false);
+      }}
+      onBlur={() => finish(true)}
+      className="w-full rounded border border-ne-brass/60 bg-ne-bg0 px-1 py-0.5 text-[12.5px] text-ne-ink outline-none"
+    />
+  );
+}
 
 function ChapterRow({
   chapter,
   isSelected,
+  locked,
+  renaming,
+  menuItems,
+  dropIndicator,
+  dragging,
   onSelect,
-  onOpenNotes,
-  onDeepDive,
-  isDeepDiving,
-  onRequestDelete,
+  onCommitRename,
+  onCancelRename,
+  dragHandlers,
 }: {
   chapter: ChapterInfo;
   isSelected: boolean;
+  locked: boolean;
+  renaming: boolean;
+  menuItems: ActionMenuItem[] | null;
+  dropIndicator: 'before' | 'after' | null;
+  dragging: boolean;
   onSelect: () => void;
-  onOpenNotes: () => void;
-  onDeepDive: () => void;
-  isDeepDiving: boolean;
-  onRequestDelete: (e: React.MouseEvent) => void;
+  onCommitRename: (title: string) => void;
+  onCancelRename: () => void;
+  dragHandlers: React.HTMLAttributes<HTMLDivElement> & { draggable: boolean };
 }): React.ReactElement {
-  const [menuOpen, setMenuOpen] = useState(false);
+  const menu = useActionMenu();
   const isCopyright = chapter.kind === 'copyright';
+  const movable = !isFixed(chapter.kind);
+  const label = `Actions for ${chapter.title}`;
 
   return (
-    <div className="group relative">
+    <div
+      className={`group relative ${dragging ? 'opacity-40' : ''}`}
+      data-chapter={chapter.slug}
+      {...dragHandlers}
+    >
+      {dropIndicator === 'before' && (
+        <div className="pointer-events-none absolute inset-x-1 -top-px z-10 h-0.5 rounded bg-ne-brass" />
+      )}
+      {movable && (
+        <span
+          aria-hidden="true"
+          title={locked ? STRUCTURE_LOCKED_HINT : 'Drag to reorder'}
+          className={`absolute left-0 top-1/2 -translate-y-1/2 px-0.5 opacity-0 transition-opacity group-hover:opacity-100 ${
+            locked ? 'cursor-not-allowed text-ne-ink-faint/40' : 'cursor-grab text-ne-ink-faint'
+          }`}
+        >
+          <Icon name="grip" size={11} />
+        </span>
+      )}
       <button
         onClick={onSelect}
-        className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors ${
+        onContextMenu={menuItems ? menu.triggerProps.onContextMenu : undefined}
+        onKeyDown={menuItems ? menu.triggerProps.onKeyDown : undefined}
+        className={`flex w-full items-center gap-2.5 rounded-md py-2 pl-3 pr-2.5 text-left transition-colors ${
           isSelected ? 'bg-ne-brass-dim' : 'hover:bg-ne-bg1'
         }`}
       >
@@ -191,13 +301,17 @@ function ChapterRow({
           {chapter.kind === 'backmatter' ? `z${chapter.number}` : chapter.number}
         </span>
         <span className="min-w-0 flex-1">
-          <span
-            className={`block truncate text-[12.5px] font-medium ${
-              isSelected ? 'text-ne-ink' : 'text-ne-ink-dim'
-            }`}
-          >
-            {chapter.title}
-          </span>
+          {renaming ? (
+            <RenameBox initial={chapter.title} onCommit={onCommitRename} onCancel={onCancelRename} />
+          ) : (
+            <span
+              className={`block truncate text-[12.5px] font-medium ${
+                isSelected ? 'text-ne-ink' : 'text-ne-ink-dim'
+              }`}
+            >
+              {chapter.title}
+            </span>
+          )}
           <span className="block text-[10.5px] tabular-nums text-ne-ink-faint">
             {chapter.wordCount > 0 ? `${chapter.wordCount.toLocaleString()} words` : '—'}
           </span>
@@ -221,69 +335,37 @@ function ChapterRow({
         )}
       </button>
 
-      {/* Context menu trigger — hover reveal (copyright is display-only) */}
-      {!isCopyright && (
+      {/* ⋯ menu — hover or keyboard focus reveals it (copyright is display-only) */}
+      {menuItems && (
         <button
+          type="button"
+          aria-label={label}
+          aria-haspopup="menu"
+          title="Chapter actions"
           onClick={(e) => {
             e.stopPropagation();
-            setMenuOpen((prev) => !prev);
+            menu.openFromElement(e.currentTarget);
           }}
-          title="Chapter actions"
-          className="absolute right-1.5 top-1.5 rounded p-0.5 text-ne-ink-faint opacity-0 transition-opacity hover:text-ne-ink group-hover:opacity-100"
+          className="absolute right-1 top-1 rounded bg-ne-bg1/80 p-0.5 text-ne-ink-faint opacity-0 transition-opacity hover:text-ne-ink focus:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
         >
-          <Icon name="chevronDown" size={12} strokeWidth={2} />
+          <Icon name="more" size={13} />
         </button>
       )}
-
-      {menuOpen && (
-        <>
-          <div className="fixed inset-0 z-30" onClick={() => setMenuOpen(false)} />
-          <div className="absolute right-1 top-7 z-40 w-44 rounded-lg border border-ne-line bg-ne-bg1 py-1 shadow-xl">
-            <button
-              onClick={() => {
-                setMenuOpen(false);
-                onOpenNotes();
-              }}
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ne-ink-dim hover:bg-ne-bg2 hover:text-ne-ink"
-            >
-              <Icon name="pencil" size={11} strokeWidth={2} />
-              {chapter.hasNotes ? 'Notes' : 'Notes (new)'}
-            </button>
-            {chapter.kind === 'body' && chapter.hasDraft && (
-              <button
-                onClick={() => {
-                  setMenuOpen(false);
-                  onDeepDive();
-                }}
-                disabled={isDeepDiving}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ne-ink-dim hover:bg-ne-bg2 hover:text-ne-ink disabled:opacity-50"
-              >
-                <Icon name="sparkles" size={11} strokeWidth={2} />
-                {isDeepDiving ? 'Deep Dive…' : 'Deep Dive (Lumen)'}
-              </button>
-            )}
-            <div className="my-1 border-t border-ne-line-soft" />
-            <button
-              onClick={(e) => {
-                setMenuOpen(false);
-                onRequestDelete(e);
-              }}
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ne-sable hover:bg-ne-bg2"
-            >
-              <Icon name="x" size={11} strokeWidth={2} />
-              Delete
-            </button>
-          </div>
-        </>
+      {menu.anchor && menuItems && (
+        <ActionMenu items={menuItems} anchor={menu.anchor} label={label} onClose={menu.close} />
+      )}
+      {dropIndicator === 'after' && (
+        <div className="pointer-events-none absolute inset-x-1 -bottom-px z-10 h-0.5 rounded bg-ne-brass" />
       )}
     </div>
   );
 }
 
 /**
- * ~236px manuscript chapter rail: front matter / story chapters / back matter
- * with the legacy ChaptersPanel management (add back matter, delete, notes,
- * Deep Dive) folded into a per-row context menu.
+ * ~236px manuscript chapter rail — the book's table of contents: front
+ * matter / story chapters / back matter. Rows drag to reorder within their
+ * section; each row's ⋯ menu (or right-click) holds Notes, Deep Dive,
+ * Rename, Insert, Move up/down, Move to another section and Archive.
  */
 export function ChapterRail({
   activeSlug,
@@ -294,22 +376,33 @@ export function ChapterRail({
   onOpenNotes,
   onDeepDive,
   isDeepDiving,
+  structure,
+  oddFolders = [],
 }: ChapterRailProps): React.ReactElement {
   const notifyChange = useFileChangeStore((s) => s.notifyChange);
 
   const [addingBackMatter, setAddingBackMatter] = useState(false);
   const [newChapterTitle, setNewChapterTitle] = useState('');
   const [addingInProgress, setAddingInProgress] = useState(false);
+  const [renamingSlug, setRenamingSlug] = useState<string | null>(null);
+  const [inserting, setInserting] = useState<{ anchor: ChapterInfo; position: 'before' | 'after' } | null>(null);
+  const [insertTitle, setInsertTitle] = useState('');
+  const [drag, setDrag] = useState<{ slug: string; section: ChapterSection } | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
 
-  const { pendingDelete, deleting, requestDelete, confirmDelete, cancelDelete } =
-    useDeleteFile(activeSlug, notifyChange);
+  const locked = structure.locked || structure.pending;
 
   const frontMatter = useMemo(
-    () => chapters.filter((c) => c.kind === 'copyright' || c.kind === 'dedication'),
+    () => chapters.filter((c) => sectionOf(c.kind) === 'front'),
     [chapters],
   );
   const bodyChapters = useMemo(() => chapters.filter((c) => c.kind === 'body'), [chapters]);
   const backMatter = useMemo(() => chapters.filter((c) => c.kind === 'backmatter'), [chapters]);
+
+  const sectionRows = (section: ChapterSection): ChapterInfo[] =>
+    section === 'front' ? frontMatter : section === 'body' ? bodyChapters : backMatter;
+  /** The rows of a section that can move, in order (what the service reorders). */
+  const movableIn = (section: ChapterSection): ChapterInfo[] => sectionRows(section).filter((c) => !isFixed(c.kind));
 
   const handleAddBackMatterChapter = async (): Promise<void> => {
     const title = newChapterTitle.trim();
@@ -335,15 +428,139 @@ export function ChapterRail({
     }
   };
 
-  const requestChapterDelete = (chapter: ChapterInfo, e: React.MouseEvent): void => {
-    const extraWarning =
-      chapter.kind === 'body' && chapter.hasDraft
-        ? 'This is a Verity-authored draft. Deleting it will require re-generation via chat.'
-        : undefined;
-    requestDelete(
-      { path: `chapters/${chapter.slug}`, name: chapter.title, isDirectory: true, extraWarning },
-      e,
+  const moveBy = (chapter: ChapterInfo, delta: -1 | 1): void => {
+    const section = sectionOf(chapter.kind);
+    const order = movableIn(section).map((c) => c.slug);
+    const i = order.indexOf(chapter.slug);
+    const j = i + delta;
+    if (i < 0 || j < 0 || j >= order.length) return;
+    [order[i], order[j]] = [order[j], order[i]];
+    void structure.reorder(section, order);
+  };
+
+  const menuItemsFor = (chapter: ChapterInfo): ActionMenuItem[] | null => {
+    if (chapter.kind === 'copyright') return null;
+    const section = sectionOf(chapter.kind);
+    const fixed = isFixed(chapter.kind);
+    const order = movableIn(section);
+    const index = order.findIndex((c) => c.slug === chapter.slug);
+    const structural = (item: Omit<ActionMenuItem, 'disabled' | 'hint'>): ActionMenuItem => ({
+      ...item,
+      disabled: locked,
+      hint: STRUCTURE_LOCKED_HINT,
+    });
+
+    const items: ActionMenuItem[] = [
+      {
+        id: 'notes',
+        label: chapter.hasNotes ? 'Notes' : 'Notes (new)',
+        icon: 'pencil',
+        onSelect: () => onOpenNotes(chapter.slug),
+      },
+    ];
+    if (chapter.kind === 'body' && chapter.hasDraft) {
+      items.push({
+        id: 'deep-dive',
+        label: isDeepDiving ? 'Deep Dive…' : 'Deep Dive (Lumen)',
+        icon: 'sparkles',
+        disabled: isDeepDiving,
+        onSelect: () => onDeepDive(chapter.slug),
+      });
+    }
+    if (!fixed) {
+      items.push(
+        structural({ id: 'rename', label: 'Rename', icon: 'pencil', separatorBefore: true, onSelect: () => setRenamingSlug(chapter.slug) }),
+        structural({ id: 'insert-before', label: 'Insert chapter before', icon: 'plus', onSelect: () => setInserting({ anchor: chapter, position: 'before' }) }),
+      );
+    }
+    items.push(
+      structural({
+        id: 'insert-after',
+        label: 'Insert chapter after',
+        icon: 'plus',
+        separatorBefore: fixed,
+        onSelect: () => setInserting({ anchor: chapter, position: 'after' }),
+      }),
     );
+    if (!fixed) {
+      if (index > 0) items.push(structural({ id: 'move-up', label: 'Move up', icon: 'arrowUp', onSelect: () => moveBy(chapter, -1) }));
+      if (index >= 0 && index < order.length - 1) {
+        items.push(structural({ id: 'move-down', label: 'Move down', icon: 'arrowDown', onSelect: () => moveBy(chapter, 1) }));
+      }
+      const targets: { section: ChapterSection; label: string }[] =
+        section === 'body'
+          ? [{ section: 'front', label: 'Move to front matter' }, { section: 'back', label: 'Move to back matter' }]
+          : [{ section: 'body', label: 'Move to story chapters' }];
+      targets.forEach((t, i) =>
+        items.push(
+          structural({
+            id: `to-${t.section}`,
+            label: t.label,
+            icon: 'folder',
+            separatorBefore: i === 0,
+            onSelect: () => void structure.moveToSection(chapter.slug, t.section),
+          }),
+        ),
+      );
+      items.push(
+        structural({
+          id: 'archive',
+          label: 'Archive',
+          icon: 'archive',
+          separatorBefore: true,
+          onSelect: () => void structure.archive(chapter.slug),
+        }),
+      );
+    }
+    return items;
+  };
+
+  // ── Drag and drop (native HTML5, within one section) ───────────────────────
+
+  const dragHandlersFor = (chapter: ChapterInfo): React.HTMLAttributes<HTMLDivElement> & { draggable: boolean } => {
+    const section = sectionOf(chapter.kind);
+    const movable = !isFixed(chapter.kind);
+    return {
+      draggable: movable && !locked && renamingSlug === null,
+      onDragStart: (e) => {
+        if (!movable || locked) {
+          e.preventDefault();
+          return;
+        }
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData(DRAG_TYPE, chapter.slug);
+        e.dataTransfer.setData('text/plain', chapter.title);
+        setDrag({ slug: chapter.slug, section });
+      },
+      onDragOver: (e) => {
+        if (!drag || drag.section !== section || !movable) return; // only within a section
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        const rect = e.currentTarget.getBoundingClientRect();
+        const position = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+        if (dropTarget?.slug !== chapter.slug || dropTarget.position !== position) {
+          setDropTarget({ slug: chapter.slug, position });
+        }
+      },
+      onDrop: (e) => {
+        if (!drag || drag.section !== section || !movable) return;
+        e.preventDefault();
+        const target = dropTarget ?? { slug: chapter.slug, position: 'before' as const };
+        const order = movableIn(section).map((c) => c.slug).filter((s) => s !== drag.slug);
+        const at = order.indexOf(target.slug);
+        if (at >= 0) {
+          order.splice(target.position === 'before' ? at : at + 1, 0, drag.slug);
+          const before = movableIn(section).map((c) => c.slug);
+          if (order.join('/') !== before.join('/')) void structure.reorder(section, order);
+        }
+        setDrag(null);
+        setDropTarget(null);
+      },
+      onDragEnd: () => {
+        setDrag(null);
+        setDropTarget(null);
+      },
+    };
   };
 
   const renderRow = (chapter: ChapterInfo): React.ReactElement => (
@@ -351,11 +568,18 @@ export function ChapterRail({
       key={chapter.slug}
       chapter={chapter}
       isSelected={chapter.slug === selectedSlug}
+      locked={locked}
+      renaming={renamingSlug === chapter.slug}
+      menuItems={menuItemsFor(chapter)}
+      dropIndicator={dropTarget?.slug === chapter.slug && drag?.slug !== chapter.slug ? dropTarget.position : null}
+      dragging={drag?.slug === chapter.slug}
       onSelect={() => onSelect(chapter.slug)}
-      onOpenNotes={() => onOpenNotes(chapter.slug)}
-      onDeepDive={() => onDeepDive(chapter.slug)}
-      isDeepDiving={isDeepDiving}
-      onRequestDelete={(e) => requestChapterDelete(chapter, e)}
+      onCommitRename={(title) => {
+        setRenamingSlug(null);
+        void structure.rename(chapter.slug, title);
+      }}
+      onCancelRename={() => setRenamingSlug(null)}
+      dragHandlers={dragHandlersFor(chapter)}
     />
   );
 
@@ -365,10 +589,18 @@ export function ChapterRail({
     </div>
   );
 
+  const confirmInsert = (): void => {
+    if (!inserting || !insertTitle.trim()) return;
+    const { anchor, position } = inserting;
+    setInserting(null);
+    setInsertTitle('');
+    void structure.insert(anchor.slug, position, insertTitle.trim());
+  };
+
   return (
     <aside className="flex w-[236px] shrink-0 flex-col border-r border-ne-line bg-ne-bg0">
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
-        {loading ? (
+        {loading && chapters.length === 0 ? (
           <div className="space-y-2 px-1 pt-2">
             {[1, 2, 3].map((i) => (
               <div key={i} className="h-11 animate-pulse rounded-md bg-ne-bg1" />
@@ -394,6 +626,58 @@ export function ChapterRail({
             )}
             {sectionHeader('BACK MATTER')}
             {backMatter.map(renderRow)}
+            {oddFolders.some((f) => f.leftover) && (
+              <>
+                {sectionHeader('NEEDS ATTENTION')}
+                {oddFolders
+                  .filter((f) => f.leftover)
+                  .map((f) => (
+                    <div
+                      key={f.name}
+                      className="mx-1 mb-1 rounded-md border border-ne-sable/40 bg-ne-sable/10 px-2.5 py-2 text-[11px] text-ne-ink-dim"
+                    >
+                      <div className="break-all font-ne-mono text-[10.5px] text-ne-ink" title={`chapters/${f.name}`}>
+                        chapters/{f.name}
+                      </div>
+                      <p className="mt-0.5">A chapter change was interrupted and left this folder behind. Nothing is lost.</p>
+                      <div className="mt-1 flex gap-3">
+                        <button
+                          type="button"
+                          onClick={() => void structure.recover()}
+                          disabled={locked}
+                          title={locked ? STRUCTURE_LOCKED_HINT : undefined}
+                          className="font-semibold text-ne-brass hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          Fix now
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            window.novelEngine.files
+                              .showInFolder(activeSlug, `chapters/${f.name}`)
+                              .catch((err: unknown) => console.error('Show in file manager failed:', err));
+                          }}
+                          className="text-ne-ink-dim hover:text-ne-ink hover:underline"
+                        >
+                          Show in file manager
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+              </>
+            )}
+            {oddFolders.some((f) => !f.leftover) && (
+              <>
+                {sectionHeader('OTHER FOLDERS')}
+                {oddFolders
+                  .filter((f) => !f.leftover)
+                  .map((f) => (
+                    <div key={f.name} className="truncate px-2.5 py-1 text-[11px] text-ne-ink-faint" title="Not a chapter — its name doesn't start with a chapter number">
+                      {f.name}
+                    </div>
+                  ))}
+              </>
+            )}
             {addingBackMatter ? (
               <div className="mt-1 flex items-center gap-1.5 rounded-md border border-ne-line bg-ne-bg1 px-2 py-1.5">
                 <input
@@ -433,15 +717,66 @@ export function ChapterRail({
         )}
       </div>
 
-      {pendingDelete && (
-        <DeleteConfirmModal
-          name={pendingDelete.name}
-          isDirectory={pendingDelete.isDirectory}
-          deleting={deleting}
-          onConfirm={confirmDelete}
-          onCancel={cancelDelete}
-          extraWarning={pendingDelete.extraWarning}
-        />
+      {structure.notice && (
+        <div
+          role={structure.notice.tone === 'error' ? 'alert' : 'status'}
+          className={`mx-2 mb-2 flex items-start gap-2 rounded-md border px-2.5 py-1.5 text-[11px] ${
+            structure.notice.tone === 'error'
+              ? 'border-ne-sable/40 bg-ne-sable/10 text-ne-ink'
+              : 'border-ne-line bg-ne-bg1 text-ne-ink-dim'
+          }`}
+        >
+          <span className="min-w-0 flex-1">{structure.notice.text}</span>
+          {structure.notice.action && (
+            <button
+              type="button"
+              onClick={() => void (structure.notice?.action === 'redo' ? structure.redo() : structure.undo())}
+              disabled={locked}
+              title={locked ? STRUCTURE_LOCKED_HINT : undefined}
+              className="shrink-0 font-semibold text-ne-brass hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {structure.notice.action === 'redo' ? 'Redo' : 'Undo'}
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label="Dismiss"
+            onClick={structure.dismissNotice}
+            className="shrink-0 text-ne-ink-faint hover:text-ne-ink"
+          >
+            <Icon name="x" size={10} strokeWidth={2} />
+          </button>
+        </div>
+      )}
+
+      {inserting && (
+        <ConfirmDialog
+          title={`Insert a chapter ${inserting.position} “${inserting.anchor.title}”`}
+          confirmLabel="Insert"
+          autoFocusConfirm={false}
+          confirmDisabled={!insertTitle.trim()}
+          onConfirm={confirmInsert}
+          onCancel={() => {
+            setInserting(null);
+            setInsertTitle('');
+          }}
+        >
+          <label className="block">
+            <span className="mb-1 block">Chapter title</span>
+            <input
+              type="text"
+              value={insertTitle}
+              onChange={(e) => setInsertTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') confirmInsert();
+              }}
+              // eslint-disable-next-line jsx-a11y/no-autofocus
+              autoFocus
+              className="w-full rounded-md border border-ne-line bg-ne-bg0 px-2 py-1 text-xs text-ne-ink outline-none focus:border-ne-brass/60"
+            />
+          </label>
+          <p className="text-ne-ink-faint">The chapters after it are renumbered.</p>
+        </ConfirmDialog>
       )}
     </aside>
   );

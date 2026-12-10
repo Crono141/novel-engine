@@ -4,6 +4,8 @@ import type {
   StreamEvent,
 } from '@domain/types';
 
+import { rewriteChapterRefs } from '@domain/chapterLayout';
+
 const LEDGER_PATH = 'source/motif-ledger.json';
 
 const EMPTY_LEDGER: MotifLedger = {
@@ -357,13 +359,33 @@ export class MotifLedgerService implements IMotifLedgerService {
     await this.fs.writeFile(bookSlug, LEDGER_PATH, json);
   }
 
+  /**
+   * Chapter folders were renamed: rewrite every whole-token mention of an old
+   * folder name in the ledger (audit log slugs, occurrences, first
+   * appearances, device/foreshadow chapters, phrase limits). Bare chapter
+   * numbers ("Ch 3") are ambiguous and left alone. Works on the raw JSON so
+   * nothing else in the file is reformatted or re-normalised.
+   */
+  async rewriteChapterReferences(bookSlug: string, renames: Record<string, string>): Promise<void> {
+    let raw: string;
+    try {
+      raw = await this.fs.readFile(bookSlug, LEDGER_PATH);
+    } catch {
+      return; // no ledger yet
+    }
+    const next = rewriteChapterRefs(raw, renames);
+    if (next === raw) return;
+    JSON.parse(next); // never write a ledger that no longer parses (throws)
+    await this.fs.writeFile(bookSlug, LEDGER_PATH, next);
+  }
+
   async getUnauditedChapters(bookSlug: string): Promise<string[]> {
     const ledger = await this.load(bookSlug);
     const auditedSlugs = new Set(ledger.auditLog.map((a) => a.chapterSlug));
     try {
       const entries = await this.fs.listDirectory(bookSlug, 'chapters');
       const chapterSlugs = entries
-        .filter((e) => e.isDirectory)
+        .filter((e) => e.isDirectory && !e.name.startsWith('.'))
         .map((e) => e.name)
         .sort();
       return chapterSlugs.filter((slug) => !auditedSlugs.has(slug));
