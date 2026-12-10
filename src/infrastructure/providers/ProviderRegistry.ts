@@ -178,6 +178,14 @@ export class ProviderRegistry implements IProviderRegistry {
     this.rebuildModelIndex();
     this.persistConfigs();
 
+    // A changed context cap applies to the next request right away.
+    if ('maxContextTokens' in partial && partial.maxContextTokens !== existing.maxContextTokens) {
+      const provider = this.providers.get(providerId);
+      if (provider && 'setMaxContextTokens' in provider && typeof (provider as { setMaxContextTokens: unknown }).setMaxContextTokens === 'function') {
+        (provider as { setMaxContextTokens: (tokens: number | undefined) => void }).setMaxContextTokens(partial.maxContextTokens);
+      }
+    }
+
     // If the baseUrl changed, notify the provider instance so it can
     // reconnect to the new endpoint without requiring an app restart.
     if (partial.baseUrl !== undefined && partial.baseUrl !== existing.baseUrl) {

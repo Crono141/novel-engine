@@ -188,15 +188,19 @@ export class ChatService implements IChatService {
 
     // Look up model's context window for budget-aware context building, capped at global ceiling
     const modelInfo = this.providers.listAllModels().find(m => m.id === effectiveModel);
+    // A user cap on the provider (e.g. Ollama's "Max context") applies at once.
+    const providerContextCap = this.providers.getProviderConfig(activeProvider.providerId)?.maxContextTokens ?? Infinity;
     const modelContextWindow = Math.min(
       modelInfo?.contextWindow ?? MAX_CALL_CONTEXT_TOKENS,
       MAX_CALL_CONTEXT_TOKENS,
+      providerContextCap,
     );
     // Planning sessions inline the book, so an unknown window on a local
     // model is treated as small rather than as the 250K ceiling.
     const planningContextWindow = Math.min(
       modelInfo?.contextWindow ?? (isClaudeCli ? MAX_CALL_CONTEXT_TOKENS : STORY_PLANNING_UNKNOWN_WINDOW_TOKENS),
       MAX_CALL_CONTEXT_TOKENS,
+      providerContextCap,
     );
 
     // Step 3: Load the agent metadata and system prompt

@@ -439,6 +439,8 @@ Choose between **Light**, **Dark** (default), or **System** (follows OS preferen
 
 Configure AI providers in the **Providers** section. Claude CLI is the built-in provider and cannot be removed.
 
+**Ollama context size.** Ollama sets aside memory for the whole context it is asked for, so Novel Engine doesn't ask for a model's full advertised context (often 128K tokens, which can need far more memory than the model itself). For a local Ollama it works out how much context fits in your free memory next to the model, and asks for just enough for each conversation (8K, 16K, 32K…, so the model rarely has to reload). Long conversations are trimmed to fit. To set a limit yourself, for example for a remote Ollama, enter **Max context (tokens)** under Ollama. Leave it blank for automatic.
+
 ### OS Notifications
 
 Toggle desktop notifications for when agent calls complete (useful for long-running tasks like full manuscript reads).

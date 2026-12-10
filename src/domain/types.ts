@@ -340,6 +340,8 @@ export type ProviderConfig = {
   baseUrl?: string;                      // custom endpoint for self-hosted / proxied
   models: ModelInfo[];                   // models available through this provider
   defaultModel?: string;                 // preferred model ID from this provider
+  /** Upper limit on context tokens (Ollama): caps context building and the size requested from the server. */
+  maxContextTokens?: number;
   capabilities: ProviderCapability[];
 };
 
