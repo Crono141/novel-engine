@@ -119,9 +119,11 @@ jobs:
           if-no-files-found: error
 
   # ── Create a draft GitHub Release ──────────────────────────────
+  # Runs even if a platform failed or never got a runner (macOS capacity is
+  # often short); the Linux and Windows installers are required below.
   release:
     needs: [resolve-version, build]
-    if: github.event_name == 'push' || inputs.publish
+    if: always() && needs.resolve-version.result == 'success' && (github.event_name == 'push' || inputs.publish)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -149,6 +151,13 @@ jobs:
             -o -name "*.AppImage" \
           \) -exec cp {} release-files/ \;
           cd release-files
+          for required in '*-linux-x64.AppImage' '*-win32-x64.exe'; do
+            if ! compgen -G "$required" > /dev/null; then
+              echo "::error::Missing required installer: $required"
+              exit 1
+            fi
+          done
+          compgen -G '*-darwin-*' > /dev/null || echo "::warning::No macOS build in this release"
           sha256sum * > CHECKSUMS.txt
           ls -la
 
