@@ -6,6 +6,7 @@ import { Icon } from '../../common/Icon';
 import { ProseViewer, useBookFile } from '../../common/ProseViewer';
 import { VersionHistoryModal } from '../../common/VersionHistoryModal';
 import { BookFileEditor, type BookFileEditorHandle } from '../../Editor/BookFileEditor';
+import { captureScrollAnchor, restoreScrollAnchor } from '../../../util/scrollAnchor';
 import { UnsavedTextBanner } from '../../Manuscript/UnsavedTextBanner';
 
 type Mode = 'reader' | 'editor' | 'raw';
@@ -49,6 +50,8 @@ export function ChapterTab(): React.ReactElement {
   const [historyPath, setHistoryPath] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>('reader');
   const editorRef = useRef<BookFileEditorHandle | null>(null);
+  /** The area that shows the Reader, Editor or RAW (for keeping your place across a switch). */
+  const viewRef = useRef<HTMLDivElement | null>(null);
 
   // Book switch → reset so the new book's default is adopted.
   useEffect(() => {
@@ -60,8 +63,10 @@ export function ChapterTab(): React.ReactElement {
   /** Switching Editor ⇄ RAW carries unsaved work across. */
   const changeMode = async (next: Mode): Promise<void> => {
     if (next === mode) return;
+    const place = captureScrollAnchor(viewRef.current);
     if (mode !== 'reader' && next !== 'reader') await editorRef.current?.prepareModeSwitch();
     setMode(next);
+    restoreScrollAnchor(() => viewRef.current, place);
   };
 
   /**
@@ -187,6 +192,7 @@ export function ChapterTab(): React.ReactElement {
         )}
       </div>
 
+      <div ref={viewRef} className="flex min-h-0 flex-1 flex-col">
       {mode !== 'reader' && selected && activeSlug ? (
         <BookFileEditor
           key={`${activeSlug}:${selected}`}
@@ -201,7 +207,7 @@ export function ChapterTab(): React.ReactElement {
         />
       ) : (
         /* Typeset draft */
-        <div className="min-h-0 flex-1 overflow-y-auto px-8 py-6 pb-14">
+        <div data-scroll-root className="min-h-0 flex-1 overflow-y-auto px-8 py-6 pb-14">
           {error ? (
             <div className="pt-8 text-center text-sm text-ne-ink-faint">
               No draft yet for {selected ? chapterLabel(selected) : 'this chapter'}.
@@ -213,6 +219,7 @@ export function ChapterTab(): React.ReactElement {
           )}
         </div>
       )}
+      </div>
 
       {/* Jump to the manuscript view */}
       {selected && (

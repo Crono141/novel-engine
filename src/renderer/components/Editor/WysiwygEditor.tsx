@@ -100,6 +100,7 @@ export function WysiwygEditor({
           class: `${PROSE_CLASS} max-w-[68ch] min-h-full outline-none`,
           spellcheck: 'true',
           'aria-label': 'Chapter editor',
+          'data-prose-root': 'true',
         },
       },
       onCreate: ({ editor: e }) => {
@@ -249,6 +250,7 @@ export function WysiwygEditor({
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div
+          data-scroll-root
           className={`min-h-0 overflow-y-auto px-10 py-12 pb-24 ${showHistory ? 'w-1/2' : 'flex-1'} ${disabled ? 'opacity-60' : ''}`}
           onMouseDown={(e) => {
             marginPressRef.current = e.target === e.currentTarget;

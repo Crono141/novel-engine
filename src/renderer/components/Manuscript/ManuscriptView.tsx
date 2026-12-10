@@ -8,6 +8,7 @@ import { useViewStore } from '../../stores/viewStore';
 import { useOpenEditorStore } from '../../stores/openEditorStore';
 import { useChapterDeepDive } from '../../hooks/useChapterDeepDive';
 import { BookFileEditor, type BookFileEditorHandle } from '../Editor/BookFileEditor';
+import { captureScrollAnchor, restoreScrollAnchor } from '../../util/scrollAnchor';
 import { FindReplaceModal } from '../Files/FindReplaceModal';
 import { Icon } from '../common/Icon';
 import { ProseViewer, useBookFile } from '../common/ProseViewer';
@@ -259,6 +260,8 @@ export function ManuscriptView(): React.ReactElement {
   // ── Editor (shared with the Workspace's Chapter tab) ───────────────────────
   const editing = mode !== 'reader';
   const editorRef = useRef<BookFileEditorHandle | null>(null);
+  /** The area that shows the Reader, Editor or RAW (for keeping your place across a switch). */
+  const viewRef = useRef<HTMLDivElement | null>(null);
 
   /** The open file was moved/renamed (follow it) or archived (close the editor). */
   const handleEditorPathChange = useCallback((next: string | null) => {
@@ -273,8 +276,10 @@ export function ManuscriptView(): React.ReactElement {
   /** Switching Editor ⇄ RAW carries unsaved work across (saved first, like leaving the editor). */
   const handleModeChange = async (next: Mode): Promise<void> => {
     if (next === mode) return;
+    const place = captureScrollAnchor(viewRef.current);
     if (editing && next !== 'reader') await editorRef.current?.prepareModeSwitch();
     setMode(next);
+    restoreScrollAnchor(() => viewRef.current, place);
   };
 
   // ── Chapter restructuring (reorder/rename/insert/move/archive + undo) ─────
@@ -415,8 +420,9 @@ export function ManuscriptView(): React.ReactElement {
         </div>
 
         {/* Body */}
+        <div ref={viewRef} className="flex min-h-0 flex-1 flex-col">
         {mode === 'reader' && scope === 'chapter' && (
-          <div className="min-h-0 flex-1 overflow-y-auto px-10 py-12 pb-24">
+          <div data-scroll-root className="min-h-0 flex-1 overflow-y-auto px-10 py-12 pb-24">
             {chapterFile.error || !selectedChapter?.hasDraft ? (
               <div className="pt-8 text-center text-sm text-ne-ink-faint">
                 No draft yet{selectedChapter ? ` for ${selectedChapter.title}` : ''}.
@@ -469,6 +475,7 @@ export function ManuscriptView(): React.ReactElement {
           ) : (
             <div className="flex flex-1 items-center justify-center text-sm text-ne-ink-faint">Select a chapter to edit</div>
           ))}
+        </div>
       </div>
 
       {showFindReplace && <FindReplaceModal onClose={() => setShowFindReplace(false)} />}
