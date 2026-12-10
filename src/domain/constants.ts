@@ -147,8 +147,9 @@ export const PHASE_OUTPUT_CONTENT_MARKERS: Partial<Record<PipelinePhaseId, RegEx
  * compatibility until the renderer SettingsView is updated.
  */
 export const AVAILABLE_MODELS = [
-  { id: 'claude-opus-4-20250514',   label: 'Claude Opus 4',   description: 'Best quality — recommended for all agents' },
-  { id: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4', description: 'Faster and cheaper — good for copy editing' },
+  { id: 'opus',   label: 'Claude Opus',   description: 'Best quality — recommended for all agents' },
+  { id: 'sonnet', label: 'Claude Sonnet', description: 'Faster and cheaper — good for copy editing' },
+  { id: 'haiku',  label: 'Claude Haiku',  description: 'Fastest and cheapest — for quick, simple passes' },
 ] as const;
 
 /** The built-in Claude CLI provider ID. Always present, cannot be removed. */
@@ -167,11 +168,11 @@ export const LLAMA_SERVER_PROVIDER_ID: ProviderId = 'llama-server';
 export const CODEX_CLI_PROVIDER_ID: ProviderId = 'codex-cli';
 
 /**
- * Model ID for Claude Fable 5.
+ * Claude CLI alias for the newest Claude Fable.
  * Not included in BUILT_IN_PROVIDER_CONFIGS — probed at startup and added
- * to the Claude CLI model list only if the CLI accepts this model ID.
+ * to the Claude CLI model list only if this account can use it.
  */
-export const FABLE_MODEL_ID = 'claude-fable-5';
+export const FABLE_MODEL_ID = 'fable';
 
 /** Default provider configurations shipped with the app. */
 export const BUILT_IN_PROVIDER_CONFIGS: ProviderConfig[] = [
@@ -181,27 +182,39 @@ export const BUILT_IN_PROVIDER_CONFIGS: ProviderConfig[] = [
     name: 'Claude CLI',
     enabled: true,
     isBuiltIn: true,
+    // The Claude CLI's model aliases always mean the newest model of each
+    // family, so this list can't go stale when Anthropic retires a version
+    // (Opus 4 and Sonnet 4, the original IDs here, were retired 2026-06-15).
     models: [
       {
-        id: 'claude-opus-4-20250514',
-        label: 'Claude Opus 4',
-        description: 'Best quality — recommended for all agents',
+        id: 'opus',
+        label: 'Claude Opus',
+        description: 'Best quality — recommended for all agents (always the newest Opus)',
         providerId: CLAUDE_CLI_PROVIDER_ID,
         contextWindow: 200_000,
         supportsThinking: true,
         supportsToolUse: true,
       },
       {
-        id: 'claude-sonnet-4-20250514',
-        label: 'Claude Sonnet 4',
-        description: 'Faster and cheaper — good for copy editing',
+        id: 'sonnet',
+        label: 'Claude Sonnet',
+        description: 'Faster and cheaper — good for copy editing (always the newest Sonnet)',
+        providerId: CLAUDE_CLI_PROVIDER_ID,
+        contextWindow: 200_000,
+        supportsThinking: true,
+        supportsToolUse: true,
+      },
+      {
+        id: 'haiku',
+        label: 'Claude Haiku',
+        description: 'Fastest and cheapest — for quick, simple passes (always the newest Haiku)',
         providerId: CLAUDE_CLI_PROVIDER_ID,
         contextWindow: 200_000,
         supportsThinking: true,
         supportsToolUse: true,
       },
     ],
-    defaultModel: 'claude-opus-4-20250514',
+    defaultModel: 'opus',
     capabilities: ['text-completion', 'tool-use', 'thinking', 'streaming'],
   },
   {
@@ -478,9 +491,14 @@ export type ModelPricing = {
   outputPer1M: number;
 };
 
+// Keyed by the Claude CLI aliases; prices are those of the newest model each
+// alias meant at the time of writing (Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2).
+// The first entry is used as the general estimate (see StatisticsService).
 export const MODEL_PRICING: Record<string, ModelPricing> = {
-  'claude-opus-4-20250514': { inputPer1M: 15, outputPer1M: 75 },
-  'claude-sonnet-4-20250514': { inputPer1M: 3, outputPer1M: 15 },
+  opus: { inputPer1M: 4, outputPer1M: 20 },
+  sonnet: { inputPer1M: 2, outputPer1M: 10 },
+  haiku: { inputPer1M: 0.1, outputPer1M: 0.5 },
+  fable: { inputPer1M: 8, outputPer1M: 40 },
 };
 
 // === Dynamic Turn Budget ===

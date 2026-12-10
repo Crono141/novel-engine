@@ -45,6 +45,20 @@ describe('load', () => {
     expect(settings.authorName).toBe('Jo');
     expect(settings.maxTokens).toBe(DEFAULT_SETTINGS.maxTokens);
   });
+  it('replaces retired Claude model IDs saved by older versions', async () => {
+    await writeFile(join(userDataDir, 'settings.json'), JSON.stringify({
+      model: 'claude-opus-4-20250514',
+      secondaryModel: 'claude-sonnet-4-20250514',
+      providers: [{ ...DEFAULT_SETTINGS.providers[0], models: [], defaultModel: 'claude-opus-4-20250514' }],
+    }));
+
+    const settings = await service.load();
+
+    expect(settings.model).toBe('opus');
+    expect(settings.secondaryModel).toBe('sonnet');
+    expect(settings.providers[0].models.map((m) => m.id)).toEqual(['opus', 'sonnet', 'haiku']);
+    expect(settings.providers[0].defaultModel).toBe('opus');
+  });
 });
 
 describe('update', () => {

@@ -637,7 +637,7 @@ Implemented by: `QueryService` (`src/application/QueryService.ts`)
 | `WRANGLER_MODEL` | `'claude-sonnet-4-20250514'` | Model for plan parsing |
 | `AGENT_RESPONSE_BUFFER` | `Record<AgentName, number>` | Per-agent expected response sizes |
 | `DEFAULT_SETTINGS` | `AppSettings` | Default values for all settings (includes `providers` and `activeProviderId`) |
-| `AVAILABLE_MODELS` | 2-element array | **(deprecated)** Opus 4 and Sonnet 4. Use `BUILT_IN_PROVIDER_CONFIGS[0].models` or `IProviderRegistry.listAllModels()` |
+| `AVAILABLE_MODELS` | 3-element array | **(deprecated)** Opus, Sonnet and Haiku (CLI aliases). Use `BUILT_IN_PROVIDER_CONFIGS[0].models` or `IProviderRegistry.listAllModels()` |
 | `CLAUDE_CLI_PROVIDER_ID` | `'claude-cli'` | Built-in Claude CLI provider ID |
 | `OPENCODE_CLI_PROVIDER_ID` | `'opencode-cli'` | Reserved for future OpenCode CLI provider |
 | `OLLAMA_CLI_PROVIDER_ID` | `'ollama-cli'` | Built-in Ollama provider ID |
@@ -646,7 +646,7 @@ Implemented by: `QueryService` (`src/application/QueryService.ts`)
 | `BUILT_IN_PROVIDER_CONFIGS` | `ProviderConfig[]` (4 elements) | Built-in Claude, Ollama, llama-server, and Codex configs. Codex includes fallback `gpt-5.3-codex`. |
 | `FILE_MANIFEST_KEYS` | 13-element array | Canonical file paths for context |
 | `VERITY_PHASE_FILES` | Partial record | Maps pipeline phases to Verity sub-prompt filenames |
-| `VERITY_AUDIT_MODEL` | `'claude-sonnet-4-20250514'` | Model for audit pass |
+| `VERITY_AUDIT_MODEL` | `'sonnet'` | Model for audit pass |
 | `VERITY_AUDIT_FIX_THRESHOLD` | `'moderate'` | Severity threshold for auto-fix |
 | `MOTIF_AUDIT_CADENCE` | 3 | Run motif/phrase audit every N chapters |
 
