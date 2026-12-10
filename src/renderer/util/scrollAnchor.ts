@@ -192,14 +192,15 @@ export function applyScrollAnchor(view: HTMLElement | null, anchor: ScrollAnchor
 
 /**
  * Apply the anchor once the new view has rendered its content (it may still
- * be loading): retried each frame for up to ~2 seconds.
+ * be loading): retried every ~16 ms for up to ~2 seconds. Timers rather than
+ * animation frames, which pause while the window is hidden or covered.
  */
 export function restoreScrollAnchor(getView: () => HTMLElement | null, anchor: ScrollAnchor | null): void {
   if (!anchor) return;
-  let frames = 0;
+  let tries = 0;
   const attempt = (): void => {
-    if (applyScrollAnchor(getView(), anchor) || ++frames > 120) return;
-    requestAnimationFrame(attempt);
+    if (applyScrollAnchor(getView(), anchor) || ++tries > 120) return;
+    setTimeout(attempt, 16);
   };
-  requestAnimationFrame(attempt);
+  setTimeout(attempt, 0);
 }
