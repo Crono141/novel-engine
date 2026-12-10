@@ -7,6 +7,7 @@ import { KIND_ICONS, KIND_COLORS, formatTime } from '../CliActivity/constants';
 import { MessageBubble } from '../Chat/MessageBubble';
 import { ThinkingBlock } from '../Chat/ThinkingBlock';
 import type { RevisionSession, StreamEvent } from '@domain/types';
+import { runBookTurn } from '../../stores/bookTurnStore';
 
 // ── CLI Activity Mini Viewer ──────────────────────────────────────────
 // Reads from the global cliActivityStore (which already receives revision
@@ -374,12 +375,12 @@ function VerificationPanel() {
     setStreamingText('');
     setStreamingThinking('');
 
-    await window.novelEngine.chat.send({
+    await runBookTurn(activeSlug, () => window.novelEngine.chat.send({
       agentName: 'Verity',
       message: trimmed,
       conversationId: verificationConversationId,
       bookSlug: activeSlug,
-    });
+    }));
   }, [input, verificationConversationId, activeSlug, isSending]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
@@ -564,12 +565,12 @@ function PanelChatView() {
     setStreamingText('');
     setStreamingThinkingText('');
 
-    await window.novelEngine.chat.send({
+    await runBookTurn(activeSlug, () => window.novelEngine.chat.send({
       agentName: 'Verity',
       message: trimmed,
       conversationId: panelMessagesConvId,
       bookSlug: activeSlug,
-    });
+    }));
   }, [input, panelMessagesConvId, activeSlug, isSending]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {

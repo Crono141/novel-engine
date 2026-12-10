@@ -5,6 +5,7 @@ import { useViewStore } from './viewStore';
 import { useBookStore } from './bookStore';
 import { useChatStore } from './chatStore';
 import { useFileChangeStore } from './fileChangeStore';
+import { useOpenEditorStore } from './openEditorStore';
 
 /**
  * The prompt sent to Verity on every auto-draft iteration.
@@ -238,6 +239,10 @@ export const useAutoDraftStore = create<AutoDraftState>((set, get) => ({
     // Different books are allowed to run concurrently.
     const existing = get().sessions[bookSlug];
     if (existing?.isRunning) return;
+
+    // Save open editors first; the run then keeps the book locked throughout.
+    if (useOpenEditorStore.getState().hasUnsaved(bookSlug)) await useOpenEditorStore.getState().saveAllBeforeAgent(bookSlug);
+    if (get().sessions[bookSlug]?.isRunning) return;
 
     // Initialize this book's session
     set((state) => ({

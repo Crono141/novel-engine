@@ -45,6 +45,8 @@ export const useUnsavedTextStore = create<UnsavedTextState>((set, get) => ({
   },
 
   keep: async (bookSlug, path, text, baseContent) => {
+    // Already kept (e.g. saved for recovery before an agent turn, then again when the editor closed).
+    if (get().items.some((i) => i.bookSlug === bookSlug && i.path === path && i.text === text)) return;
     try {
       const kept = await window.novelEngine.unsaved.keep(bookSlug, path, text, baseContent);
       set((s) => ({ items: [...s.items, kept] }));

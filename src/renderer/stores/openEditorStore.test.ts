@@ -1,38 +1,92 @@
 import { describe, expect, it, vi } from 'vitest';
-import { isAtOrInside, remapMovedPath, useOpenEditorStore } from './openEditorStore';
+import { isAtOrInside, remapMovedPath, useOpenEditorStore, type OpenEditor } from './openEditorStore';
 import { resetStoresBeforeEach } from '../../test/resetStores';
 
 resetStoresBeforeEach(useOpenEditorStore);
 
+function editor(overrides: Partial<OpenEditor> & Pick<OpenEditor, 'path'>): OpenEditor {
+  return {
+    owner: 'manuscript',
+    bookSlug: 'book',
+    save: vi.fn(async () => undefined),
+    isDirty: () => true,
+    keepUnsaved: vi.fn(),
+    ...overrides,
+  };
+}
+
 describe('openEditorStore', () => {
-  it('saves the open file before a move that touches it, and only then', async () => {
-    const save = vi.fn(async () => undefined);
-    useOpenEditorStore.getState().register('book', 'research/notes.md', save);
+  it('saves open files before a move that touches them, and only then', async () => {
+    const notes = editor({ path: 'research/notes.md' });
+    const draft = editor({ owner: 'workspace', path: 'chapters/02-b/draft.md' });
+    useOpenEditorStore.getState().register(notes);
+    useOpenEditorStore.getState().register(draft);
     await useOpenEditorStore.getState().saveIfAffected('book', 'source/other.md');
     await useOpenEditorStore.getState().saveIfAffected('other-book', 'research');
-    expect(save).not.toHaveBeenCalled();
+    expect(notes.save).not.toHaveBeenCalled();
     await useOpenEditorStore.getState().saveIfAffected('book', 'research');
-    expect(save).toHaveBeenCalledTimes(1);
+    expect(notes.save).toHaveBeenCalledTimes(1);
+    await useOpenEditorStore.getState().saveIfAffected('book', 'chapters');
+    expect(draft.save).toHaveBeenCalledTimes(1);
   });
 
-  it('records moves that touch the open file, with an increasing sequence', () => {
+  it('opens a file in only one editor at a time', () => {
     const store = useOpenEditorStore.getState();
-    store.register('book', 'research/notes.md', vi.fn(async () => undefined));
+    expect(store.register(editor({ owner: 'manuscript', path: 'chapters/02-b/draft.md' }))).toBe(true);
+    expect(store.register(editor({ owner: 'workspace', path: 'chapters\\02-b\\draft.md' }))).toBe(false);
+    expect(store.register(editor({ owner: 'workspace', path: 'chapters/03-c/draft.md' }))).toBe(true);
+    expect(useOpenEditorStore.getState().editorFor('book', 'chapters/02-b/draft.md')?.owner).toBe('manuscript');
+    useOpenEditorStore.getState().unregister('manuscript');
+    expect(useOpenEditorStore.getState().register(editor({ owner: 'workspace', path: 'chapters/02-b/draft.md' }))).toBe(true);
+  });
+
+  it('records moves that touch an open file, with an increasing sequence', () => {
+    const store = useOpenEditorStore.getState();
+    store.register(editor({ path: 'research/notes.md' }));
     store.notifyMoved('book', 'source/x.md', 'source/y.md');
-    expect(useOpenEditorStore.getState().moved).toBeNull();
+    expect(useOpenEditorStore.getState().moves).toEqual([]);
     store.notifyMoved('book', 'research', 'ideas');
-    expect(useOpenEditorStore.getState().moved).toEqual({ from: 'research', to: 'ideas', seq: 1 });
+    expect(useOpenEditorStore.getState().moves).toEqual([{ bookSlug: 'book', from: 'research', to: 'ideas', seq: 1 }]);
     store.notifyMoved('book', 'research/notes.md', null);
-    expect(useOpenEditorStore.getState().moved?.seq).toBe(2);
+    expect(useOpenEditorStore.getState().moves.at(-1)?.seq).toBe(2);
   });
 
-  it('unregisters only the path it registered', () => {
+  it('keeps every move of a restructure that renames several folders at once', () => {
     const store = useOpenEditorStore.getState();
-    store.register('book', 'a.md', vi.fn(async () => undefined));
-    store.unregister('b.md');
-    expect(useOpenEditorStore.getState().path).toBe('a.md');
-    store.unregister('a.md');
-    expect(useOpenEditorStore.getState().path).toBeNull();
+    store.register(editor({ owner: 'workspace', path: 'chapters/03-c/draft.md' }));
+    store.notifyMoved('book', 'chapters/03-c', 'chapters/04-c');
+    store.register(editor({ owner: 'workspace', path: 'chapters/04-c/draft.md' }));
+    store.notifyMoved('book', 'chapters/04-c', 'chapters/05-c');
+    expect(useOpenEditorStore.getState().moves.map((m) => [m.from, m.to])).toEqual([
+      ['chapters/03-c', 'chapters/04-c'],
+      ['chapters/04-c', 'chapters/05-c'],
+    ]);
+  });
+
+  it('unregisters only the owner it is asked to', () => {
+    const store = useOpenEditorStore.getState();
+    store.register(editor({ owner: 'manuscript', path: 'a.md' }));
+    store.register(editor({ owner: 'workspace', path: 'b.md' }));
+    store.unregister('workspace');
+    expect(useOpenEditorStore.getState().editors.map((e) => e.path)).toEqual(['a.md']);
+  });
+
+  it('before an agent turn, saves dirty editors of that book and keeps work it cannot save', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const clean = editor({ path: 'a.md', isDirty: () => false });
+    const failing = editor({ owner: 'workspace', path: 'b.md', save: vi.fn(async () => { throw new Error('EIO'); }) });
+    const otherBook = editor({ owner: 'other', bookSlug: 'other-book', path: 'c.md' });
+    const store = useOpenEditorStore.getState();
+    store.register(clean);
+    store.register(failing);
+    store.register(otherBook);
+
+    await expect(store.saveAllBeforeAgent('book')).resolves.toBeUndefined();
+
+    expect(clean.save).not.toHaveBeenCalled();
+    expect(failing.save).toHaveBeenCalledTimes(1);
+    expect(failing.keepUnsaved).toHaveBeenCalledTimes(1);
+    expect(otherBook.save).not.toHaveBeenCalled();
   });
 
   it('remaps paths through a move', () => {
@@ -44,26 +98,23 @@ describe('openEditorStore', () => {
   });
 
   it('treats Windows-style backslash paths like forward-slash ones', async () => {
-    const save = vi.fn(async () => undefined);
+    const draftNotes = editor({ path: 'chapters\\03-a\\notes.md' });
     const store = useOpenEditorStore.getState();
-    store.register('book', 'chapters\\03-a\\notes.md', save);
-    expect(useOpenEditorStore.getState().path).toBe('chapters/03-a/notes.md');
+    store.register(draftNotes);
+    expect(useOpenEditorStore.getState().editors[0].path).toBe('chapters/03-a/notes.md');
     await store.saveIfAffected('book', 'chapters/03-a');
-    expect(save).toHaveBeenCalledTimes(1);
+    expect(draftNotes.save).toHaveBeenCalledTimes(1);
     store.notifyMoved('book', 'chapters\\03-a', 'chapters/04-a');
-    expect(useOpenEditorStore.getState().moved).toMatchObject({ from: 'chapters/03-a', to: 'chapters/04-a' });
+    expect(useOpenEditorStore.getState().moves.at(-1)).toMatchObject({ from: 'chapters/03-a', to: 'chapters/04-a' });
     expect(remapMovedPath('chapters\\03-a\\notes.md', { from: 'chapters/03-a', to: 'chapters/04-a' })).toBe('chapters/04-a/notes.md');
     expect(isAtOrInside('chapters\\03-a\\notes.md', 'chapters/03-a')).toBe(true);
   });
 
   it('reports a failed pre-move save in plain words so the move is abandoned', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    useOpenEditorStore.getState().register('book', 'source/ideas.md', async () => {
-      throw new Error('EIO');
-    });
+    useOpenEditorStore.getState().register(editor({ path: 'source/ideas.md', save: async () => { throw new Error('EIO'); } }));
     await expect(useOpenEditorStore.getState().saveIfAffected('book', 'source/ideas.md')).rejects.toThrow(
       /couldn't be saved first, so nothing was moved/,
     );
   });
 });
-

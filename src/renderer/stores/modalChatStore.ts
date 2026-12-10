@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { Conversation, ConversationPurpose, Message, StreamEvent } from '@domain/types';
 import { randomRespondingStatus } from '@domain/statusMessages';
 import { createStreamHandler } from './streamHandler';
+import { runBookTurn } from './bookTurnStore';
 
 type ModalChatState = {
   // Visibility
@@ -121,14 +122,14 @@ export const useModalChatStore = create<ModalChatState>((set, get) => ({
     }));
 
     try {
-      await window.novelEngine.chat.send({
+      await runBookTurn(bookSlug, () => window.novelEngine.chat.send({
         agentName: conversation.agentName,
         message: content,
         conversationId: conversation.id,
         bookSlug,
         thinkingBudgetOverride,
         callId,
-      });
+      }));
     } catch (error) {
       console.error('Failed to send modal message:', error);
       const errorMessage: Message = {

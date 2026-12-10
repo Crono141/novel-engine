@@ -133,26 +133,40 @@ describe('FileBrowser ⋯ menu', () => {
       order.push('rename');
       return 'source/brainstorm.md';
     });
-    useOpenEditorStore.getState().register('book-a', 'source/ideas.md', async () => {
-      order.push('save');
+    useOpenEditorStore.getState().register({
+      owner: 'manuscript',
+      bookSlug: 'book-a',
+      path: 'source/ideas.md',
+      save: async () => {
+        order.push('save');
+      },
+      isDirty: () => true,
+      keepUnsaved: () => undefined,
     });
     fireEvent.click(within(await openMenuFor('ideas.md')).getByRole('menuitem', { name: 'Rename' }));
     const box = screen.getByRole('textbox', { name: 'New name for ideas.md' });
     fireEvent.change(box, { target: { value: 'brainstorm.md' } });
     fireEvent.keyDown(box, { key: 'Enter' });
     await waitFor(() => expect(order).toEqual(['save', 'rename']));
-    expect(useOpenEditorStore.getState().moved).toMatchObject({ from: 'source/ideas.md', to: 'source/brainstorm.md' });
+    expect(useOpenEditorStore.getState().moves.at(-1)).toMatchObject({ from: 'source/ideas.md', to: 'source/brainstorm.md' });
 
     fireEvent.click(within(await openMenuFor('ideas.md')).getByRole('menuitem', { name: 'Archive' }));
-    await waitFor(() => expect(useOpenEditorStore.getState().moved).toMatchObject({ from: 'source/ideas.md', to: null }));
+    await waitFor(() => expect(useOpenEditorStore.getState().moves.at(-1)).toMatchObject({ from: 'source/ideas.md', to: null }));
     expect(order).toEqual(['save', 'rename', 'save']);
   });
 
   it('does nothing (and says why) when the open file can\'t be saved first', async () => {
     const { bridge } = renderBrowser('source');
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    useOpenEditorStore.getState().register('book-a', 'source/ideas.md', async () => {
-      throw new Error('EIO');
+    useOpenEditorStore.getState().register({
+      owner: 'manuscript',
+      bookSlug: 'book-a',
+      path: 'source/ideas.md',
+      save: async () => {
+        throw new Error('EIO');
+      },
+      isDirty: () => true,
+      keepUnsaved: () => undefined,
     });
     fireEvent.click(within(await openMenuFor('ideas.md')).getByRole('menuitem', { name: 'Archive' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/couldn't be saved first, so nothing was moved/);

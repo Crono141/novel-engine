@@ -3,6 +3,7 @@ import { useChatStore } from '../stores/chatStore';
 import { useModalChatStore } from '../stores/modalChatStore';
 import { useRevisionQueueStore } from '../stores/revisionQueueStore';
 import { openConversationInWorkspace } from '../stores/workspaceStore';
+import { runBookTurnUntilCallEnds } from '../stores/bookTurnStore';
 
 /**
  * Shared agent-action triggers — one code path each for the command palette
@@ -24,7 +25,7 @@ export async function startHotTake(): Promise<void> {
   if (!activeSlug || isStreaming) return;
 
   try {
-    const { conversationId, callId } = await window.novelEngine.hotTake.start(activeSlug);
+    const { conversationId, callId } = await runBookTurnUntilCallEnds(activeSlug, () => window.novelEngine.hotTake.start(activeSlug));
 
     await loadConversations(activeSlug);
     await setActiveConversation(conversationId);

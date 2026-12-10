@@ -4,26 +4,54 @@ import { normalizeBookPath } from '@domain/bookPaths';
 /** A file or folder that moved (or was archived: `to` is null). */
 export type MovedPath = { from: string; to: string | null; seq: number };
 
+/** One open editor: the Manuscript screen's, or the Workspace Chapter tab's. */
+export type OpenEditor = {
+  /** Which surface owns it, e.g. 'manuscript' or 'workspace'. */
+  owner: string;
+  bookSlug: string;
+  path: string;
+  /** Saves unsaved work through the editor itself; throws if it couldn't. */
+  save: () => Promise<void>;
+  /** Whether the editor has unsaved work. */
+  isDirty: () => boolean;
+  /** Puts unsaved work in the unsaved-text recovery list (used when saving fails). */
+  keepUnsaved: () => void;
+};
+
 /**
- * Which book file the Manuscript editor has open, so other surfaces (the
- * Explorer) can save it before moving it and tell the editor where it went.
- * Without this, the still-mounted editor would later save to the old path
- * and recreate the file there.
+ * Which book files are open in an editor, so other surfaces can save them
+ * first (the Explorer before a move; agents before a turn) and tell them where
+ * a file went. Without this, a still-mounted editor would later save to the
+ * old path and recreate the file there.
+ *
+ * A file is open in at most one editor at a time: a second surface shows it
+ * read-only instead, so two editors can never save over each other.
  */
 type OpenEditorState = {
-  bookSlug: string | null;
-  path: string | null;
-  /** Saves unsaved editor work through the editor itself. */
-  save: (() => Promise<void>) | null;
-  /** The latest move/archive that touched the open file (the editor reacts to it). */
-  moved: MovedPath | null;
+  editors: OpenEditor[];
+  /** Moves/archives that touched an open file, oldest first (editors follow them by seq). */
+  moves: Array<MovedPath & { bookSlug: string }>;
+  /** Book whose chapters are being rearranged right now (editors pause). */
+  restructuring: string | null;
 
-  register: (bookSlug: string, path: string, save: () => Promise<void>) => void;
-  unregister: (path: string) => void;
-  /** Save the open file first if `path` is it or a folder containing it. */
+  /** Open `path` in `owner`'s editor; false if another editor already has it open. */
+  register: (editor: OpenEditor) => boolean;
+  unregister: (owner: string) => void;
+  /** The editor that has this file open, if any. */
+  editorFor: (bookSlug: string, path: string) => OpenEditor | undefined;
+  /** Save open files at or inside `path` first; throws a plain-words error if one can't be saved. */
   saveIfAffected: (bookSlug: string, path: string) => Promise<void>;
-  /** Tell the editor `from` moved to `to` (null = archived). */
+  /**
+   * Before an agent starts on a book: save every open editor's unsaved work.
+   * Work that can't be saved goes to the unsaved-text recovery list instead.
+   * Never throws — the agent may start either way.
+   */
+  saveAllBeforeAgent: (bookSlug: string) => Promise<void>;
+  /** Whether an open editor of this book has unsaved work (so saveAllBeforeAgent has anything to do). */
+  hasUnsaved: (bookSlug: string) => boolean;
+  /** Tell editors `from` moved to `to` (null = archived). */
   notifyMoved: (bookSlug: string, from: string, to: string | null) => void;
+  setRestructuring: (bookSlug: string | null) => void;
 };
 
 /** True when `path` is `prefix` itself or lies inside it. */
@@ -39,31 +67,58 @@ export function remapMovedPath(path: string, moved: { from: string; to: string |
   return moved.to === null ? null : normalizeBookPath(moved.to) + normalizeBookPath(path).slice(normalizeBookPath(moved.from).length);
 }
 
-export const useOpenEditorStore = create<OpenEditorState>((set, get) => ({
-  bookSlug: null,
-  path: null,
-  save: null,
-  moved: null,
+/** Moves kept for editors to catch up on (a restructure renames several folders at once). */
+const MAX_MOVES = 100;
 
-  register: (bookSlug, path, save) => set({ bookSlug, path: normalizeBookPath(path), save }),
-  unregister: (path) => {
-    if (get().path === normalizeBookPath(path)) set({ bookSlug: null, path: null, save: null });
+export const useOpenEditorStore = create<OpenEditorState>((set, get) => ({
+  editors: [],
+  moves: [],
+  restructuring: null,
+
+  register: (editor) => {
+    const path = normalizeBookPath(editor.path);
+    const holder = get().editors.find((e) => e.owner !== editor.owner && e.bookSlug === editor.bookSlug && e.path === path);
+    if (holder) return false;
+    set((s) => ({ editors: [...s.editors.filter((e) => e.owner !== editor.owner), { ...editor, path }] }));
+    return true;
+  },
+  unregister: (owner) => set((s) => ({ editors: s.editors.filter((e) => e.owner !== owner) })),
+  editorFor: (bookSlug, path) => {
+    const p = normalizeBookPath(path);
+    return get().editors.find((e) => e.bookSlug === bookSlug && e.path === p);
   },
   saveIfAffected: async (bookSlug, path) => {
-    const { bookSlug: openBook, path: openPath, save } = get();
-    if (openBook !== bookSlug || !openPath || !save || !isAtOrInside(openPath, path)) return;
-    try {
-      await save();
-    } catch (err) {
-      console.error('Saving the open file first failed:', err);
-      throw new Error(
-        `Your unsaved changes to ${openPath} couldn't be saved first, so nothing was moved. Save them (or copy them somewhere safe) and try again.`,
-      );
+    for (const editor of get().editors.filter((e) => e.bookSlug === bookSlug && isAtOrInside(e.path, path))) {
+      try {
+        await editor.save();
+      } catch (err) {
+        console.error('Saving the open file first failed:', err);
+        throw new Error(
+          `Your unsaved changes to ${editor.path} couldn't be saved first, so nothing was moved. Save them (or copy them somewhere safe) and try again.`,
+        );
+      }
     }
   },
-  notifyMoved: (bookSlug, from, to) => {
-    const { bookSlug: openBook, path: openPath, moved } = get();
-    if (openBook !== bookSlug || !openPath || !isAtOrInside(openPath, from)) return;
-    set({ moved: { from: normalizeBookPath(from), to: to === null ? null : normalizeBookPath(to), seq: (moved?.seq ?? 0) + 1 } });
+  saveAllBeforeAgent: async (bookSlug) => {
+    for (const editor of get().editors.filter((e) => e.bookSlug === bookSlug)) {
+      if (!editor.isDirty()) continue;
+      try {
+        await editor.save();
+      } catch (err) {
+        console.error(`Couldn't save ${editor.path} before the agent started — keeping it for recovery:`, err);
+        editor.keepUnsaved();
+      }
+    }
   },
+  hasUnsaved: (bookSlug) => get().editors.some((e) => e.bookSlug === bookSlug && e.isDirty()),
+  notifyMoved: (bookSlug, from, to) => {
+    const affected = get().editors.some((e) => e.bookSlug === bookSlug && isAtOrInside(e.path, from));
+    if (!affected) return;
+    set((s) => {
+      const seq = (s.moves.at(-1)?.seq ?? 0) + 1;
+      const entry = { bookSlug, from: normalizeBookPath(from), to: to === null ? null : normalizeBookPath(to), seq };
+      return { moves: [...s.moves, entry].slice(-MAX_MOVES) };
+    });
+  },
+  setRestructuring: (bookSlug) => set({ restructuring: bookSlug }),
 }));
