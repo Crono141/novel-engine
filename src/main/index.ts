@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain, nativeTheme, protocol, net, shell } from '
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { execFile as execFileCb } from 'node:child_process';
+import { execFile as execFileCb, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFileCb);
@@ -58,10 +58,24 @@ const x11Relaunch = x11RelaunchTarget({
   // --ozone-platform to app.commandLine before this code runs.
   hasOzoneSwitch: hasOzoneArg(process.argv),
 });
+/** Start the app unless this process is handing over to an X11 copy of itself. */
+let startApp = true;
 if (x11Relaunch) {
   console.log(`[startup] Wayland session: relaunching with ${X11_SWITCH} (pass --ozone-platform=wayland to use native Wayland)`);
-  app.relaunch({ execPath: x11Relaunch, args: [...process.argv.slice(1), X11_SWITCH] });
-  app.exit(0);
+  // Not app.relaunch(): its relauncher helper runs from the AppImage's FUSE
+  // mount, which is torn down when this process exits, so the new copy never
+  // starts. Run the AppImage file again instead (it gets its own mount), and
+  // exit only once that process has started.
+  startApp = false;
+  const child = spawn(x11Relaunch, [...process.argv.slice(1), X11_SWITCH], { detached: true, stdio: 'ignore' });
+  child.once('spawn', () => {
+    child.unref();
+    app.exit(0);
+  });
+  child.once('error', (err) => {
+    console.error('[startup] Relaunch on X11 failed; continuing on Wayland:', err);
+    void app.whenReady().then(initializeApp);
+  });
 }
 
 // Infrastructure
@@ -818,7 +832,7 @@ async function initializeApp(): Promise<void> {
 
 // ── App Lifecycle ──────────────────────────────────────────────────
 
-app.whenReady().then(initializeApp);
+if (startApp) void app.whenReady().then(initializeApp);
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
