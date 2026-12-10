@@ -201,3 +201,59 @@ describe('ToolExecutor dispatch + sandbox', () => {
     expect(empty.content).toContain('Missing required argument: file_path');
   });
 });
+
+describe('ToolExecutor near-miss names', () => {
+  let dir: string;
+  let tools: ToolExecutor;
+  const run = (name: string, args: Record<string, unknown>) => tools.execute({ function: { name, arguments: args } });
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'near-miss-'));
+    await fs.mkdir(path.join(dir, 'source'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'source', 'scene-outline.md'), 'Real outline.', 'utf-8');
+    await fs.mkdir(path.join(dir, 'chapters', '03-saturation'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'chapters', '03-saturation', 'draft.md'), 'Chapter three.', 'utf-8');
+    tools = new ToolExecutor(dir);
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('writes to the real file when the model misspells it (scene_outline.md → scene-outline.md), and says so', async () => {
+    const result = await run('Write', { file_path: 'source/scene_outline.md', content: 'Updated outline.' });
+    expect(result.isError).toBe(false);
+    expect(result.filePath).toBe('source/scene-outline.md');
+    expect(result.content).toContain('used the existing "source/scene-outline.md"');
+    expect(await fs.readFile(path.join(dir, 'source', 'scene-outline.md'), 'utf-8')).toBe('Updated outline.');
+    await expect(fs.access(path.join(dir, 'source', 'scene_outline.md'))).rejects.toThrow();
+  });
+
+  it('corrects folder names too, so no phantom chapter folder appears', async () => {
+    const result = await run('Edit', { file_path: 'chapters/03_Saturation/draft.md', old_string: 'three', new_string: 'Three' });
+    expect(result.isError).toBe(false);
+    expect(result.filePath).toBe('chapters/03-saturation/draft.md');
+    expect(await fs.readdir(path.join(dir, 'chapters'))).toEqual(['03-saturation']);
+  });
+
+  it('reads the real file for a near-miss name', async () => {
+    const result = await run('Read', { file_path: 'source/Scene Outline.md' });
+    expect(result.content).toContain('Real outline.');
+    expect(result.content).toContain('used the existing');
+  });
+
+  it('refuses to guess when several files match', async () => {
+    await fs.writeFile(path.join(dir, 'source', 'scene_outline.md'), 'A stray copy.', 'utf-8');
+    const result = await run('Write', { file_path: 'source/Scene-Outline.md', content: 'x' });
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain('several files are named like it');
+  });
+
+  it('still creates genuinely new files, and leaves exact names alone', async () => {
+    const created = await run('Write', { file_path: 'source/story-plan.md', content: 'Plan.' });
+    expect(created.filePath).toBe('source/story-plan.md');
+    expect(created.content).not.toContain('Note:');
+    const exact = await run('Write', { file_path: 'source/scene-outline.md', content: 'Exact.' });
+    expect(exact.content).not.toContain('Note:');
+  });
+});

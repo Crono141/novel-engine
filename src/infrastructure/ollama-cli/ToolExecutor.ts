@@ -4,7 +4,7 @@ import type { OllamaToolCall } from './tools';
 import { WRITE_TOOLS } from './tools';
 import { BashEmulator } from './BashEmulator';
 import { WebSearcher } from './WebSearcher';
-import { BOOK_ARCHIVE_DIR } from '@domain/bookPaths';
+import { BOOK_ARCHIVE_DIR, looseNameKey } from '@domain/bookPaths';
 
 /**
  * Result of executing a single tool call.
@@ -103,22 +103,22 @@ export class ToolExecutor {
   // ── Tool implementations ──────────────────────────────────────────
 
   private async executeRead(args: Record<string, unknown>): Promise<ToolResult> {
-    const filePath = this.requireString(args, 'file_path', ['path', 'file']);
-    const absPath = this.resolveSafe(filePath);
-    const content = await fs.readFile(absPath, 'utf-8');
+    const target = await this.resolveNearMiss(this.requireString(args, 'file_path', ['path', 'file']));
+    const content = await fs.readFile(target.absPath, 'utf-8');
     return {
       toolName: 'Read',
-      filePath,
+      filePath: target.path,
       isWrite: false,
-      content,
+      content: target.note ? `${target.note}\n\n${content}` : content,
       isError: false,
     };
   }
 
   private async executeWrite(args: Record<string, unknown>): Promise<ToolResult> {
-    const filePath = this.requireString(args, 'file_path', ['path', 'file']);
+    const target = await this.resolveNearMiss(this.requireString(args, 'file_path', ['path', 'file']));
+    const filePath = target.path;
     let content = this.requireString(args, 'content', ['text', 'data'], /* raw */ true);
-    const absPath = this.resolveSafe(filePath);
+    const absPath = target.absPath;
 
     // JSON-file guard: if the target is a JSON file but the extracted content
     // does not parse as JSON, fall back to the original raw argument string when
@@ -158,16 +158,17 @@ export class ToolExecutor {
       toolName: 'Write',
       filePath,
       isWrite: true,
-      content: warning ?? `Successfully wrote ${content.length} characters to ${filePath}`,
+      content: [target.note, warning ?? `Successfully wrote ${content.length} characters to ${filePath}`].filter(Boolean).join('\n'),
       isError: false,
     };
   }
 
   private async executeEdit(args: Record<string, unknown>): Promise<ToolResult> {
-    const filePath = this.requireString(args, 'file_path', ['path', 'file']);
+    const target = await this.resolveNearMiss(this.requireString(args, 'file_path', ['path', 'file']));
+    const filePath = target.path;
     const oldString = this.requireString(args, 'old_string', ['oldString', 'search', 'find']);
     const newString = this.requireString(args, 'new_string', ['newString', 'replace', 'replacement']);
-    const absPath = this.resolveSafe(filePath);
+    const absPath = target.absPath;
 
     const existing = await fs.readFile(absPath, 'utf-8');
 
@@ -201,7 +202,7 @@ export class ToolExecutor {
       toolName: 'Edit',
       filePath,
       isWrite: true,
-      content: `Successfully edited ${filePath}`,
+      content: [target.note, `Successfully edited ${filePath}`].filter(Boolean).join('\n'),
       isError: false,
     };
   }
@@ -251,6 +252,66 @@ export class ToolExecutor {
   }
 
   // ── Safety helpers ────────────────────────────────────────────────
+
+  /**
+   * Resolve a tool path, correcting a near-miss name. Small models sometimes
+   * misremember a file or folder name — `source/scene_outline.md` for the real
+   * `source/scene-outline.md`, `chapters/03_saturation/` for
+   * `chapters/03-saturation/` — and writing it would create a stray copy
+   * beside the real file (with none of its history) or a phantom chapter.
+   *
+   * Each path part that doesn't exist is matched against its siblings, ignoring
+   * case and treating `_`, `-` and spaces alike. Exactly one match → use it, and
+   * return a note so the model learns the real name. Several → refuse rather
+   * than guess. None → the path is new; keep it as written.
+   */
+  private async resolveNearMiss(inputPath: string): Promise<{ absPath: string; path: string; note?: string }> {
+    const absPath = this.resolveSafe(inputPath);
+    if (await pathExists(absPath)) return { absPath, path: inputPath };
+
+    const root = [this.bookDir, ...this.additionalRoots].find((r) => {
+      const rel = path.relative(r, absPath);
+      return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+    }) ?? this.bookDir;
+    const parts = path.relative(root, absPath).split(path.sep).filter(Boolean);
+
+    let current = root;
+    let corrected = false;
+    for (const part of parts) {
+      const exact = path.join(current, part);
+      if (await pathExists(exact)) {
+        current = exact;
+        continue;
+      }
+      let siblings: string[] = [];
+      try {
+        siblings = await fs.readdir(current);
+      } catch {
+        // Parent doesn't exist either — the rest of the path is new.
+      }
+      const matches = siblings.filter((name) => name !== part && looseNameKey(name) === looseNameKey(part));
+      if (matches.length > 1) {
+        throw new Error(
+          `"${inputPath}" doesn't exist, and several files are named like it: ${matches.join(', ')}. Use the exact name.`,
+        );
+      }
+      if (matches.length === 1) {
+        current = path.join(current, matches[0]);
+        corrected = true;
+      } else {
+        current = exact; // genuinely new from here on
+      }
+    }
+
+    if (!corrected) return { absPath, path: inputPath };
+    const fixed = path.relative(this.bookDir, current).split(path.sep).join('/');
+    this.resolveSafe(fixed); // still inside the allowed roots
+    return {
+      absPath: current,
+      path: fixed,
+      note: `Note: "${inputPath}" doesn't exist; used the existing "${fixed}". Use this exact name from now on.`,
+    };
+  }
 
   /**
    * Resolve a path against the working directory and verify it stays within
@@ -360,5 +421,15 @@ export class ToolExecutor {
     }
 
     return null;
+  }
+}
+
+/** Whether a path exists on disk. */
+async function pathExists(p: string): Promise<boolean> {
+  try {
+    await fs.access(p);
+    return true;
+  } catch {
+    return false;
   }
 }
