@@ -4,12 +4,13 @@ import { usePaletteStore } from './paletteStore';
 import { useViewStore } from './viewStore';
 import { useBookStore } from './bookStore';
 import { usePipelineStore } from './pipelineStore';
+import { useChatStore } from './chatStore';
 import { installNovelEngineMock } from '../../test/novelEngineMock';
 import { resetStoresBeforeEach } from '../../test/resetStores';
 
 // The snapshot includes the built-in Actions/Navigate registrations that run
 // at module import — each test starts from that registered baseline.
-resetStoresBeforeEach(useViewStore, useBookStore, usePipelineStore, usePaletteStore);
+resetStoresBeforeEach(useViewStore, useBookStore, usePipelineStore, usePaletteStore, useChatStore);
 
 beforeEach(() => {
   installNovelEngineMock();
@@ -92,6 +93,19 @@ describe('paletteStore', () => {
     const item = usePaletteStore.getState().visibleItems().find((i) => i.id === 'nav-settings');
     item?.run();
     expect(useViewStore.getState().currentView).toBe('settings');
+  });
+
+  it('"Plan the story with Spark" needs an active book, is off while streaming, and is found by "stuck"', () => {
+    usePaletteStore.getState().setQuery('stuck');
+    const item = usePaletteStore.getState().visibleItems().find((i) => i.id === 'action-plan-story');
+    expect(item?.label).toBe('Plan the story with Spark');
+
+    expect(item?.enabled?.()).toBe(false); // no book
+    useBookStore.setState({ activeSlug: 'book-a' });
+    expect(item?.enabled?.()).toBe(true);
+    useChatStore.setState({ isStreaming: true });
+    expect(item?.enabled?.()).toBe(false);
+    useChatStore.setState({ isStreaming: false });
   });
 
   it('enabled() is advisory metadata — visibleItems does NOT filter by it (pinned)', () => {

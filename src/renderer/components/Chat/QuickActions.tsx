@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { nanoid } from 'nanoid';
 import { AGENT_QUICK_ACTIONS } from '@domain/constants';
+import type { QuickAction } from '@domain/constants';
 import type { CreativeAgentName, SavedPrompt } from '@domain/types';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { Tooltip } from '../common/Tooltip';
 
 type QuickActionsProps = {
   agentName: CreativeAgentName;
+  /** Built-in actions to offer instead of the agent's defaults. */
+  actions?: QuickAction[];
   onSelect: (prompt: string) => void;
   disabled: boolean;
   /** Workbench chip trigger instead of the square icon button. Menu unchanged. */
@@ -21,7 +24,7 @@ function tabClass(active: boolean): string {
   }`;
 }
 
-export function QuickActions({ agentName, onSelect, disabled, compact = false }: QuickActionsProps): React.ReactElement {
+export function QuickActions({ agentName, actions: actionsOverride, onSelect, disabled, compact = false }: QuickActionsProps): React.ReactElement {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<'builtin' | 'saved'>('builtin');
   const menuRef = useRef<HTMLDivElement>(null);
@@ -35,7 +38,7 @@ export function QuickActions({ agentName, onSelect, disabled, compact = false }:
   const settings = useSettingsStore((s) => s.settings);
   const update = useSettingsStore((s) => s.update);
 
-  const actions = AGENT_QUICK_ACTIONS[agentName] ?? [];
+  const actions = actionsOverride ?? AGENT_QUICK_ACTIONS[agentName] ?? [];
   const allSaved: SavedPrompt[] = settings?.savedPrompts ?? [];
   const filteredSaved = allSaved.filter(
     (p) => p.agentName === null || p.agentName === agentName,

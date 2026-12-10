@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AGENT_REGISTRY } from '@domain/constants';
-import type { CreativeAgentName, PipelinePhase } from '@domain/types';
+import { AGENT_REGISTRY, STORY_PLANNING_QUICK_ACTIONS } from '@domain/constants';
+import type { Conversation, CreativeAgentName, PipelinePhase } from '@domain/types';
+import { openStoryPlanningSession } from '../../actions/agentActions';
 import { useBookStore } from '../../stores/bookStore';
 import { useChatStore } from '../../stores/chatStore';
 import { useSettingsStore } from '../../stores/settingsStore';
@@ -22,12 +23,28 @@ function shortRelativeTime(isoDate: string): string {
   return `${days}d ago`;
 }
 
+/** Display title for a conversation, with a friendly fallback for new ones. */
+function conversationTitle(conversation: Conversation): string {
+  if (conversation.title) return conversation.title;
+  return conversation.purpose === 'story-planning' ? 'New planning session' : 'Untitled';
+}
+
 /**
  * Conversation dropdown chip — replaces ConversationList inside the workspace.
+ * Also lists the book's earlier "Plan the story" sessions so they can be
+ * reopened (they have no phase, so they never appear in a phase's own list).
  */
 function ConversationChip({ phaseId }: { phaseId: string }): React.ReactElement {
   const { conversations, activeConversation, selectConversation, createConversation } =
     usePhaseConversations(phaseId);
+  const allConversations = useChatStore((s) => s.conversations);
+  const planningSessions = useMemo(
+    () => allConversations
+      // Untitled = nothing sent yet; "Plan the story" reuses those, so hide them.
+      .filter((c) => c.purpose === 'story-planning' && c.title)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    [allConversations],
+  );
   const [open, setOpen] = useState(false);
 
   return (
@@ -83,6 +100,35 @@ function ConversationChip({ phaseId }: { phaseId: string }): React.ReactElement 
               <Icon name="plus" size={11} strokeWidth={2} />
               New conversation
             </button>
+            {planningSessions.length > 0 && (
+              <>
+                <div className="my-1 border-t border-ne-line-soft" />
+                <div className="px-3 pb-0.5 pt-1 text-[10px] uppercase tracking-wide text-ne-ink-faint">
+                  Planning sessions
+                </div>
+                <div className="max-h-48 overflow-y-auto">
+                  {planningSessions.map((conversation) => (
+                    <button
+                      key={conversation.id}
+                      onClick={() => {
+                        setOpen(false);
+                        void openStoryPlanningSession(conversation.id);
+                      }}
+                      className="flex w-full items-baseline gap-2 px-3 py-1.5 text-left text-xs text-ne-ink-dim hover:bg-ne-bg2"
+                    >
+                      <span
+                        className="inline-block h-[6px] w-[6px] shrink-0 self-center rounded-full"
+                        style={{ background: agentColor('Spark') }}
+                      />
+                      <span className="min-w-0 flex-1 truncate">{conversationTitle(conversation)}</span>
+                      <span className="shrink-0 text-[10px] text-ne-ink-faint">
+                        {shortRelativeTime(conversation.updatedAt)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
         </>
       )}
@@ -97,6 +143,7 @@ function ConversationChip({ phaseId }: { phaseId: string }): React.ReactElement 
  */
 export function ChatPane({ phase }: { phase: PipelinePhase | null }): React.ReactElement {
   const isStreaming = useChatStore((s) => s.isStreaming);
+  const messageCount = useChatStore((s) => s.messages.length);
   const sendMessage = useChatStore((s) => s.sendMessage);
   const interruptedSession = useChatStore((s) => s.interruptedSession);
   const dismissInterrupted = useChatStore((s) => s.dismissInterrupted);
@@ -117,6 +164,7 @@ export function ChatPane({ phase }: { phase: PipelinePhase | null }): React.Reac
     adhocConversationId && chatActive?.id === adhocConversationId ? chatActive : null;
 
   const activeConversation = adhocConversation ?? phaseConversation;
+  const isPlanning = adhocConversation?.purpose === 'story-planning';
 
   // Same default-budget derivation as ChatView.
   const defaultThinkingBudget = useMemo(() => {
@@ -172,7 +220,9 @@ export function ChatPane({ phase }: { phase: PipelinePhase | null }): React.Reac
               style={{ background: agentColor(adhocConversation.agentName) }}
             />
             <span className="truncate">
-              {adhocConversation.agentName} — {adhocConversation.title || 'Untitled'}
+              {isPlanning
+                ? `Plan the story — ${conversationTitle(adhocConversation)}`
+                : `${adhocConversation.agentName} — ${conversationTitle(adhocConversation)}`}
             </span>
             <button
               onClick={() => setAdhocConversation(null)}
@@ -212,7 +262,20 @@ export function ChatPane({ phase }: { phase: PipelinePhase | null }): React.Reac
 
       {activeConversation ? (
         <>
-          <MessageList hideStreaming={isReadOnly} />
+          {isPlanning && messageCount === 0 && !isStreaming ? (
+            <div className="flex flex-1 items-center justify-center px-8">
+              <div className="max-w-md text-center text-xs leading-relaxed text-ne-ink-dim">
+                <p className="mb-2 text-sm text-ne-ink">Plan the story with Spark</p>
+                <p>
+                  Spark has read your pitch, outline, story bible and the chapters so far.
+                  Talk through where the story goes next: the middle, the midpoint, which
+                  threads to keep. Nothing changes in your book unless you say yes.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <MessageList hideStreaming={isReadOnly} />
+          )}
           <ChatInput
             onSend={(content) => void handleSend(content)}
             disabled={isStreaming || isReadOnly}
@@ -222,6 +285,8 @@ export function ChatPane({ phase }: { phase: PipelinePhase | null }): React.Reac
                 ? (activeConversation.agentName as CreativeAgentName)
                 : null
             }
+            quickActions={isPlanning ? STORY_PLANNING_QUICK_ACTIONS : undefined}
+            placeholder={isPlanning ? "What's on your mind about the story?" : undefined}
             readOnly={isReadOnly}
             thinkingBudget={thinkingBudget}
             defaultThinkingBudget={defaultThinkingBudget}
