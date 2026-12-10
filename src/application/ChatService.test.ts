@@ -160,6 +160,8 @@ describe('sendMessage — happy path', () => {
     expect(warnings).toEqual([
       expect.stringContaining('wrote "source/scene_outline.md", but "source/scene-outline.md" already exists'),
     ]);
+    // Also kept in the conversation, so it's still there when the chat reloads.
+    expect(h.db.getMessages(conversationId).at(-1)?.content).toContain('**Novel Engine:**');
   });
 
   it('assembles the provider call from settings, agent registry, and built context', async () => {

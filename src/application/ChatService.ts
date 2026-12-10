@@ -489,8 +489,13 @@ export class ChatService implements IChatService {
           // A model may write a near-miss name (scene_outline.md beside
           // scene-outline.md), creating a stray copy. Local models are
           // corrected as they write; for the CLIs, say so afterwards.
+          // Saved as a note in the conversation (the chat reloads once the turn
+          // has fully finished), so the writer sees it and the agent learns
+          // the real name — a warning event alone arrives after the chat has
+          // stopped listening.
           try {
             for (const message of await this.nearDuplicateWarnings(bookSlug, agentName, Object.keys(doneEvent.filesTouched))) {
+              this.db.saveMessage({ conversationId, role: 'assistant', content: `> **Novel Engine:** ${message}`, thinking: '' });
               onEvent({ type: 'warning', message });
             }
           } catch (err) {
