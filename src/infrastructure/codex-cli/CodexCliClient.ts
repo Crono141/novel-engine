@@ -666,6 +666,26 @@ export class CodexCliClient implements IModelProvider {
       };
     }
 
+    // Codex reports non-fatal notices as `error` *items* (real failures are
+    // top-level `error` / `turn.failed` events) — e.g. a warning that an
+    // under-development feature is enabled. They must not fail the run.
+    const notice = this.extractItemErrorNotice(parsed);
+    if (notice !== null) {
+      if (/^Under-development features enabled/i.test(notice)) {
+        // Expected: we enable standalone_web_search ourselves.
+        console.log(`[CodexCliClient] Codex notice: ${notice.slice(0, 160)}`);
+      } else {
+        onEvent({ type: 'warning', message: `Codex: ${notice}` });
+      }
+      return {
+        parsedJson: true,
+        eventSummary,
+        rawJsonSnippet,
+        emittedText: false,
+        emittedUsageDone: false,
+      };
+    }
+
     const errorMessage = this.extractError(parsed);
     if (errorMessage) {
       closeTextBlock();
@@ -1137,6 +1157,15 @@ export class CodexCliClient implements IModelProvider {
    * "event"/"data". Returns the event itself plus any nested envelope records,
    * outermost first, so callers can probe each candidate for a known shape.
    */
+  /** The message of a non-fatal `error` item (`item.*` event whose item.type is `error`), else null. */
+  private extractItemErrorNotice(event: Record<string, unknown>): string | null {
+    const type = this.getString(event, 'type') ?? '';
+    if (!type.startsWith('item.')) return null;
+    const item = event.item;
+    if (!this.isRecord(item) || (this.getString(item, 'type') ?? '').toLowerCase() !== 'error') return null;
+    return this.getString(item, 'message') ?? this.getString(item, 'text') ?? '';
+  }
+
   private unwrapCodexEvent(event: Record<string, unknown>): Record<string, unknown>[] {
     return [
       event,
