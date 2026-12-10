@@ -107,21 +107,7 @@ export function ChapterTab(): React.ReactElement {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Chapter select + scrubber */}
-      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-ne-line-soft px-3 py-2">
-        <div className="flex shrink-0 overflow-hidden rounded-[7px] border border-ne-line" role="group" aria-label="Chapter view">
-          {MODES.map((option) => (
-            <button
-              key={option.id}
-              onClick={() => void changeMode(option.id)}
-              aria-pressed={option.id === mode}
-              className={`px-2.5 py-1 text-[11px] transition-colors ${
-                option.id === mode ? 'bg-ne-bg2 text-ne-ink' : 'text-ne-ink-faint hover:text-ne-ink-dim'
-              }`}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
+      <div className="flex shrink-0 items-center gap-3 border-b border-ne-line-soft px-3 py-2">
         <select
           value={selected ?? ''}
           onChange={(e) => setSelected(e.target.value)}
@@ -135,7 +121,7 @@ export function ChapterTab(): React.ReactElement {
             </option>
           ))}
         </select>
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-[5px]">
+        <div className="flex min-w-0 shrink flex-wrap items-center gap-[5px]">
           {chapters.map((chapter) => (
             <button
               key={chapter.slug}
@@ -150,6 +136,23 @@ export function ChapterTab(): React.ReactElement {
               }`}
             />
           ))}
+        </div>
+        {/* Reader / Editor / RAW, centered in the free space between the dots and History */}
+        <div className="flex min-w-0 flex-1 justify-center">
+          <div className="flex shrink-0 overflow-hidden rounded-[7px] border border-ne-line" role="group" aria-label="Chapter view">
+            {MODES.map((option) => (
+              <button
+                key={option.id}
+                onClick={() => void changeMode(option.id)}
+                aria-pressed={option.id === mode}
+                className={`px-2.5 py-1 text-[11px] transition-colors ${
+                  option.id === mode ? 'bg-ne-bg2 text-ne-ink' : 'text-ne-ink-faint hover:text-ne-ink-dim'
+                }`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
         </div>
         {selected && !error && (
           <button
