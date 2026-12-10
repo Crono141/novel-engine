@@ -1,4 +1,5 @@
 import type { MessageAttachment } from '@domain/selectedPassage';
+import type { ConversationSummary } from '@domain/compaction';
 import Database from 'better-sqlite3';
 import { nanoid } from 'nanoid';
 import type { IDatabaseService } from '@domain/interfaces';
@@ -431,6 +432,40 @@ export class DatabaseService implements IDatabaseService {
   getMessages(conversationId: string): Message[] {
     const rows = this.stmtGetMessages.all(conversationId) as MessageRow[];
     return rows.map(mapMessageRow);
+  }
+
+  // === Conversation summaries (compaction) ===
+
+  saveConversationSummary(summary: Omit<ConversationSummary, 'id' | 'createdAt'>): ConversationSummary {
+    const id = nanoid();
+    this.db
+      .prepare(
+        `INSERT INTO conversation_summaries (id, conversation_id, covers_through_message_id, messages_covered, content, model, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, strftime('%Y-%m-%d %H:%M:%f', 'now'))`,
+      )
+      .run(id, summary.conversationId, summary.coversThroughMessageId, summary.messagesCovered, summary.content, summary.model);
+    return this.getConversationSummary(summary.conversationId) as ConversationSummary;
+  }
+
+  getConversationSummary(conversationId: string): ConversationSummary | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, conversation_id, covers_through_message_id, messages_covered, content, model, created_at
+         FROM conversation_summaries WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+      )
+      .get(conversationId) as
+      | { id: string; conversation_id: string; covers_through_message_id: string; messages_covered: number; content: string; model: string; created_at: string }
+      | undefined;
+    if (!row) return null;
+    return {
+      id: row.id,
+      conversationId: row.conversation_id,
+      coversThroughMessageId: row.covers_through_message_id,
+      messagesCovered: row.messages_covered,
+      content: row.content,
+      model: row.model,
+      createdAt: row.created_at,
+    };
   }
 
   // === Usage ===

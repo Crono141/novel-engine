@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import { MessageList } from './MessageList';
 import { useChatStore } from '../../stores/chatStore';
 import { renderApp } from '../../../test/renderWithState';
 import { resetStoresBeforeEach } from '../../../test/resetStores';
-import { makeMessage } from '../../../test/novelEngineMock';
+import { makeConversation, makeMessage } from '../../../test/novelEngineMock';
 
 resetStoresBeforeEach(useChatStore);
 
@@ -52,6 +52,37 @@ describe('MessageList', () => {
     expect(bubbles).toHaveLength(2);
     expect(bubbles[0].className).toContain('justify-end'); // user first
     expect(bubbles[1].className).toContain('justify-start'); // assistant second
+  });
+
+  it("shows where a compacted conversation's summary takes over, and the summary on click — #52", async () => {
+    const summary = {
+      id: 's1', conversationId: 'conv-1', coversThroughMessageId: 'm2', messagesCovered: 2,
+      content: '## Decisions made\n- Kaori stays home.', model: 'gemma4-31b', createdAt: '2026-12-10 18:00:00',
+    };
+    renderApp(<MessageList />, {
+      stores: [
+        [
+          useChatStore,
+          {
+            activeConversation: makeConversation({ id: 'conv-1' }),
+            messages: [
+              makeMessage({ id: 'm1', role: 'user', content: 'Old question' }),
+              makeMessage({ id: 'm2', role: 'assistant', content: 'Old answer' }),
+              makeMessage({ id: 'm3', role: 'user', content: 'New question' }),
+            ],
+          },
+        ],
+      ],
+      bridge: { chat: { getSummary: vi.fn(async () => summary) } },
+    });
+
+    const divider = await screen.findByRole('button', { name: /Earlier messages summarized for the agent \(2 above this line\)/ });
+    // Right after the last summarized message, before the newer one.
+    const order = [...document.querySelectorAll('[data-summary-divider], .justify-end, .justify-start')].map((e) => e.textContent ?? '');
+    expect(order.findIndex((t) => t.includes('summarized'))).toBe(2);
+    fireEvent.click(divider);
+    expect(screen.getByText('Kaori stays home.')).toBeInTheDocument();
+    expect(screen.getByText(/Written by gemma4-31b/)).toBeInTheDocument();
   });
 
   it('attaches tool activity to the matching message id', () => {

@@ -1,3 +1,5 @@
+import { ConversationCompactor } from './ConversationCompactor';
+import { COMPACT_MIN_ROOM_TOKENS, type ConversationSummary } from '@domain/compaction';
 import { attachmentForAgent, buildAttachment, SELECTION_CHAR_LIMIT, SELECTION_CHAR_LIMIT_SMALL, type MessageAttachment, type SelectedPassage } from '@domain/selectedPassage';
 import { looseNameKey, normalizeBookPath } from '@domain/bookPaths';
 import type {
@@ -16,6 +18,7 @@ import type {
   IVersionService,
 } from '@domain/interfaces';
 import type {
+  AssembledContext,
   ActiveStreamInfo,
   AgentName,
   ContextDiagnostics,
@@ -73,6 +76,7 @@ export class ChatService implements IChatService {
   private diagnosticsMap: Map<string, ContextDiagnostics> = new Map();
   private static readonly MAX_DIAGNOSTICS_ENTRIES = 20;
   private contextBuilder = new ContextBuilder();
+  private compactor: ConversationCompactor;
   private recoveredOrphans: StreamSessionRecord[] = [];
   private multiCallOrchestrator: MultiCallOrchestrator;
 
@@ -90,6 +94,7 @@ export class ChatService implements IChatService {
     private series: ISeriesService,
     private version: IVersionService,
   ) {
+    this.compactor = new ConversationCompactor(db, providers);
     this.multiCallOrchestrator = new MultiCallOrchestrator(
       settings, agents, db, providers, fs, streamManager, series, version,
     );
@@ -394,19 +399,65 @@ export class ChatService implements IChatService {
       }
 
       const authorProfileAbsPath = this.fs.getAuthorProfilePath();
-      const assembled = this.contextBuilder.build({
-        agentName,
-        agentSystemPrompt: effectiveSystemPrompt,
-        manifest,
-        messages,
-        purposeInstructions,
-        authorProfilePath: authorProfileAbsPath,
-        seriesBiblePath: seriesBiblePath ?? undefined,
-        thinkingBudget,
-        maxContextTokens: isStoryPlanning ? planningContextWindow : modelContextWindow,
-        authorEditsSection,
-        readGuidance: isStoryPlanning ? STORY_PLANNING_READ_GUIDANCE : undefined,
-      });
+      const contextWindow = isStoryPlanning ? planningContextWindow : modelContextWindow;
+      // A compacted conversation: its summary stands in for the messages it
+      // covers (if that message is gone, the summary no longer lines up — skip it).
+      const afterSummary = (summary: ConversationSummary | null): { summary: ConversationSummary | null; rest: Message[] } => {
+        if (!summary) return { summary: null, rest: messages };
+        const at = messages.findIndex((m) => m.id === summary.coversThroughMessageId);
+        return at === -1 ? { summary: null, rest: messages } : { summary, rest: messages.slice(at + 1) };
+      };
+      const buildContext = (summary: ConversationSummary | null): AssembledContext => {
+        const view = afterSummary(summary);
+        return this.contextBuilder.build({
+          agentName,
+          agentSystemPrompt: effectiveSystemPrompt,
+          manifest,
+          messages: view.rest,
+          earlierSummary: view.summary ? { content: view.summary.content, messagesCovered: view.summary.messagesCovered } : undefined,
+          purposeInstructions,
+          authorProfilePath: authorProfileAbsPath,
+          seriesBiblePath: seriesBiblePath ?? undefined,
+          thinkingBudget,
+          maxContextTokens: contextWindow,
+          authorEditsSection,
+          readGuidance: isStoryPlanning ? STORY_PLANNING_READ_GUIDANCE : undefined,
+        });
+      };
+      let summary = afterSummary(this.db.getConversationSummary(conversationId)).summary;
+      let assembled = buildContext(summary);
+
+      // Step 7e2: The conversation no longer fits: fold the older messages
+      // into a summary (with the same model) instead of dropping them.
+      const dropped = assembled.diagnostics.conversationTurnsDropped;
+      const turnBudget = assembled.diagnostics.turnBudgetTokens;
+      if (dropped > 0 && turnBudget && turnBudget >= COMPACT_MIN_ROOM_TOKENS) {
+        try {
+          const next = await this.compactor.compact({
+            conversationId,
+            agentName,
+            bookSlug,
+            model: effectiveModel,
+            contextWindow,
+            turnBudgetTokens: turnBudget,
+            messages,
+            previous: summary,
+            onStatus: (message) => onEvent({ type: 'status', message }),
+            onUsage: (record) => this.streamManager.recordUsage(record),
+          });
+          if (next) {
+            summary = next;
+            assembled = buildContext(summary);
+          }
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : String(err);
+          console.error('[compaction] failed:', reason);
+          onEvent({
+            type: 'warning',
+            message: `This conversation is longer than the model can read, and summarizing the earlier messages failed (${reason}). The oldest ${dropped} message${dropped === 1 ? ' was' : 's were'} left out of this turn.`,
+          });
+        }
+      }
 
       // Step 7f: For non-Claude-CLI providers, add explicit file-path guidance
       // so the model knows where to find content using its Read/Write/Edit/LS
@@ -682,6 +733,10 @@ export class ChatService implements IChatService {
   /**
    * Get all messages in a conversation, ordered chronologically.
    */
+  async getSummary(conversationId: string): Promise<ConversationSummary | null> {
+    return this.db.getConversationSummary(conversationId);
+  }
+
   async getMessages(conversationId: string): Promise<Message[]> {
     return this.db.getMessages(conversationId);
   }

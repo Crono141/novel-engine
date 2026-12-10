@@ -364,6 +364,7 @@ export function installNovelEngineMock(overrides: BridgeOverrides = {}): NovelEn
       createConversation: vi.fn(async () => makeConversation()),
       getConversations: vi.fn(async () => []),
       getMessages: vi.fn(async () => []),
+      getSummary: vi.fn(async () => null),
       deleteConversation: vi.fn(async () => undefined),
       send: vi.fn(async () => undefined),
       abort: vi.fn(async () => undefined),

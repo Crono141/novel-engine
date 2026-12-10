@@ -1,4 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import type { ConversationSummary } from '@domain/compaction';
+import { SummaryDivider } from './SummaryDivider';
 import { useChatStore } from '../../stores/chatStore';
 import { MessageBubble } from './MessageBubble';
 import { StreamingMessage } from './StreamingMessage';
@@ -11,6 +13,23 @@ export function MessageList({ hideStreaming = false }: { hideStreaming?: boolean
   const isStreaming = useChatStore((s) => s.isStreaming);
   const messageToolActivity = useChatStore((s) => s.messageToolActivity);
   const activeConversationId = useChatStore((s) => s.activeConversation?.id ?? null);
+
+  // A compacted conversation: where the agent's summary takes over.
+  const [summary, setSummary] = useState<ConversationSummary | null>(null);
+  useEffect(() => {
+    let live = true;
+    if (!activeConversationId) {
+      setSummary(null);
+      return;
+    }
+    void window.novelEngine.chat
+      .getSummary(activeConversationId)
+      .then((s) => live && setSummary(s))
+      .catch(() => live && setSummary(null));
+    return () => {
+      live = false;
+    };
+  }, [activeConversationId, messages.length]);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -89,11 +108,12 @@ export function MessageList({ hideStreaming = false }: { hideStreaming?: boolean
   return (
     <div ref={containerRef} className="flex-1 overflow-y-auto py-4">
       {messages.map((message) => (
-        <MessageBubble
-          key={message.id}
-          message={message}
-          toolActivity={messageToolActivity[message.id]}
-        />
+        <Fragment key={message.id}>
+          <MessageBubble message={message} toolActivity={messageToolActivity[message.id]} />
+          {summary && summary.conversationId === activeConversationId && summary.coversThroughMessageId === message.id && (
+            <SummaryDivider summary={summary} />
+          )}
+        </Fragment>
       ))}
 
       {!hideStreaming && <StreamingMessage />}

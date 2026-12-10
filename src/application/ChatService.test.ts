@@ -183,6 +183,89 @@ describe('sendMessage — happy path', () => {
     expect(saved.attachment).toMatchObject({ firstParagraph: 2, lastParagraph: 2 });
   });
 
+  describe('compaction (#52)', () => {
+    const fill = (conversationId: string, count: number, chars: number): void => {
+      for (let i = 0; i < count; i++) {
+        h.db.saveMessage({ conversationId, role: i % 2 === 0 ? 'user' : 'assistant', content: `M${i}. ${'word '.repeat(chars / 5)}`, thinking: '' });
+      }
+    };
+    /** The fake model: writes "Summary N" when asked to summarize, otherwise just finishes. */
+    const answer = (opts: { failSummaries?: boolean } = {}): void => {
+      let n = 0;
+      h.provider.setImpl(async (params) => {
+        if (params.systemPrompt.includes('working memory')) {
+          if (opts.failSummaries) {
+            params.onEvent({ type: 'error', message: 'model unavailable' });
+            return;
+          }
+          n++;
+          params.onEvent({ type: 'textDelta', text: `## Decisions made\n- Summary ${n}: Kaori stays home; the bath scene moves to chapter 3.` });
+          params.onEvent({ type: 'done', inputTokens: 900, outputTokens: 120, thinkingTokens: 0, filesTouched: {} });
+          return;
+        }
+        params.onEvent({ type: 'done', inputTokens: 1, outputTokens: 1, thinkingTokens: 0, filesTouched: {} });
+      });
+    };
+    const summarizing = () => h.provider.calls.filter((c) => c.systemPrompt.includes('working memory'));
+
+    it('folds the older messages into a summary with the same model, then sends summary + recent messages', async () => {
+      h = makeHarness({ contextWindow: 100_000 });
+      const conversationId = await newConversation();
+      fill(conversationId, 60, 8_000); // ~2,000 tokens each: far more than fits
+      answer();
+
+      await send(conversationId, { message: 'Where were we?' });
+
+      const runs = summarizing();
+      const agentCall = h.provider.calls.at(-1)!;
+      expect(runs.length).toBeGreaterThanOrEqual(2); // too long for one summarizing call: done in runs
+      expect(runs[0].maxTurns).toBe(1);
+      expect(runs[0].model).toBe(agentCall.model);
+      expect(runs[1].messages[0].content).toContain('## Previous summary');
+      expect(runs[1].messages[0].content).toContain('Summary 1');
+      expect(agentCall.messages[0].content).toContain('messages were summarized');
+      expect(agentCall.messages[0].content).toContain(`Summary ${runs.length}`);
+      expect(agentCall.messages.at(-1)?.content).toBe('Where were we?');
+      // After compacting only a few recent messages are word for word (about a fifth of the room).
+      expect(agentCall.messages.length).toBeLessThan(10);
+
+      const saved = h.db.getConversationSummary(conversationId);
+      expect(saved?.content).toContain(`Summary ${runs.length}`);
+      expect(saved?.messagesCovered).toBe(61 - (agentCall.messages.length - 2));
+      expect(events).toContainEqual({ type: 'status', message: `Compacting the conversation… (1 of ${runs.length})` });
+      expect(h.usageRecords.some((r) => r.conversationId === conversationId && r.inputTokens === 900)).toBe(true);
+      // The writer's transcript is untouched.
+      expect(h.db.getMessages(conversationId)).toHaveLength(62);
+    });
+
+    it('uses the stored summary on later turns without compacting again while it fits', async () => {
+      h = makeHarness({ contextWindow: 100_000 });
+      const conversationId = await newConversation();
+      fill(conversationId, 60, 8_000);
+      answer();
+      await send(conversationId, { message: 'First.' });
+      const runs = summarizing().length;
+
+      await send(conversationId, { message: 'Second.' });
+      expect(summarizing().length).toBe(runs); // no new compaction
+      expect(h.provider.calls.at(-1)?.messages[0].content).toContain(`Summary ${runs}`);
+    });
+
+    it('if summarizing fails, says so and drops the oldest messages as before', async () => {
+      h = makeHarness({ contextWindow: 100_000 });
+      const conversationId = await newConversation();
+      fill(conversationId, 60, 8_000);
+      answer({ failSummaries: true });
+
+      await send(conversationId, { message: 'Hello again.' });
+
+      const warning = events.find((e) => e.type === 'warning');
+      expect(warning && 'message' in warning ? warning.message : '').toContain('summarizing the earlier messages failed (model unavailable)');
+      expect(h.provider.calls.at(-1)?.messages[0].content).toContain('earlier messages left out');
+      expect(h.db.getConversationSummary(conversationId)).toBeNull();
+    });
+  });
+
   it('assembles the provider call from settings, agent registry, and built context', async () => {
     const conversationId = await newConversation();
 

@@ -202,6 +202,11 @@ export class StreamManager {
     };
   }
 
+  /** Record token use of a call made outside a managed stream (e.g. compaction), so it counts like any other. */
+  recordUsage(record: Parameters<IUsageService['recordUsage']>[0]): void {
+    this.usage.recordUsage(record);
+  }
+
   /**
    * Returns info about any active CLI stream, or null if idle.
    */
