@@ -380,3 +380,29 @@ describe('failure + lifecycle paths', () => {
     expect(client.getBaseUrl()).toBe('http://remote-host:1234');
   });
 });
+
+describe('isAvailable on a local server', () => {
+  const LOCAL_URL = 'http://127.0.0.1:11434';
+  const runner = (cliFound: boolean) => ({
+    detect: vi.fn(async () => cliFound),
+    startServe: vi.fn(),
+    listModels: async () => [],
+    showModelContext: async () => undefined,
+  });
+
+  it('is available when the server answers, even without the ollama command (Docker, service, CLI off PATH)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"models":[]}', { status: 200 })));
+    const cli = runner(false);
+    const client = new OllamaCodeClient(booksDir, { persistStreamEventBatch: vi.fn() } as unknown as IDatabaseService, LOCAL_URL, cli as unknown as OllamaCliRunner);
+    expect(await client.isAvailable()).toBe(true);
+    expect(cli.startServe).not.toHaveBeenCalled();
+  });
+
+  it('is unavailable when the server is down and there is no CLI to start it', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed'); }));
+    const cli = runner(false);
+    const client = new OllamaCodeClient(booksDir, { persistStreamEventBatch: vi.fn() } as unknown as IDatabaseService, LOCAL_URL, cli as unknown as OllamaCliRunner);
+    expect(await client.isAvailable()).toBe(false);
+    expect(cli.startServe).not.toHaveBeenCalled();
+  });
+});

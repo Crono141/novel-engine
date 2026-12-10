@@ -142,15 +142,18 @@ export class OllamaCodeClient implements IModelProvider {
       return this._available;
     }
 
+    // Chat goes through the HTTP API, so a running server is enough — Ollama
+    // in Docker, as a system service, or with its CLI off the app's PATH.
+    if (await this.isApiReachable()) {
+      this._available = true;
+      return true;
+    }
+
+    // Not running: the CLI is only needed to start it.
     const cliAvailable = await this.cliRunner.detect();
     if (!cliAvailable) {
       this._available = false;
       return false;
-    }
-
-    if (await this.isApiReachable()) {
-      this._available = true;
-      return true;
     }
 
     this.cliRunner.startServe();
