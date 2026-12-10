@@ -73,7 +73,8 @@ export function MoveToDialog({
       title={`Move “${itemName}” to…`}
       confirmLabel="Move here"
       busyLabel="Moving…"
-      busy={busy || selected === null}
+      busy={busy}
+      confirmDisabled={selected === null}
       onConfirm={() => {
         if (selected !== null) onMove(selected);
       }}

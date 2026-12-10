@@ -1,0 +1,305 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { IMotifLedgerService, IRevisionQueueService } from '@domain/interfaces';
+import { ChapterStructureService } from './ChapterStructureService';
+import { FileOrganizerService } from './FileOrganizerService';
+import { VersionService } from './VersionService';
+import { makeDb } from '../test/db';
+import { makeLibrary, seedBook, type Library } from '../test/bookFixtures';
+import { cleanupTempDirs, makeTempDir } from '../test/tempDir';
+
+let lib: Library;
+let db: ReturnType<typeof makeDb>;
+let versions: VersionService;
+let organizer: FileOrganizerService;
+let busy: boolean;
+let revisionQueue: { rewriteChapterReferences: ReturnType<typeof vi.fn> };
+let motifLedger: { rewriteChapterReferences: ReturnType<typeof vi.fn> };
+let service: ChapterStructureService;
+
+const PROSE = 'Words words words.';
+
+beforeEach(async () => {
+  vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  lib = await makeLibrary(await makeTempDir());
+  await seedBook(lib, 'book', {
+    chapters: {
+      '00-0-copyright': '# Copyright',
+      '00-1-dedication': '# Dedication',
+      '01-arrival': `# Chapter One: Arrival\n\n${PROSE}`,
+      '02-the-map': `## Chapter 2\n\n${PROSE}`,
+      '03-the-storm': `# CHAPTER THREE — The Storm\n\n${PROSE}`,
+      'z0-afterword': '# Afterword',
+    },
+  });
+  await lib.service.writeFile('book', 'chapters/02-the-map/notes.md', 'Map notes.');
+  db = makeDb();
+  versions = new VersionService(db, lib.service);
+  busy = false;
+  organizer = new FileOrganizerService(lib.service, versions, () => busy);
+  revisionQueue = { rewriteChapterReferences: vi.fn(async () => undefined) };
+  motifLedger = { rewriteChapterReferences: vi.fn(async () => undefined) };
+  service = new ChapterStructureService(
+    lib.service,
+    versions,
+    organizer,
+    revisionQueue as unknown as IRevisionQueueService,
+    motifLedger as unknown as IMotifLedgerService,
+  );
+});
+
+afterEach(async () => {
+  db.close();
+  await cleanupTempDirs();
+  vi.restoreAllMocks();
+});
+
+async function folders(): Promise<string[]> {
+  return (await lib.service.listDirectory('book', 'chapters'))
+    .filter((e) => e.isDirectory)
+    .map((e) => e.name)
+    .sort();
+}
+
+const draft = (folder: string) => lib.service.readFile('book', `chapters/${folder}/draft.md`);
+
+describe('reorder', () => {
+  it('renumbers folders, rewrites matching "Chapter N" headings, carries history and references', async () => {
+    await versions.snapshotContent('book', 'chapters/03-the-storm/draft.md', await draft('03-the-storm'), 'agent');
+
+    const result = await service.reorder('book', 'body', ['03-the-storm', '01-arrival', '02-the-map']);
+
+    expect(result.label).toBe('Chapters reordered');
+    expect(result.renamed).toEqual({
+      '03-the-storm': '01-the-storm',
+      '01-arrival': '02-arrival',
+      '02-the-map': '03-the-map',
+    });
+    expect(result.canUndo).toBe(true);
+    expect(await folders()).toEqual([
+      '00-0-copyright', '00-1-dedication', '01-the-storm', '02-arrival', '03-the-map', 'z0-afterword',
+    ]);
+    expect(await draft('01-the-storm')).toMatch(/^# CHAPTER ONE — The Storm\n/);
+    expect(await draft('02-arrival')).toMatch(/^# Chapter Two: Arrival\n/);
+    expect(await draft('03-the-map')).toMatch(/^## Chapter 3\n/);
+    expect(await lib.service.readFile('book', 'chapters/03-the-map/notes.md')).toBe('Map notes.');
+
+    // History followed the folder (agent baseline + the heading edit as a user version).
+    const history = await versions.getHistory('book', 'chapters/01-the-storm/draft.md');
+    expect(history.map((v) => v.source)).toEqual(['user', 'agent']);
+    expect(await versions.getVersionCount('book', 'chapters/03-the-storm/draft.md')).toBe(0);
+
+    expect(revisionQueue.rewriteChapterReferences).toHaveBeenCalledWith('book', result.renamed);
+    expect(motifLedger.rewriteChapterReferences).toHaveBeenCalledWith('book', result.renamed);
+  });
+
+  it('undo puts everything back, redo does it again', async () => {
+    await service.reorder('book', 'body', ['02-the-map', '01-arrival', '03-the-storm']);
+    const undone = await service.undo('book');
+    expect(undone?.label).toBe('Undid: Chapters reordered');
+    expect(undone?.canRedo).toBe(true);
+    expect(await folders()).toContain('01-arrival');
+    expect(await draft('01-arrival')).toMatch(/^# Chapter One: Arrival/);
+    expect(await draft('02-the-map')).toMatch(/^## Chapter 2/);
+
+    const redone = await service.redo('book');
+    expect(redone?.label).toBe('Redid: Chapters reordered');
+    expect(await folders()).toContain('01-the-map');
+    expect(await draft('01-the-map')).toMatch(/^## Chapter 1/);
+    expect(await service.redo('book')).toBeNull();
+  });
+
+  it('a new change clears the redo history', async () => {
+    await service.reorder('book', 'body', ['02-the-map', '01-arrival', '03-the-storm']);
+    await service.undo('book');
+    const result = await service.rename('book', '03-the-storm', 'The Gale');
+    expect(result.canRedo).toBe(false);
+    expect(await service.redo('book')).toBeNull();
+  });
+
+  it('refuses a stale order', async () => {
+    await expect(service.reorder('book', 'body', ['01-arrival', '02-the-map'])).rejects.toThrow(/changed/);
+  });
+
+  it('leaves headings the author changed since alone on undo', async () => {
+    await service.reorder('book', 'body', ['02-the-map', '01-arrival', '03-the-storm']);
+    await lib.service.writeFile('book', 'chapters/01-the-map/draft.md', '# The Map, rewritten\n');
+    await service.undo('book');
+    expect(await draft('02-the-map')).toBe('# The Map, rewritten\n');
+  });
+});
+
+describe('rename', () => {
+  it('changes only the title part and keeps the number', async () => {
+    const result = await service.rename('book', '02-the-map', 'A Map of Gull Point!');
+    expect(result.renamed).toEqual({ '02-the-map': '02-a-map-of-gull-point' });
+    expect(result.focus).toBe('02-a-map-of-gull-point');
+    expect(await draft('02-a-map-of-gull-point')).toMatch(/^## Chapter 2/);
+  });
+
+  it('refuses fixed front matter, empty titles and clashes', async () => {
+    await expect(service.rename('book', '00-0-copyright', 'Legal')).rejects.toThrow(/copyright page keeps/);
+    await expect(service.rename('book', '00-1-dedication', 'For')).rejects.toThrow(/dedication keeps/);
+    await expect(service.rename('book', '02-the-map', '???')).rejects.toThrow(/letters or numbers/);
+    await expect(service.rename('book', '09-nope', 'X')).rejects.toThrow(/no longer exists/);
+  });
+
+  it('is a no-op change when the title slug is the same', async () => {
+    const result = await service.rename('book', '02-the-map', 'The Map');
+    expect(result.renamed).toEqual({});
+  });
+});
+
+describe('insert', () => {
+  it('inserts an empty chapter and renumbers the ones after it', async () => {
+    const result = await service.insert('book', '01-arrival', 'after', 'The Letter');
+    expect(result.focus).toBe('02-the-letter');
+    expect(await folders()).toEqual([
+      '00-0-copyright', '00-1-dedication', '01-arrival', '02-the-letter', '03-the-map', '04-the-storm', 'z0-afterword',
+    ]);
+    expect(await lib.service.listDirectory('book', 'chapters/02-the-letter')).toEqual([]);
+    expect(await draft('04-the-storm')).toMatch(/^# CHAPTER FOUR — The Storm/);
+
+    await service.undo('book');
+    expect(await folders()).toEqual([
+      '00-0-copyright', '00-1-dedication', '01-arrival', '02-the-map', '03-the-storm', 'z0-afterword',
+    ]);
+  });
+
+  it('inserting before the first chapter keeps the book’s starting number', async () => {
+    await service.insert('book', '01-arrival', 'before', 'Prologue');
+    expect(await folders()).toContain('01-prologue');
+    expect(await folders()).toContain('02-arrival');
+  });
+
+  it('undo keeps writing done in the inserted chapter by archiving it', async () => {
+    await service.insert('book', '03-the-storm', 'after', 'Epilogue');
+    await lib.service.writeFile('book', 'chapters/04-epilogue/draft.md', 'Some words.');
+    const undone = await service.undo('book');
+    expect(undone?.warnings[0]).toMatch(/archived instead of deleted/);
+    expect(await folders()).not.toContain('04-epilogue');
+    expect((await organizer.listArchive('book')).map((i) => i.originalPath)).toEqual(['chapters/04-epilogue']);
+  });
+
+  it('new front matter goes after the dedication', async () => {
+    const result = await service.insert('book', '00-1-dedication', 'after', 'Epigraph');
+    expect(result.focus).toBe('00-2-epigraph');
+    await expect(service.insert('book', '00-1-dedication', 'before', 'X')).rejects.toThrow(/after the dedication/);
+    await expect(service.insert('book', '00-0-copyright', 'after', 'X')).rejects.toThrow(/after the dedication/);
+    await expect(service.insert('book', '01-arrival', 'after', '')).rejects.toThrow(/letters or numbers/);
+  });
+});
+
+describe('moveToSection', () => {
+  it('moves a story chapter to the end of the back matter and closes the gap', async () => {
+    const result = await service.moveToSection('book', '02-the-map', 'back');
+    expect(result.label).toBe('Moved to back matter');
+    expect(result.focus).toBe('z1-the-map');
+    expect(await folders()).toEqual([
+      '00-0-copyright', '00-1-dedication', '01-arrival', '02-the-storm', 'z0-afterword', 'z1-the-map',
+    ]);
+    expect(await draft('02-the-storm')).toMatch(/^# CHAPTER TWO — The Storm/);
+    // The moved chapter's own heading isn't a story-chapter number any more — left alone.
+    expect(await draft('z1-the-map')).toMatch(/^## Chapter 2/);
+  });
+
+  it('moves into front matter after the dedication, and back again', async () => {
+    await service.moveToSection('book', '01-arrival', 'front');
+    expect(await folders()).toContain('00-2-arrival');
+    expect(await folders()).toContain('01-the-map');
+    await service.moveToSection('book', '00-2-arrival', 'body');
+    expect(await folders()).toContain('03-arrival');
+  });
+
+  it('refuses fixed front matter and no-op moves', async () => {
+    await expect(service.moveToSection('book', '00-0-copyright', 'back')).rejects.toThrow(/stay in the front matter/);
+    await expect(service.moveToSection('book', '01-arrival', 'body')).rejects.toThrow(/already in the story chapters/);
+  });
+});
+
+describe('archive and restore', () => {
+  it('archives a chapter, closes the gap, and undo brings it back in place', async () => {
+    await versions.snapshotContent('book', 'chapters/02-the-map/draft.md', await draft('02-the-map'), 'agent');
+    const result = await service.archive('book', '02-the-map');
+    expect(result.label).toBe('Chapter archived');
+    expect(await folders()).toEqual(['00-0-copyright', '00-1-dedication', '01-arrival', '02-the-storm', 'z0-afterword']);
+    expect(await lib.service.getPathKind('book', '_archive/chapters/02-the-map/notes.md')).toBe('file');
+    expect(await versions.getVersionCount('book', '_archive/chapters/02-the-map/draft.md')).toBe(1);
+
+    await service.undo('book');
+    expect(await folders()).toEqual([
+      '00-0-copyright', '00-1-dedication', '01-arrival', '02-the-map', '03-the-storm', 'z0-afterword',
+    ]);
+    expect(await versions.getVersionCount('book', 'chapters/02-the-map/draft.md')).toBe(1);
+    expect(await organizer.listArchive('book')).toEqual([]);
+  });
+
+  it('restores an archived chapter at the end of its section, updating references to its new name', async () => {
+    await service.archive('book', '01-arrival');
+    const [item] = await organizer.listArchive('book');
+    revisionQueue.rewriteChapterReferences.mockClear();
+    const result = await service.restoreArchived('book', item.archivedPath);
+    expect(result.focus).toBe('03-arrival');
+    expect(result.renamed).toEqual({ '01-arrival': '03-arrival' });
+    expect(revisionQueue.rewriteChapterReferences).toHaveBeenCalledWith('book', { '01-arrival': '03-arrival' });
+    expect(await draft('03-arrival')).toMatch(/^# Chapter One: Arrival/);
+  });
+
+  it('refuses fixed chapters and things that are not archived chapters', async () => {
+    await expect(service.archive('book', '00-1-dedication')).rejects.toThrow(/can't be archived/);
+    await expect(service.restoreArchived('book', '_archive/chapters/99-x')).rejects.toThrow(/isn't in/);
+    await organizer.archive('book', 'chapters/02-the-map/notes.md');
+    await expect(service.restoreArchived('book', '_archive/chapters/02-the-map/notes.md')).rejects.toThrow(/isn't a chapter/);
+  });
+
+  it('the Explorer restore refuses chapters (they need a free slot and reference updates)', async () => {
+    await service.archive('book', '01-arrival');
+    const [item] = await organizer.listArchive('book');
+    await expect(organizer.restore('book', item.archivedPath)).rejects.toThrow(/chapters:restore/);
+  });
+});
+
+describe('safety', () => {
+  it('refuses to restructure (or undo) while an agent is working', async () => {
+    await service.rename('book', '02-the-map', 'Map');
+    busy = true;
+    await expect(service.reorder('book', 'body', ['01-arrival', '02-map', '03-the-storm'])).rejects.toThrow(/agent is working/);
+    await expect(service.undo('book')).rejects.toThrow(/agent is working/);
+    busy = false;
+    expect((await service.undo('book'))?.label).toBe('Undid: Chapter renamed'); // still there
+  });
+
+  it('rolls everything back when a rename fails part-way', async () => {
+    const relocate = organizer.relocate.bind(organizer);
+    let calls = 0;
+    vi.spyOn(organizer, 'relocate').mockImplementation(async (slug, from, to) => {
+      calls += 1;
+      if (calls === 5) throw new Error('disk hiccup');
+      return relocate(slug, from, to);
+    });
+    await expect(service.reorder('book', 'body', ['03-the-storm', '01-arrival', '02-the-map'])).rejects.toThrow('disk hiccup');
+    expect(await folders()).toEqual([
+      '00-0-copyright', '00-1-dedication', '01-arrival', '02-the-map', '03-the-storm', 'z0-afterword',
+    ]);
+    expect(revisionQueue.rewriteChapterReferences).not.toHaveBeenCalled();
+    expect(await service.undo('book')).toBeNull();
+  });
+
+  it('turns reference-update failures into warnings', async () => {
+    motifLedger.rewriteChapterReferences.mockRejectedValue(new Error('bad json'));
+    const result = await service.rename('book', '02-the-map', 'Map');
+    expect(result.warnings).toEqual(["Couldn't update chapter names in the motif ledger."]);
+  });
+
+  it('refuses an undo that no longer fits the chapters on disk, and clears the history', async () => {
+    await service.rename('book', '02-the-map', 'Map');
+    await lib.service.movePath('book', 'chapters/02-map', 'chapters/02-moved-by-hand');
+    await expect(service.undo('book')).rejects.toThrow(/changed since then/);
+    expect(await service.undo('book')).toBeNull();
+  });
+
+  it('copes with a book that has no chapters folder', async () => {
+    await lib.service.deletePath('book', 'chapters');
+    await expect(service.rename('book', '01-arrival', 'X')).rejects.toThrow(/no longer exists/);
+  });
+});

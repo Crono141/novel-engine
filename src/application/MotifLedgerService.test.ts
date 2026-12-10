@@ -183,3 +183,22 @@ describe('save + audit tracking', () => {
     expect(await bareService.getUnauditedChapters('bare')).toEqual([]);
   });
 });
+
+describe('rewriteChapterReferences', () => {
+  it('rewrites folder names everywhere in the ledger in one pass, leaving bare numbers alone', async () => {
+    fs.files.set('book/source/motif-ledger.json', JSON.stringify(CANONICAL, null, 2));
+    await service.rewriteChapterReferences('book', { '02-two': '05-two', '05-five': '02-five' });
+    const ledger = JSON.parse(fs.files.get('book/source/motif-ledger.json')!);
+    expect(ledger.entries[0].occurrences).toEqual(['05-two', '02-five']);
+    expect(ledger.entries[0].firstAppearance).toBe('Ch 2');
+    expect(ledger.auditLog[0].chapterSlug).toBe('05-two');
+  });
+
+  it('does nothing without a ledger or matches', async () => {
+    await service.rewriteChapterReferences('book', { '02-two': '05-two' });
+    expect(fs.files.has('book/source/motif-ledger.json')).toBe(false);
+    fs.files.set('book/source/motif-ledger.json', '{"entries":[]}');
+    await service.rewriteChapterReferences('book', { '02-two': '05-two' });
+    expect(fs.files.get('book/source/motif-ledger.json')).toBe('{"entries":[]}');
+  });
+});

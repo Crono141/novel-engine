@@ -267,6 +267,22 @@ describe('Archive group', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('An agent is working');
   });
 
+  it('restores archived chapters through the chapter service (free slot + references)', async () => {
+    const chapterItem: ArchivedItem = {
+      archivedPath: '_archive/chapters/02-the-map', originalPath: 'chapters/02-the-map', isDirectory: true, archivedAt: '2026-01-03',
+    };
+    const { bridge } = renderBrowser('', { archive: [chapterItem] });
+    bridge.chapters.restore.mockResolvedValue({
+      label: 'Chapter restored', renamed: {}, focus: '05-the-map', warnings: [], canUndo: true, canRedo: false,
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'ARCHIVE (1)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for archived 02-the-map' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Restore' }));
+    await waitFor(() => expect(bridge.chapters.restore).toHaveBeenCalledWith('book-a', '_archive/chapters/02-the-map'));
+    expect(bridge.files.restore).not.toHaveBeenCalled();
+    expect(await screen.findByRole('status')).toHaveTextContent('Restored to chapters/05-the-map.');
+  });
+
   it('is hidden when nothing is archived and inside subfolders', async () => {
     renderBrowser('source', { archive: ARCHIVED });
     await screen.findByRole('button', { name: 'ideas.md' });

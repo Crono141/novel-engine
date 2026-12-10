@@ -14,6 +14,7 @@ import type {
   IDatabaseService,
   IFileSystemService,
   IFileOrganizerService,
+  IChapterStructureService,
   IPipelineService,
   IBuildService,
   IRevisionQueueService,
@@ -63,6 +64,7 @@ import type {
   BookDashboardData,
   BookStatistics,
 } from '@domain/types';
+import type { ChapterSection } from '@domain/chapterLayout';
 import type { NotificationManager } from '../notifications';
 
 /**
@@ -102,6 +104,7 @@ export function registerIpcHandlers(services: {
   query: IQueryService;
   updates: IUpdateChecker;
   fileOrganizer: IFileOrganizerService;
+  chapterStructure: IChapterStructureService;
 }, paths: {
   userDataPath: string;
   booksDir: string;
@@ -444,6 +447,36 @@ export function registerIpcHandlers(services: {
   handle('files:copyPath', (_, bookSlug: string, relativePath: string) =>
     clipboard.writeText(services.fs.getAbsolutePath(bookSlug, relativePath)),
   );
+
+  // === Chapter structure (Manuscript chapter list) ===
+
+  handle('chapters:reorder', (_, bookSlug: string, section: ChapterSection, orderedFolders: string[]) =>
+    services.chapterStructure.reorder(bookSlug, section, orderedFolders),
+  );
+
+  handle('chapters:rename', (_, bookSlug: string, folder: string, title: string) =>
+    services.chapterStructure.rename(bookSlug, folder, title),
+  );
+
+  handle('chapters:insert', (_, bookSlug: string, anchorFolder: string, position: 'before' | 'after', title: string) =>
+    services.chapterStructure.insert(bookSlug, anchorFolder, position, title),
+  );
+
+  handle('chapters:moveToSection', (_, bookSlug: string, folder: string, section: ChapterSection) =>
+    services.chapterStructure.moveToSection(bookSlug, folder, section),
+  );
+
+  handle('chapters:archive', (_, bookSlug: string, folder: string) =>
+    services.chapterStructure.archive(bookSlug, folder),
+  );
+
+  handle('chapters:restore', (_, bookSlug: string, archivedPath: string) =>
+    services.chapterStructure.restoreArchived(bookSlug, archivedPath),
+  );
+
+  handle('chapters:undo', (_, bookSlug: string) => services.chapterStructure.undo(bookSlug));
+
+  handle('chapters:redo', (_, bookSlug: string) => services.chapterStructure.redo(bookSlug));
 
   // === Versions ===
 

@@ -27,6 +27,7 @@ import {
   MULTI_CALL_MAX_RETRIES,
   MULTI_CALL_RETRY_EXTRA_TURNS,
 } from '@domain/constants';
+import { rewriteChapterRefs } from '@domain/chapterLayout';
 import { ContextBuilder } from './ContextBuilder';
 
 // ── Cache types ──────────────────────────────────────────────────────
@@ -998,6 +999,65 @@ export class RevisionQueueService implements IRevisionQueueService {
 
   getPlan(planId: string): RevisionPlan | null {
     return this.plans.get(planId) ?? null;
+  }
+
+  /**
+   * Chapter folders were renamed (reorder, rename, move between sections).
+   * Rewrite every reference to the old folder names in the revision plan —
+   * revision-prompts.md, project-tasks.md, the parse cache and the session
+   * state (current and legacy paths), plus the in-memory plan — and carry the
+   * plan hash forward so saved session progress isn't thrown away. A cache or
+   * state file that was already stale stays stale.
+   */
+  async rewriteChapterReferences(bookSlug: string, renames: Record<string, string>): Promise<void> {
+    if (Object.keys(renames).length === 0) return;
+    const readOrNull = async (p: string): Promise<string | null> => {
+      try {
+        return await this.fs.readFile(bookSlug, p);
+      } catch {
+        return null; // file not present — nothing to rewrite
+      }
+    };
+
+    const prompts = await readOrNull('source/revision-prompts.md');
+    const tasks = await readOrNull('source/project-tasks.md');
+    const oldHash = this.computeHash((prompts ?? '') + '\0' + (tasks ?? ''));
+    const newPrompts = prompts === null ? null : rewriteChapterRefs(prompts, renames);
+    const newTasks = tasks === null ? null : rewriteChapterRefs(tasks, renames);
+    if (newPrompts !== null && newPrompts !== prompts) await this.fs.writeFile(bookSlug, 'source/revision-prompts.md', newPrompts);
+    if (newTasks !== null && newTasks !== tasks) await this.fs.writeFile(bookSlug, 'source/project-tasks.md', newTasks);
+    const newHash = this.computeHash((newPrompts ?? '') + '\0' + (newTasks ?? ''));
+
+    for (const jsonPath of [CACHE_PATH, LEGACY_CACHE_PATH, STATE_PATH, LEGACY_STATE_PATH]) {
+      const raw = await readOrNull(jsonPath);
+      if (raw === null) continue;
+      let parsed: Partial<PlanCache> & Partial<SessionStateFile>;
+      try {
+        parsed = JSON.parse(rewriteChapterRefs(raw, renames)) as Partial<PlanCache> & Partial<SessionStateFile>;
+      } catch (err) {
+        console.error(`[RevisionQueue] Skipping unreadable ${jsonPath} while renaming chapters:`, err);
+        continue;
+      }
+      if (parsed.contentHash === oldHash) parsed.contentHash = newHash;
+      if (parsed.planHash === oldHash) parsed.planHash = newHash;
+      const next = JSON.stringify(parsed, null, 2);
+      if (next !== raw) await this.fs.writeFile(bookSlug, jsonPath, next);
+    }
+
+    if (this.hashByBook.get(bookSlug) === oldHash) this.hashByBook.set(bookSlug, newHash);
+    const parsedInMemory = this.parsedByBook.get(bookSlug);
+    if (parsedInMemory) {
+      this.parsedByBook.set(bookSlug, JSON.parse(rewriteChapterRefs(JSON.stringify(parsedInMemory), renames)) as ParsedWranglerOutput);
+    }
+    const planId = this.plansByBook.get(bookSlug);
+    const plan = planId ? this.plans.get(planId) : undefined;
+    if (plan) {
+      for (const session of plan.sessions) {
+        session.chapters = session.chapters.map((c) => rewriteChapterRefs(c, renames));
+        session.prompt = rewriteChapterRefs(session.prompt, renames);
+        session.title = rewriteChapterRefs(session.title, renames);
+      }
+    }
   }
 
   getQueueStatus(bookSlug: string): QueueStatus {

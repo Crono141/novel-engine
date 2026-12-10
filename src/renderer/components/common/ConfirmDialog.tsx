@@ -11,6 +11,8 @@ export function ConfirmDialog({
   busyLabel,
   busy = false,
   danger = false,
+  confirmDisabled = false,
+  autoFocusConfirm = true,
   onConfirm,
   onCancel,
 }: {
@@ -20,22 +22,34 @@ export function ConfirmDialog({
   busyLabel?: string;
   busy?: boolean;
   danger?: boolean;
+  /** Disable only the confirm button (e.g. until a choice is made). */
+  confirmDisabled?: boolean;
+  /** Focus the confirm button on open (default); turn off when the body has its own input. */
+  autoFocusConfirm?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }): React.ReactElement {
   const confirmRef = useRef<HTMLButtonElement>(null);
 
+  const cancelRef = useRef(onCancel);
+  cancelRef.current = onCancel;
+
+  // Focus once on open — not on every re-render.
   useEffect(() => {
-    confirmRef.current?.focus();
+    if (autoFocusConfirm) confirmRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onCancel();
+        cancelRef.current();
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [onCancel]);
+  }, []);
 
   return (
     <div
@@ -64,7 +78,7 @@ export function ConfirmDialog({
             ref={confirmRef}
             type="button"
             onClick={onConfirm}
-            disabled={busy}
+            disabled={busy || confirmDisabled}
             className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
               danger
                 ? 'bg-ne-sable text-ne-bg0 hover:opacity-90'

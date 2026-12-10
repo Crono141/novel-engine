@@ -6,6 +6,7 @@ import {
   getFileActionPolicy,
   isAgentCriticalPath,
   isArchivePath,
+  isChapterFolderPath,
   isSameOrInside,
   isValidMoveDestination,
   normalizeBookPath,
@@ -48,7 +49,7 @@ export class FileOrganizerService implements IFileOrganizerService {
   ) {}
 
   async rename(bookSlug: string, path: string, newName: string): Promise<string> {
-    return this.serialize(bookSlug, async () => {
+    return this.runExclusive(bookSlug, async () => {
       const from = normalizeBookPath(path);
       const isDirectory = await this.requireKind(bookSlug, from);
       if (!getFileActionPolicy(from, isDirectory, bookSlug).canRename) {
@@ -67,7 +68,7 @@ export class FileOrganizerService implements IFileOrganizerService {
   }
 
   async move(bookSlug: string, path: string, destFolder: string): Promise<string> {
-    return this.serialize(bookSlug, async () => {
+    return this.runExclusive(bookSlug, async () => {
       const from = normalizeBookPath(path);
       const dest = normalizeBookPath(destFolder);
       const isDirectory = await this.requireKind(bookSlug, from);
@@ -91,7 +92,7 @@ export class FileOrganizerService implements IFileOrganizerService {
   }
 
   async duplicate(bookSlug: string, path: string): Promise<string> {
-    return this.serialize(bookSlug, async () => {
+    return this.runExclusive(bookSlug, async () => {
       const from = normalizeBookPath(path);
       const isDirectory = await this.requireKind(bookSlug, from);
       if (!getFileActionPolicy(from, isDirectory, bookSlug).canDuplicate) {
@@ -109,14 +110,14 @@ export class FileOrganizerService implements IFileOrganizerService {
   }
 
   async archive(bookSlug: string, path: string): Promise<string> {
-    return this.serialize(bookSlug, async () => {
+    return this.runExclusive(bookSlug, async () => {
       const from = normalizeBookPath(path);
       const isDirectory = await this.requireKind(bookSlug, from);
       if (!getFileActionPolicy(from, isDirectory, bookSlug).canArchive) {
         throw new Error(`"${baseName(from)}" can't be archived — the book needs it.`);
       }
       this.assertNotBusy(bookSlug);
-      return this.archiveUnlocked(bookSlug, from, isDirectory);
+      return this.archiveUnchecked(bookSlug, from, isDirectory);
     });
   }
 
@@ -125,7 +126,7 @@ export class FileOrganizerService implements IFileOrganizerService {
    * callers that already hold the book's queue and enforce their own rules
    * (e.g. chapter restructuring). Records the item in the archive index.
    */
-  async archiveUnlocked(bookSlug: string, from: string, isDirectory: boolean): Promise<string> {
+  async archiveUnchecked(bookSlug: string, from: string, isDirectory: boolean): Promise<string> {
     const to = await this.uniquePath(bookSlug, `${BOOK_ARCHIVE_DIR}/${from}`, isDirectory);
     await this.relocate(bookSlug, from, to);
     try {
@@ -152,9 +153,14 @@ export class FileOrganizerService implements IFileOrganizerService {
   }
 
   async restore(bookSlug: string, archivedPath: string): Promise<string> {
-    return this.serialize(bookSlug, async () => {
+    return this.runExclusive(bookSlug, async () => {
       this.assertNotBusy(bookSlug);
-      return this.restoreUnlocked(bookSlug, archivedPath);
+      const item = (await this.readIndex(bookSlug)).items.find((i) => i.archivedPath === normalizeBookPath(archivedPath));
+      if (item && isChapterFolderPath(item.originalPath)) {
+        // Chapters go back into a free slot and need their references updated.
+        throw new Error('Restore chapters with chapters:restore (the Manuscript chapter list).');
+      }
+      return this.restoreUnchecked(bookSlug, archivedPath);
     });
   }
 
@@ -163,7 +169,7 @@ export class FileOrganizerService implements IFileOrganizerService {
    * goes (chapter restructuring picks a free chapter slot); otherwise it
    * returns to its original path, suffixed on a clash.
    */
-  async restoreUnlocked(bookSlug: string, archivedPath: string, target?: string): Promise<string> {
+  async restoreUnchecked(bookSlug: string, archivedPath: string, target?: string): Promise<string> {
     const index = await this.readIndex(bookSlug);
     const key = normalizeBookPath(archivedPath);
     const item = index.items.find((i) => i.archivedPath === key);
@@ -184,7 +190,7 @@ export class FileOrganizerService implements IFileOrganizerService {
   }
 
   async deleteArchived(bookSlug: string, archivedPath: string): Promise<void> {
-    return this.serialize(bookSlug, async () => {
+    return this.runExclusive(bookSlug, async () => {
       const key = normalizeBookPath(archivedPath);
       if (!isArchivePath(key) || key === BOOK_ARCHIVE_DIR || key === ARCHIVE_INDEX_PATH) {
         throw new Error('Only archived items can be deleted permanently.');
@@ -203,7 +209,7 @@ export class FileOrganizerService implements IFileOrganizerService {
    * Run `task` after every earlier task for the same book has settled. Public
    * so other restructuring services can share the same per-book queue.
    */
-  serialize<T>(bookSlug: string, task: () => Promise<T>): Promise<T> {
+  runExclusive<T>(bookSlug: string, task: () => Promise<T>): Promise<T> {
     const previous = this.queues.get(bookSlug) ?? Promise.resolve();
     const next = previous.catch(() => undefined).then(task);
     const tail = next.catch(() => undefined);
@@ -225,6 +231,10 @@ export class FileOrganizerService implements IFileOrganizerService {
       });
       throw err;
     }
+  }
+
+  isBusy(bookSlug: string): boolean {
+    return this.isBookBusy(bookSlug);
   }
 
   assertNotBusy(bookSlug: string): void {

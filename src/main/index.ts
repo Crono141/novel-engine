@@ -114,6 +114,7 @@ import { SourceGenerationService } from '@app/SourceGenerationService';
 import { SeriesImportService } from '@app/SeriesImportService';
 import { FindReplaceService } from '@app/FindReplaceService';
 import { FileOrganizerService } from '@app/FileOrganizerService';
+import { ChapterStructureService } from '@app/ChapterStructureService';
 import { DashboardService } from '@app/DashboardService';
 import { StatisticsService } from '@app/StatisticsService';
 import { QueryService } from '@app/QueryService';
@@ -723,6 +724,7 @@ async function initializeApp(): Promise<void> {
   const isBookBusy = (bookSlug: string): boolean =>
     chat.getActiveStreamForBook(bookSlug) !== null || revisionQueue.getQueueStatus(bookSlug).isRunning;
   const fileOrganizer = new FileOrganizerService(fs, version, isBookBusy);
+  const chapterStructure = new ChapterStructureService(fs, version, fileOrganizer, revisionQueue, motifLedger);
   const notifications = new NotificationManager(settings);
 
   // 4b. Recover orphaned stream sessions and prune old event data
@@ -821,7 +823,7 @@ async function initializeApp(): Promise<void> {
 
   // 8. Register IPC handlers (with hook to switch watcher on book change)
   registerIpcHandlers(
-    { settings, agents, db, fs, chat, audit, pipeline, build, usage, revisionQueue, motifLedger, notifications, version, providerRegistry: providers, manuscriptImport, sourceGeneration, series, seriesImport, helper, findReplace, dashboard, statistics, query: queryService, updates: new GitHubReleaseChecker(app.getVersion(), UPDATE_REPOSITORY), fileOrganizer },
+    { settings, agents, db, fs, chat, audit, pipeline, build, usage, revisionQueue, motifLedger, notifications, version, providerRegistry: providers, manuscriptImport, sourceGeneration, series, seriesImport, helper, findReplace, dashboard, statistics, query: queryService, updates: new GitHubReleaseChecker(app.getVersion(), UPDATE_REPOSITORY), fileOrganizer, chapterStructure },
     { userDataPath, booksDir },
     {
       onActiveBookChanged: (slug: string) => {

@@ -13,6 +13,7 @@ import { Icon } from '../common/Icon';
 import { ProseViewer, useBookFile } from '../common/ProseViewer';
 import { VersionHistoryModal } from '../common/VersionHistoryModal';
 import { ChapterRail, useChapterList } from './ChapterRail';
+import { remapChapterPath, structuralUndoKey, useChapterStructure } from './useChapterStructure';
 import { UserEditsDiffModal } from './UserEditsDiffModal';
 
 /** Verity-authored chapter drafts (body chapters 02+) get tracked-edit UI: every change is versioned and surfaced to Verity. */
@@ -350,6 +351,37 @@ export function ManuscriptView(): React.ReactElement {
     setMode(next);
   };
 
+  // ── Chapter restructuring (reorder/rename/insert/move/archive + undo) ─────
+  const structure = useChapterStructure(activeSlug, {
+    // Save the open editor first so nothing is written to a folder that's about to be renamed.
+    onBeforeChange: async () => {
+      const api = editorApiRef.current;
+      if (!editing || !api?.isDirty() || (isTrackedDraft && agentBusy)) return;
+      const markdown = api.getMarkdown();
+      await saveEditorContent(markdown);
+      setEditorContent(markdown);
+    },
+    onChanged: (renamed, focus) => {
+      setSelectedSlug((prev) => focus ?? (prev && renamed[prev] ? renamed[prev] : prev));
+      setFileOverride((prev) => remapChapterPath(prev, renamed));
+    },
+  });
+
+  // Ctrl/Cmd+Z on the Manuscript view (outside text) undoes chapter changes.
+  const structureRef = useRef(structure);
+  structureRef.current = structure;
+  useEffect(() => {
+    if (currentView !== 'manuscript') return;
+    const onKeyDown = (e: KeyboardEvent): void => {
+      const action = structuralUndoKey(e);
+      if (!action) return;
+      e.preventDefault();
+      void (action === 'undo' ? structureRef.current.undo() : structureRef.current.redo());
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [currentView]);
+
   const handleExternalReload = (): void => {
     setExternalChange(false);
     setEditorContent(null);
@@ -388,6 +420,7 @@ export function ManuscriptView(): React.ReactElement {
         onOpenNotes={handleOpenNotes}
         onDeepDive={(slug) => void deepDive(slug)}
         isDeepDiving={isDeepDiving}
+        structure={structure}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">

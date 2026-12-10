@@ -289,3 +289,41 @@ describe('ManuscriptView', () => {
     expect(readMock).toHaveBeenCalledWith('book-a', 'chapters/02-written/draft.md');
   });
 });
+
+describe('ManuscriptView structural undo', () => {
+  it('Ctrl+Z / Ctrl+Shift+Z undo and redo chapter changes outside text fields only', async () => {
+    const { bridge } = renderView({ currentView: 'manuscript' });
+    await screen.findByText('Opening prose.');
+
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    await waitFor(() => expect(bridge.chapters.undo).toHaveBeenCalledWith('book-a'));
+    fireEvent.keyDown(document.body, { key: 'Z', ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(bridge.chapters.redo).toHaveBeenCalledWith('book-a'));
+
+    const box = document.createElement('textarea');
+    document.body.appendChild(box);
+    fireEvent.keyDown(box, { key: 'z', ctrlKey: true });
+    expect(bridge.chapters.undo).toHaveBeenCalledTimes(1); // typing-undo stays with the text box
+    box.remove();
+  });
+
+  it('ignores the shortcut while another view is showing', async () => {
+    const { bridge } = renderView({ currentView: 'workspace' });
+    await screen.findByText('Opening prose.');
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    expect(bridge.chapters.undo).not.toHaveBeenCalled();
+  });
+
+  it('follows a renamed chapter after an undo', async () => {
+    const { bridge } = renderView({ currentView: 'manuscript' });
+    await screen.findByText('Opening prose.');
+    bridge.chapters.undo.mockResolvedValue({
+      label: 'Undid: Chapter renamed', renamed: { '01-opening': '01-the-opening' }, focus: null,
+      warnings: [], canUndo: false, canRedo: true,
+    });
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    expect(await screen.findByRole('status')).toHaveTextContent('Undid: Chapter renamed');
+    expect(screen.getByRole('button', { name: 'Redo' })).toBeInTheDocument();
+  });
+});
+

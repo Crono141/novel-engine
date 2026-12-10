@@ -1,3 +1,4 @@
+import type { ChapterSection } from './chapterLayout';
 import type {
   UpdateCheckResult,
   ArchivedItem,
@@ -216,6 +217,8 @@ export interface IFileSystemService {
   copyPath(bookSlug: string, fromPath: string, toPath: string): Promise<void>;
   /** 'file', 'directory', or null when nothing exists at the path. */
   getPathKind(bookSlug: string, relativePath: string): Promise<'file' | 'directory' | null>;
+  /** Create a folder (and its parents) inside the book. No-op if it already exists. */
+  makeDirectory(bookSlug: string, relativePath: string): Promise<void>;
   fileExists(bookSlug: string, relativePath: string): Promise<boolean>;
   listDirectory(bookSlug: string, relativePath?: string): Promise<FileEntry[]>;
 
@@ -499,6 +502,13 @@ export interface IRevisionQueueService {
   // Parse Forge's output into a structured plan using Wrangler CLI
   loadPlan(bookSlug: string): Promise<RevisionPlan>;
 
+  /**
+   * Rewrite references to renamed chapter folders (old folder name → new) in
+   * the revision plan files, cache, session state and in-memory plan,
+   * keeping the plan hash in step so saved progress survives.
+   */
+  rewriteChapterReferences(bookSlug: string, renames: Record<string, string>): Promise<void>;
+
   // Clear the on-disk parse cache for a book (forces re-parse on next loadPlan)
   clearCache(bookSlug: string): Promise<void>;
 
@@ -546,6 +556,8 @@ export interface IMotifLedgerService {
   load(bookSlug: string): Promise<MotifLedger>;
   save(bookSlug: string, ledger: MotifLedger): Promise<void>;
   getUnauditedChapters(bookSlug: string): Promise<string[]>;
+  /** Rewrite references to renamed chapter folders (old folder name → new). */
+  rewriteChapterReferences(bookSlug: string, renames: Record<string, string>): Promise<void>;
 }
 
 export interface IChapterValidator {
@@ -958,6 +970,54 @@ export interface IFileOrganizerService {
   restore(bookSlug: string, archivedPath: string): Promise<string>;
   /** Permanently delete an archived item and its version history. */
   deleteArchived(bookSlug: string, archivedPath: string): Promise<void>;
+
+  // ── For other restructuring services (not exposed over IPC) ──
+
+  /** Run `task` after every earlier file-organising task for the book has settled. */
+  runExclusive<T>(bookSlug: string, task: () => Promise<T>): Promise<T>;
+  /** True while an agent, auto-draft or revision queue is working on the book. */
+  isBusy(bookSlug: string): boolean;
+  /** Move on disk and carry history along; puts the item back if history can't follow. */
+  relocate(bookSlug: string, from: string, to: string): Promise<void>;
+  /** Archive without Explorer policy checks or the queue (caller holds runExclusive). */
+  archiveUnchecked(bookSlug: string, path: string, isDirectory: boolean): Promise<string>;
+  /** Restore without the queue; `target` overrides where it goes (caller holds runExclusive). */
+  restoreUnchecked(bookSlug: string, archivedPath: string, target?: string): Promise<string>;
+}
+
+/** What a chapter-structure change did, for the Manuscript chapter list. */
+export type ChapterStructureResult = {
+  /** Plain-language summary, e.g. "Chapters reordered". */
+  label: string;
+  /** Old chapter folder name → new, for every folder that was renamed. */
+  renamed: Record<string, string>;
+  /** Folder to select afterwards (e.g. a newly inserted chapter), or null. */
+  focus: string | null;
+  /** Things that went wrong after the change itself succeeded (e.g. a reference file couldn't be updated). */
+  warnings: string[];
+  canUndo: boolean;
+  canRedo: boolean;
+};
+
+/**
+ * Restructures a book's chapters from the Manuscript chapter list: reorder
+ * within a section, rename the title part, insert, move between story
+ * chapters and front/back matter, archive and restore. Every change renames
+ * folders safely (two phases, rolled back on failure), carries version
+ * history along, renumbers "Chapter N" headings, updates references to the
+ * old folder names, and can be undone/redone.
+ */
+export interface IChapterStructureService {
+  reorder(bookSlug: string, section: ChapterSection, orderedFolders: string[]): Promise<ChapterStructureResult>;
+  rename(bookSlug: string, folder: string, title: string): Promise<ChapterStructureResult>;
+  insert(bookSlug: string, anchorFolder: string, position: 'before' | 'after', title: string): Promise<ChapterStructureResult>;
+  moveToSection(bookSlug: string, folder: string, section: ChapterSection): Promise<ChapterStructureResult>;
+  archive(bookSlug: string, folder: string): Promise<ChapterStructureResult>;
+  /** Restore an archived chapter into a free slot at the end of its section. */
+  restoreArchived(bookSlug: string, archivedPath: string): Promise<ChapterStructureResult>;
+  /** Undo the last structural change for the book; null when there's nothing to undo. */
+  undo(bookSlug: string): Promise<ChapterStructureResult | null>;
+  redo(bookSlug: string): Promise<ChapterStructureResult | null>;
 }
 
 export interface IFindReplaceService {

@@ -428,6 +428,10 @@ export class FileSystemService implements IFileSystemService {
     await fs.cp(sourcePath, destPath, { recursive: true, errorOnExist: true, force: false });
   }
 
+  async makeDirectory(bookSlug: string, relativePath: string): Promise<void> {
+    await fs.mkdir(resolveWithinBook(this.booksDir, bookSlug, relativePath), { recursive: true });
+  }
+
   async getPathKind(bookSlug: string, relativePath: string): Promise<'file' | 'directory' | null> {
     const fullPath = resolveWithinBook(this.booksDir, bookSlug, relativePath);
     const stat = await fs.stat(fullPath).catch(() => null);

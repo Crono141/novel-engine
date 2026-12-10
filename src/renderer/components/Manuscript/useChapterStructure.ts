@@ -1,0 +1,168 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ChapterSection } from '@domain/chapterLayout';
+import type { ChapterStructureResult } from '@domain/interfaces';
+import { useFileChangeStore } from '../../stores/fileChangeStore';
+import { useMotifLedgerStore } from '../../stores/motifLedgerStore';
+import { useViewStore } from '../../stores/viewStore';
+import { useStructureLocked } from '../../hooks/useAgentBusy';
+import { isTextEntryTarget } from '../common/ActionMenu';
+
+export type StructureNotice = {
+  text: string;
+  tone: 'info' | 'error';
+  /** Offer Undo (after a change) or Redo (after an undo). */
+  action: 'undo' | 'redo' | null;
+};
+
+export type ChapterStructureApi = {
+  locked: boolean;
+  pending: boolean;
+  notice: StructureNotice | null;
+  dismissNotice: () => void;
+  reorder: (section: ChapterSection, orderedFolders: string[]) => Promise<void>;
+  rename: (folder: string, title: string) => Promise<void>;
+  insert: (anchorFolder: string, position: 'before' | 'after', title: string) => Promise<void>;
+  moveToSection: (folder: string, section: ChapterSection) => Promise<void>;
+  archive: (folder: string) => Promise<void>;
+  undo: () => Promise<void>;
+  redo: () => Promise<void>;
+};
+
+const NOTICE_MS = 10000;
+
+const IS_MAC = navigator.userAgent.includes('Macintosh');
+
+/**
+ * Structural undo/redo shortcut for the Manuscript view: Ctrl/Cmd+Z undoes,
+ * Ctrl/Cmd+Shift+Z (and Ctrl+Y off macOS) redoes. Returns null for anything
+ * else — including keys typed into a text field, textarea or the editor,
+ * which keep their own (text) undo, and keys inside dialogs and menus.
+ */
+export function structuralUndoKey(e: KeyboardEvent): 'undo' | 'redo' | null {
+  const mod = IS_MAC ? e.metaKey : e.ctrlKey;
+  if (!mod || e.altKey) return null;
+  if (isTextEntryTarget(e.target)) return null;
+  if (e.target instanceof Element && e.target.closest('[role="dialog"], [role="menu"]')) return null;
+  const key = e.key.toLowerCase();
+  if (key === 'z') return e.shiftKey ? 'redo' : 'undo';
+  if (key === 'y' && !IS_MAC && !e.shiftKey) return 'redo';
+  return null;
+}
+
+/** Rewrite `chapters/<old>/…` to `chapters/<new>/…` when that folder was renamed. */
+export function remapChapterPath(path: string | null | undefined, renamed: Record<string, string>): string | null {
+  if (!path) return null;
+  const m = /^chapters\/([^/]+)(\/.*)?$/.exec(path);
+  if (!m || !renamed[m[1]]) return path;
+  return `chapters/${renamed[m[1]]}${m[2] ?? ''}`;
+}
+
+/**
+ * Chapter restructuring for the Manuscript view: calls the main-process
+ * chapter service, keeps the rest of the UI pointing at the right folders
+ * afterwards, and shows a small "Chapters reordered · Undo" notice.
+ *
+ * `onBeforeChange` runs first (e.g. save the open editor); `onChanged`
+ * receives old→new folder names and the folder to focus.
+ */
+export function useChapterStructure(
+  activeSlug: string,
+  {
+    onBeforeChange,
+    onChanged,
+  }: {
+    onBeforeChange?: () => Promise<void>;
+    onChanged?: (renamed: Record<string, string>, focus: string | null) => void;
+  } = {},
+): ChapterStructureApi {
+  const locked = useStructureLocked(activeSlug);
+  const notifyChange = useFileChangeStore((s) => s.notifyChange);
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState<StructureNotice | null>(null);
+  const busyRef = useRef(false);
+  const callbacks = useRef({ onBeforeChange, onChanged });
+  callbacks.current = { onBeforeChange, onChanged };
+
+  useEffect(() => {
+    setNotice(null);
+  }, [activeSlug]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  const apply = useCallback(
+    (result: ChapterStructureResult) => {
+      const { renamed } = result;
+      callbacks.current.onChanged?.(renamed, result.focus);
+      // Keep the remembered deep link (persisted across restarts) pointing at the right folder.
+      const view = useViewStore.getState();
+      const { chapterSlug, filePath } = view.payload;
+      const nextSlug = chapterSlug && renamed[chapterSlug] ? renamed[chapterSlug] : chapterSlug;
+      const nextPath = remapChapterPath(filePath, renamed) ?? undefined;
+      if (nextSlug !== chapterSlug || nextPath !== filePath) {
+        useViewStore.setState({ payload: { ...view.payload, chapterSlug: nextSlug, filePath: nextPath } });
+      }
+      // A loaded motif ledger is an in-memory copy — reload so a later save can't undo the rename.
+      if (Object.keys(renamed).length > 0 && useMotifLedgerStore.getState().ledger) {
+        useMotifLedgerStore
+          .getState()
+          .load(activeSlug)
+          .catch((err: unknown) => console.error('Failed to reload the motif ledger:', err));
+      }
+      notifyChange();
+    },
+    [activeSlug, notifyChange],
+  );
+
+  const run = useCallback(
+    async (
+      action: () => Promise<ChapterStructureResult | null>,
+      kind: 'change' | 'undo' | 'redo',
+    ): Promise<void> => {
+      if (!activeSlug || busyRef.current) return;
+      busyRef.current = true;
+      setPending(true);
+      try {
+        await callbacks.current.onBeforeChange?.();
+        const result = await action();
+        if (!result) {
+          setNotice({ text: kind === 'redo' ? 'Nothing to redo.' : 'Nothing to undo.', tone: 'info', action: null });
+          return;
+        }
+        apply(result);
+        const extra = result.warnings.length > 0 ? ` ${result.warnings.join(' ')}` : '';
+        setNotice({
+          text: `${result.label}${extra}`,
+          tone: 'info',
+          action: kind === 'undo' ? (result.canRedo ? 'redo' : null) : result.canUndo ? 'undo' : null,
+        });
+      } catch (err) {
+        console.error('Chapter change failed:', err);
+        const message = err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : 'That didn’t work.';
+        setNotice({ text: message, tone: 'error', action: null });
+      } finally {
+        busyRef.current = false;
+        setPending(false);
+      }
+    },
+    [activeSlug, apply],
+  );
+
+  const api = window.novelEngine.chapters;
+  return {
+    locked,
+    pending,
+    notice,
+    dismissNotice: () => setNotice(null),
+    reorder: (section, orderedFolders) => run(() => api.reorder(activeSlug, section, orderedFolders), 'change'),
+    rename: (folder, title) => run(() => api.rename(activeSlug, folder, title), 'change'),
+    insert: (anchor, position, title) => run(() => api.insert(activeSlug, anchor, position, title), 'change'),
+    moveToSection: (folder, section) => run(() => api.moveToSection(activeSlug, folder, section), 'change'),
+    archive: (folder) => run(() => api.archive(activeSlug, folder), 'change'),
+    undo: () => run(() => api.undo(activeSlug), 'undo'),
+    redo: () => run(() => api.redo(activeSlug), 'redo'),
+  };
+}

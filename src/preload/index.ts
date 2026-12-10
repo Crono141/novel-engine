@@ -63,6 +63,8 @@ import type {
   BookDashboardData,
   BookStatistics,
 } from '@domain/types';
+import type { ChapterStructureResult } from '@domain/interfaces';
+import type { ChapterSection } from '@domain/chapterLayout';
 
 const api = {
   // Settings
@@ -185,6 +187,25 @@ const api = {
   },
 
   // Versions (file history)
+  /** Restructure chapters from the Manuscript chapter list (undoable). */
+  chapters: {
+    reorder: (bookSlug: string, section: ChapterSection, orderedFolders: string[]): Promise<ChapterStructureResult> =>
+      ipcRenderer.invoke('chapters:reorder', bookSlug, section, orderedFolders),
+    rename: (bookSlug: string, folder: string, title: string): Promise<ChapterStructureResult> =>
+      ipcRenderer.invoke('chapters:rename', bookSlug, folder, title),
+    insert: (bookSlug: string, anchorFolder: string, position: 'before' | 'after', title: string): Promise<ChapterStructureResult> =>
+      ipcRenderer.invoke('chapters:insert', bookSlug, anchorFolder, position, title),
+    moveToSection: (bookSlug: string, folder: string, section: ChapterSection): Promise<ChapterStructureResult> =>
+      ipcRenderer.invoke('chapters:moveToSection', bookSlug, folder, section),
+    archive: (bookSlug: string, folder: string): Promise<ChapterStructureResult> =>
+      ipcRenderer.invoke('chapters:archive', bookSlug, folder),
+    restore: (bookSlug: string, archivedPath: string): Promise<ChapterStructureResult> =>
+      ipcRenderer.invoke('chapters:restore', bookSlug, archivedPath),
+    undo: (bookSlug: string): Promise<ChapterStructureResult | null> =>
+      ipcRenderer.invoke('chapters:undo', bookSlug),
+    redo: (bookSlug: string): Promise<ChapterStructureResult | null> =>
+      ipcRenderer.invoke('chapters:redo', bookSlug),
+  },
   versions: {
     getHistory: (bookSlug: string, filePath: string, limit?: number, offset?: number): Promise<FileVersionSummary[]> =>
       ipcRenderer.invoke('versions:getHistory', bookSlug, filePath, limit, offset),

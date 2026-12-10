@@ -330,6 +330,16 @@ export function installNovelEngineMock(overrides: BridgeOverrides = {}): NovelEn
       showInFolder: vi.fn(async () => undefined),
       copyPath: vi.fn(async () => undefined),
     },
+    chapters: {
+      reorder: notStubbed('chapters.reorder'),
+      rename: notStubbed('chapters.rename'),
+      insert: notStubbed('chapters.insert'),
+      moveToSection: notStubbed('chapters.moveToSection'),
+      archive: notStubbed('chapters.archive'),
+      restore: notStubbed('chapters.restore'),
+      undo: vi.fn(async () => null),
+      redo: vi.fn(async () => null),
+    },
     versions: {
       getHistory: vi.fn(async () => []),
       getVersion: vi.fn(async () => null),
