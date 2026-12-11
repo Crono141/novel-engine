@@ -14,6 +14,7 @@ import {
   MULTI_CALL_TARGET_WORDS_PER_BATCH,
 } from '@domain/constants';
 import { randomPreparingStatus, randomWaitingStatus } from '@domain/statusMessages';
+import { readerCoverNote } from '@domain/readerCover';
 import { StreamManager } from './StreamManager';
 import { resolveThinkingBudget } from './thinkingBudget';
 
@@ -91,6 +92,8 @@ export class HotTakeService implements IHotTakeService {
 
     const hotTakeInstructions = await this.agents.loadRaw('HOT-TAKE.md');
     let systemPrompt = agent.systemPrompt + '\n\n---\n\n' + hotTakeInstructions;
+    const cover = await this.readCover(bookSlug);
+    if (cover) systemPrompt += `\n\n${cover}`;
     if (chapterListing) {
       systemPrompt += `\n\n## Chapters to Read (in order)\n\n${chapterListing}`;
     }
@@ -155,6 +158,8 @@ export class HotTakeService implements IHotTakeService {
 
     const manifest = await this.fs.getProjectManifest(bookSlug);
     const hotTakeInstructions = await this.agents.loadRaw('HOT-TAKE.md');
+    const cover = await this.readCover(bookSlug);
+    const coverSection = cover ? `\n\n${cover}` : '';
 
     // Build chapter batches by word count
     const chapters = manifest.files
@@ -221,11 +226,12 @@ ${chapterListing}
 1. Use the **Read** tool on each chapter file listed above, one at a time, in order.${priorContext}
 ${stepAfterPrior}. After reading ALL chapters in this batch, use the **Write** tool to create \`${scratchFile}\`.
 
-Track your real-time, gut-level experience for each chapter:
-- Engagement level (1–5) — did it grab you or did you zone out?
-- Emotional beat — what did you feel?
-- What's working — strongest moments, lines, images
-- What's not working — weakest moments, confusion, drag
+Track your real-time, gut-level experience for each chapter. These notes are private — nobody but you will read them, so be blunt:
+- Engagement level (1–5), with one line on why — 3 means fine but not compelled; save 5 for chapters you genuinely could not put down
+- Emotional beat — what did you feel? Say "nothing" where you felt nothing
+- Weakest point — where your attention, belief or feeling dipped most in this chapter, and why; quote it
+- What's not working — drift, confusion, disbelief, lines that fell flat or made you wince; quote them
+- What's working — strongest moments, lines, images; quote them
 - Running questions — what are you wondering about?${batchIdx > 0 ? ' (note which earlier questions got answered)' : ''}
 
 **IMPORTANT: You MUST use the Write tool to create \`${scratchFile}\` before finishing.** Do not end without writing the file.
@@ -240,12 +246,17 @@ ${batches.length > 1 ? `Do NOT give your final hot take yet — this is batch ${
         thinking: '',
       });
 
-      // System prompt: Ghostlight base + HOT-TAKE tone instructions (but NOT
-      // the "respond with at most five paragraphs" format — that's for synthesis)
+      // System prompt: Ghostlight base + HOT-TAKE reader stance (but NOT
+      // the "respond with at most five paragraphs" format — that's for synthesis).
+      // The critical lens has to be here too: the synthesis only sees these notes.
       const batchSystemPrompt = agent.systemPrompt + '\n\n---\n\n' +
         'You are doing a HOT TAKE — an informal, off-the-record cold read of a manuscript.\n' +
         'This is a batch read step. Read like a reader would, tracking your genuine reactions.\n' +
-        'Be honest. Have opinions. Do NOT hedge.';
+        'You are a sharp, well-read reader of this genre with no stake in the author\'s feelings — not their friend or cheerleader. ' +
+        'You put books down when they stop earning your time. Most drafts have real problems; find them. ' +
+        'A weakness dressed up as a strength ("agonizing, but in a good way") is not a weakness — note what actually cost you attention, belief, clarity or feeling.\n' +
+        'Be honest. Have opinions. Do NOT hedge.' +
+        coverSection;
 
       const batchSessionId = nanoid();
       this.db.createStreamSession({
@@ -337,13 +348,13 @@ ${scratchFileList}
 
 Then respond with your honest, gut-level reaction to the manuscript. AT MOST five paragraphs:
 
-1. **Gut reaction** — Your immediate emotional response. Did it grab you? Where did you zone out?
-2. **What's working** — The strongest elements. Be specific: name scenes, characters, lines.
-3. **What's not working** — The weakest elements. Don't soften it. Name the problems.
-4. **The big question** — The single most important thing the author needs to address.
-5. **Verdict** — One sentence. Would you keep reading? Would you recommend it?
+1. **Gut reaction** — Your immediate, honest response. Did it grab you? Where exactly did you drift, roll your eyes, or stop believing?
+2. **What's not working** — At least three concrete problems, each pinned to a chapter, scene, or quoted line. State each as what happened to you ("I skimmed…", "I stopped believing…"), not as a risk to other readers. Don't soften them, and don't follow each one with a compliment. "I wanted more" or "agonizing, but in a good way" is not a problem.
+3. **What's working** — The strongest elements. Be specific: name scenes, characters, lines.
+4. **The big question** — The single most important thing the author needs to address before this is ready for readers.
+5. **Verdict** — One sentence. Would you recommend it as it stands right now — yes, yes with reservations, or not yet?
 
-Write like a smart friend who just read the draft, not like an editor writing a letter. Be human about it. Do NOT hedge with "it depends on your goals" or "this is subjective." Have an opinion.
+Follow the CALIBRATION in your instructions: measure it against the best of its genre, and give a glowing verdict only if it truly earned one. Write like a candid reader telling it straight, not like an editor writing a letter. Do NOT hedge with "it depends on your goals" or "this is subjective." Have an opinion.
 
 Do NOT write any files. Your response lives in chat only.`;
 
@@ -368,7 +379,7 @@ Do NOT write any files. Your response lives in chat only.`;
       interrupted: false,
     });
 
-    const synthSystemPrompt = agent.systemPrompt + '\n\n---\n\n' + hotTakeInstructions;
+    const synthSystemPrompt = agent.systemPrompt + '\n\n---\n\n' + hotTakeInstructions + coverSection;
 
     const synthStream = this.streamManager.startStream(
       {
@@ -412,6 +423,15 @@ Do NOT write any files. Your response lives in chat only.`;
   }
 
   // ── Helpers ────────────────────────────────────────────────────────────
+
+  /** Genre, audience and comp titles from about.json, as a reader would see them on the cover. */
+  private async readCover(bookSlug: string): Promise<string> {
+    try {
+      return readerCoverNote(await this.fs.readFile(bookSlug, 'about.json'));
+    } catch {
+      return '';
+    }
+  }
 
   /**
    * Split chapters into word-count-balanced batches.
