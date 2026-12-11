@@ -206,7 +206,8 @@ function ChatRow({ entry, fileTags, tags, active }: { entry: ChatListEntry; file
       data-chat-row={c.id}
       className={`group relative mx-1.5 rounded-md px-2 py-1.5 ${active ? 'bg-ne-bg2' : 'hover:bg-ne-bg1'} ${c.archived ? 'opacity-60' : ''}`}
     >
-      <div className="flex items-start gap-2">
+      {/* The whole row opens the chat; the tag chips and ⋯ menu stop the click so they keep their own jobs. */}
+      <div className="flex cursor-pointer items-start gap-2" onClick={() => { if (!renaming) void openChatInWorkspace(c); }}>
         <span className="mt-[5px] inline-block h-[7px] w-[7px] shrink-0 rounded-full" style={{ background: agentColor(c.agentName) }} />
         <div className="min-w-0 flex-1">
           {renaming ? (
@@ -219,7 +220,6 @@ function ChatRow({ entry, fileTags, tags, active }: { entry: ChatListEntry; file
             />
           ) : (
             <button
-              onClick={() => void openChatInWorkspace(c)}
               className={`block w-full truncate text-left text-[12.5px] ${active ? 'text-ne-brass-hi' : 'text-ne-ink'}`}
               title={displayTitle(c)}
             >
@@ -233,12 +233,12 @@ function ChatRow({ entry, fileTags, tags, active }: { entry: ChatListEntry; file
             <span>· {entry.messageCount} msg{entry.messageCount === 1 ? '' : 's'}</span>
             {c.archived && <span>· archived</span>}
             {fileTags.map((t) => (
-              <button key={t.key} onClick={() => setFilters({ fileKeys: [t.key] })} className={`${chip} hover:text-ne-ink`} title={`Show chats about ${t.label}`}>
+              <button key={t.key} onClick={(e) => { e.stopPropagation(); setFilters({ fileKeys: [t.key] }); }} className={`${chip} hover:text-ne-ink`} title={`Show chats about ${t.label}`}>
                 {t.label}
               </button>
             ))}
             {ownTags.map((t) => (
-              <button key={t.id} onClick={() => setFilters({ tagIds: [t.id] })} className="rounded-full bg-ne-brass/10 px-1.5 py-px text-[10px] text-ne-brass-hi hover:bg-ne-brass/20" title={`Show chats tagged ${t.name}`}>
+              <button key={t.id} onClick={(e) => { e.stopPropagation(); setFilters({ tagIds: [t.id] }); }} className="rounded-full bg-ne-brass/10 px-1.5 py-px text-[10px] text-ne-brass-hi hover:bg-ne-brass/20" title={`Show chats tagged ${t.name}`}>
                 #{t.name}
               </button>
             ))}
@@ -246,7 +246,7 @@ function ChatRow({ entry, fileTags, tags, active }: { entry: ChatListEntry; file
         </div>
         <span className="shrink-0 pt-0.5 text-[10.5px] text-ne-ink-faint">{chatWhen(c.updatedAt)}</span>
         <button
-          onClick={() => setMenu((v) => !v)}
+          onClick={(e) => { e.stopPropagation(); setMenu((v) => !v); }}
           aria-label={`Actions for ${displayTitle(c)}`}
           className="shrink-0 rounded px-1 text-ne-ink-faint opacity-0 transition-opacity hover:bg-ne-bg3 hover:text-ne-ink group-hover:opacity-100 focus:opacity-100"
         >
