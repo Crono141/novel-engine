@@ -35,14 +35,21 @@ function makeProvider(id: string): IModelProvider {
 }
 
 let settingsUpdate: ReturnType<typeof vi.fn>;
+let savedProviders: ProviderConfig[];
 let registry: ProviderRegistry;
 
 beforeEach(() => {
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  settingsUpdate = vi.fn(async () => undefined);
-  registry = new ProviderRegistry({ update: settingsUpdate } as unknown as ISettingsService);
+  savedProviders = [];
+  settingsUpdate = vi.fn(async (partial: { providers?: ProviderConfig[] }) => {
+    if (partial.providers) savedProviders = partial.providers;
+  });
+  registry = new ProviderRegistry({
+    update: settingsUpdate,
+    load: async () => ({ providers: savedProviders }),
+  } as unknown as ISettingsService);
 });
 
 afterEach(() => {
@@ -72,7 +79,8 @@ describe('registration + lookup', () => {
     expect(() => registry.getDefaultProvider()).toThrow(/No model providers registered/);
   });
 
-  it('removeProvider deletes custom providers and persists, but protects built-ins', () => {
+  it('removeProvider deletes custom providers and persists, but protects built-ins', async () => {
+    savedProviders = [makeConfig('custom')];
     registry.registerProvider(makeProvider('builtin'), makeConfig('builtin', { isBuiltIn: true }));
     registry.registerProvider(makeProvider('custom'), makeConfig('custom'));
 
@@ -81,7 +89,36 @@ describe('registration + lookup', () => {
 
     registry.removeProvider('custom');
     expect(registry.getProvider('custom')).toBeNull();
+    await registry.whenPersisted();
     expect(settingsUpdate).toHaveBeenCalledWith({ providers: expect.any(Array) });
+    // Removed for good: its saved entry is not carried over.
+    expect(savedProviders.map((c) => c.id)).toEqual(['builtin']);
+  });
+
+  it('a save before every provider has registered keeps the saved ones not registered yet (#63)', async () => {
+    // As saved by an earlier run: Claude plus llama-server with the writer's address.
+    savedProviders = [
+      makeConfig('claude-cli', { isBuiltIn: true }),
+      makeConfig('llama-server', { isBuiltIn: true, baseUrl: 'http://192.168.1.50:8101' }),
+    ];
+    // Startup registers Claude first and saves (adding Fable) before llama-server registers.
+    registry.registerProvider(makeProvider('claude-cli'), makeConfig('claude-cli', { isBuiltIn: true }));
+    registry.updateProviderConfig('claude-cli', { name: 'Claude CLI (with Fable)' });
+    await registry.whenPersisted();
+
+    expect(savedProviders.map((c) => c.id)).toEqual(['claude-cli', 'llama-server']);
+    expect(savedProviders.find((c) => c.id === 'llama-server')?.baseUrl).toBe('http://192.168.1.50:8101');
+    expect(savedProviders.find((c) => c.id === 'claude-cli')?.name).toBe('Claude CLI (with Fable)');
+  });
+
+  it('once registered, a provider is saved as it is now, not as it was saved', async () => {
+    savedProviders = [makeConfig('llama-server', { baseUrl: 'http://old:8080' })];
+    registry.registerProvider(makeProvider('llama-server'), makeConfig('llama-server', { baseUrl: 'http://old:8080' }));
+    registry.updateProviderConfig('llama-server', { baseUrl: 'http://new:8101' });
+    await registry.whenPersisted();
+
+    expect(savedProviders).toHaveLength(1);
+    expect(savedProviders[0].baseUrl).toBe('http://new:8101');
   });
 
   it('routes model IDs to providers, preferring built-ins on collisions and skipping disabled configs', () => {
@@ -137,7 +174,7 @@ describe('resolveModelSelection', () => {
 });
 
 describe('config updates', () => {
-  it('merges partials, protects immutable fields, and persists', () => {
+  it('merges partials, protects immutable fields, and persists', async () => {
     registry.registerProvider(makeProvider('alpha'), makeConfig('alpha', { isBuiltIn: true }));
 
     registry.updateProviderConfig('alpha', {
@@ -149,6 +186,7 @@ describe('config updates', () => {
 
     const config = registry.getProviderConfig('alpha');
     expect(config).toMatchObject({ id: 'alpha', type: 'openai-compatible', isBuiltIn: true, name: 'Renamed' });
+    await registry.whenPersisted();
     expect(settingsUpdate).toHaveBeenCalled();
     expect(registry.getProviderConfig('nope')).toBeNull();
   });

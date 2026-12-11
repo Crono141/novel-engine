@@ -33,11 +33,18 @@ export class ProviderRegistry implements IProviderRegistry {
   /** The ID of the default (fallback) provider. */
   private defaultProviderId: ProviderId | null = null;
 
+  /** Providers the writer removed this run (so a save doesn't bring them back). */
+  private removedIds = new Set<ProviderId>();
+
+  /** Chains saves so each one reads the settings the previous one wrote. */
+  private persistQueue: Promise<void> = Promise.resolve();
+
   constructor(private settings: ISettingsService) {}
 
   registerProvider(provider: IModelProvider, config: ProviderConfig): void {
     this.providers.set(provider.providerId, provider);
     this.configs.set(provider.providerId, config);
+    this.removedIds.delete(provider.providerId);
 
     // First registered provider becomes the default if none is set
     if (!this.defaultProviderId) {
@@ -53,6 +60,7 @@ export class ProviderRegistry implements IProviderRegistry {
 
     this.providers.delete(providerId);
     this.configs.delete(providerId);
+    this.removedIds.add(providerId);
     this.rebuildModelIndex();
     this.persistConfigs();
   }
@@ -418,10 +426,30 @@ export class ProviderRegistry implements IProviderRegistry {
     return { providerId, model: (configuredDefault ?? config.models[0]).id };
   }
 
+  /**
+   * Save the provider list. Providers saved by an earlier run that aren't
+   * registered (yet) keep their saved entry: at startup providers register one
+   * at a time, and a save in between (e.g. adding Claude Fable) used to write
+   * a list holding only the ones registered so far — wiping the writer's
+   * llama-server / Ollama address. Saves run one after another, in order.
+   */
   private persistConfigs(): void {
-    const configs = Array.from(this.configs.values());
-    this.settings.update({ providers: configs }).catch((err) => {
-      console.error('[ProviderRegistry] Failed to persist provider configs:', err);
-    });
+    const live = Array.from(this.configs.values());
+    const removed = new Set(this.removedIds);
+    this.persistQueue = this.persistQueue
+      .then(async () => {
+        const saved = (await this.settings.load()).providers ?? [];
+        const liveIds = new Set(live.map((c) => c.id));
+        const kept = saved.filter((c) => !liveIds.has(c.id) && !removed.has(c.id));
+        await this.settings.update({ providers: [...live, ...kept] });
+      })
+      .catch((err) => {
+        console.error('[ProviderRegistry] Failed to persist provider configs:', err);
+      });
+  }
+
+  /** Resolves once every save requested so far has finished (for tests and shutdown). */
+  whenPersisted(): Promise<void> {
+    return this.persistQueue;
   }
 }
