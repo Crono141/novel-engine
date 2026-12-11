@@ -113,6 +113,8 @@ export class ContextBuilder {
       conversationTurnsDropped: dropped,
       turnBudgetTokens,
       manifestTokenEstimate: manifestTokens,
+      contextTokens: systemPromptTokens + conversationMessages.reduce((sum, m) => sum + this.tokenEstimator.estimate(m.content), 0),
+      contextWindowTokens: effectiveMaxTokens,
     };
 
     return { systemPrompt, conversationMessages, diagnostics };

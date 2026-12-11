@@ -58,6 +58,7 @@ import type { GuardReport } from './ProtectedFileGuard';
 import { MultiCallOrchestrator } from './MultiCallOrchestrator';
 import { StreamManager } from './StreamManager';
 import { resolveThinkingBudget } from './thinkingBudget';
+import { claimsFileChange, NO_FILES_CHANGED_NOTE } from '@domain/fileChangeClaims';
 
 /**
  * ChatService — Central orchestrator for the send→stream→save message flow.
@@ -471,7 +472,8 @@ export class ChatService implements IChatService {
       // to read. This keeps the context small — the model loads content on
       // demand rather than having the entire manuscript pre-loaded.
       if (!isClaudeCli && conversation?.purpose === 'pipeline') {
-        const fileGuidance = this.buildFileGuidance(manifest);
+        const outputFiles = conversation.pipelinePhase ? PHASE_OUTPUT_FILES[conversation.pipelinePhase] : undefined;
+        const fileGuidance = this.buildFileGuidance(manifest, outputFiles);
         if (fileGuidance) {
           assembled.systemPrompt += '\n\n' + fileGuidance;
         }
@@ -573,6 +575,21 @@ export class ChatService implements IChatService {
             }
           } catch (err) {
             console.error('Near-duplicate check failed:', err);
+          }
+
+          // The reply says it changed a file, but nothing was written this
+          // turn (local models sometimes print the prose and say they saved
+          // it). Say so in the conversation — the writer sees it at once and
+          // the agent reads it next turn. Phases that auto-save the reply
+          // text are left to that fallback.
+          const autoSavesReply = isPipelineConversation && Boolean(phaseOutputFiles);
+          if (
+            !autoSavesReply &&
+            Object.keys(doneEvent.filesTouched).length === 0 &&
+            claimsFileChange(stream.getResponseBuffer())
+          ) {
+            this.db.saveMessage({ conversationId, role: 'assistant', content: `> **Novel Engine:** ${NO_FILES_CHANGED_NOTE}`, thinking: '' });
+            onEvent({ type: 'warning', message: NO_FILES_CHANGED_NOTE });
           }
 
           // Post-stream file extraction: when the agent finishes a pipeline
@@ -854,8 +871,16 @@ export class ChatService implements IChatService {
    * directory listing with word counts so it knows what's available and
    * can use its Read tool to load files on demand.
    */
+  /**
+   * File guidance for models without Claude Code's own agent loop (local
+   * models): which files exist, how files change (only through Write/Edit),
+   * and — only in phases that really have it — the auto-save fallback.
+   * Telling a model its reply text "will be auto-saved" where it isn't led it
+   * to print prose and say it had saved it.
+   */
   private buildFileGuidance(
     manifest: { files: { path: string; wordCount: number }[] },
+    outputFiles: string[] | undefined,
   ): string | null {
     if (manifest.files.length === 0) return null;
 
@@ -871,8 +896,13 @@ export class ChatService implements IChatService {
       '',
       '## Available Project Files',
       '',
-      'You have Read, Write, Edit, and LS tools available. Use them to read files,',
-      'produce your analysis, and write your output to the expected file.',
+      'You have Read, Write, Edit, and LS tools. Files change ONLY when you call Write or Edit —',
+      'writing text in your reply never saves anything.',
+      '',
+      '- To change a file, call Edit (a targeted change) or Write (a whole file).',
+      '- Never say you have written, updated, saved, added or revised anything in a file unless a',
+      '  Write or Edit call in this turn succeeded. If a call failed, say so and try again.',
+      '- If you show the writer a passage in your reply before saving it, say plainly that it is not saved yet.',
       '',
     ];
 
@@ -894,11 +924,20 @@ export class ChatService implements IChatService {
       lines.push('');
     }
 
-    lines.push(
-      'Read each chapter in order using the Read tool before producing your output.',
-      'Write your final output using the Write tool to the file specified in the task.',
-      'If you cannot use tools, produce your output as text and it will be auto-saved.',
-    );
+    if (outputFiles && outputFiles.length > 0) {
+      // Report phases: read the whole book, write one document.
+      const targets = outputFiles.map((f) => `\`${f}\``).join(' and ');
+      lines.push(
+        'Read each chapter in order using the Read tool before producing your output.',
+        `Write your final output with the Write tool to ${targets}.`,
+        `If you don't, the text of your final reply is saved to ${targets} when the turn ends.`,
+      );
+    } else {
+      lines.push(
+        'Read the files this task needs before changing them — there is no need to read every chapter.',
+        'Nothing in this conversation is saved automatically: only your Write and Edit calls change files.',
+      );
+    }
 
     console.log(
       `[ChatService] File guidance: ${sourceFiles.length} source files, ` +

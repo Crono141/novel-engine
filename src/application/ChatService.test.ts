@@ -403,6 +403,74 @@ describe('sendMessage — guards and routing', () => {
   });
 });
 
+describe('honest file changes (local models)', () => {
+  const NOTE = '> **Novel Engine:** No files were changed in this turn.';
+  const CLAIM = 'Here is the new ending.\n\nI have updated `chapters/01-ch/draft.md` with this version.';
+
+  async function draftConversation(): Promise<string> {
+    h = makeHarness({ fsFiles: { 'source/pitch.md': 'a pitch', 'chapters/01-ch/draft.md': 'Chapter one.' } });
+    events = [];
+    return newConversation('pipeline', 'Verity', 'first-draft');
+  }
+
+  it('adds a note when a reply claims a change but nothing was written', async () => {
+    const conversationId = await draftConversation();
+    h.provider.scriptNext([
+      { type: 'textDelta', text: CLAIM },
+      { type: 'done', inputTokens: 1, outputTokens: 1, thinkingTokens: 0, filesTouched: {} },
+    ]);
+
+    await send(conversationId, { agentName: 'Verity', message: 'Rewrite the ending.' });
+
+    const contents = h.db.getMessages(conversationId).map((m) => m.content);
+    expect(contents.at(-1)).toContain(NOTE);
+    expect(events.some((e) => e.type === 'warning' && e.message.startsWith('No files were changed'))).toBe(true);
+  });
+
+  it('no note when the change really was written, or when the reply claims nothing', async () => {
+    const conversationId = await draftConversation();
+    h.provider.scriptNext([
+      { type: 'textDelta', text: CLAIM },
+      { type: 'done', inputTokens: 1, outputTokens: 1, thinkingTokens: 0, filesTouched: { 'chapters/01-ch/draft.md': 1 } },
+    ]);
+    await send(conversationId, { agentName: 'Verity', message: 'Rewrite the ending.' });
+    h.provider.scriptNext([
+      { type: 'textDelta', text: 'Shall I update the draft with this version?' },
+      { type: 'done', inputTokens: 1, outputTokens: 1, thinkingTokens: 0, filesTouched: {} },
+    ]);
+    await send(conversationId, { agentName: 'Verity', message: 'Try another ending.' });
+
+    expect(h.db.getMessages(conversationId).some((m) => m.content.includes(NOTE))).toBe(false);
+  });
+
+  it('tells a drafting chat that only Write/Edit change files — and nothing about auto-save', async () => {
+    const conversationId = await draftConversation();
+    h.provider.scriptNext([{ type: 'done', inputTokens: 1, outputTokens: 1, thinkingTokens: 0, filesTouched: {} }]);
+
+    await send(conversationId, { agentName: 'Verity', message: 'Rewrite the ending.' });
+
+    const prompt = h.provider.calls[0].systemPrompt;
+    expect(prompt).toContain('Files change ONLY when you call Write or Edit');
+    expect(prompt).toContain('Never say you have written, updated, saved, added or revised anything');
+    expect(prompt).toContain('Nothing in this conversation is saved automatically');
+    expect(prompt).not.toMatch(/auto-saved|saved to .* when the turn ends/);
+    expect(prompt).not.toContain('Read each chapter in order');
+  });
+
+  it('a report phase names its output file and the real auto-save fallback', async () => {
+    h = makeHarness({ fsFiles: { 'source/pitch.md': 'a pitch', 'chapters/01-ch/draft.md': 'Chapter one.' } });
+    events = [];
+    const conversationId = await newConversation('pipeline', 'Spark', 'pitch');
+    h.provider.scriptNext([{ type: 'done', inputTokens: 1, outputTokens: 1, thinkingTokens: 0, filesTouched: {} }]);
+
+    await send(conversationId);
+
+    const prompt = h.provider.calls[0].systemPrompt;
+    expect(prompt).toContain('Write your final output with the Write tool to `source/pitch.md`.');
+    expect(prompt).toContain("If you don't, the text of your final reply is saved to `source/pitch.md` when the turn ends.");
+  });
+});
+
 describe('post-stream extraction fallback', () => {
   // Agents WITHOUT multi-call steps (Spark, Quill) — Ghostlight/Lumen/Sable/Forge
   // would route first pipeline messages into MultiCallOrchestrator instead.
