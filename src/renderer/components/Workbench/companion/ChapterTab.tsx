@@ -255,22 +255,8 @@ export function ChapterTab(): React.ReactElement {
         )}
       </div>
 
-      {held && held.bookSlug === activeSlug && held.path === `chapters/${selected}/draft.md` && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-ne-brass/25 bg-ne-brass/10 px-3 py-1 text-[11px] text-ne-ink-dim">
-          <span className="min-w-0 flex-1 truncate">
-            Selected {held.startBlock === held.endBlock ? `¶${held.startBlock + 1}` : `¶${held.startBlock + 1}–${held.endBlock + 1}`} goes with your next message.
-          </span>
-          <button
-            onClick={() => {
-              useChapterSelectionStore.getState().clear();
-              window.getSelection()?.removeAllRanges();
-            }}
-            className="shrink-0 text-ne-ink-faint transition-colors hover:text-ne-ink"
-          >
-            Clear
-          </button>
-        </div>
-      )}
+      {/* No notice for a held passage: it stays highlighted in the chapter while
+          the writer types, and a plain click in the chapter lets it go. */}
       <div ref={viewRef} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
       {find.overlay}
       {mode !== 'reader' && selected && activeSlug ? (

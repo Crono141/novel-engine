@@ -365,7 +365,8 @@ describe('ChapterTab editing (the Manuscript editor, in the Workspace)', () => {
     expect(useChapterSelectionStore.getState().held).toMatchObject({
       bookSlug: 'book-a', path: BURGER, startBlock: 1, endBlock: 1, blockCount: 3, selectedText: 'Second paragraph.',
     });
-    expect(screen.getByText('Selected ¶2 goes with your next message.')).toBeInTheDocument();
+    // No notice above the chapter (it pushed the text down); the highlight says it.
+    expect(screen.queryByText(/goes with your next message/)).toBeNull();
 
     // A plain click (caret) in the chapter lets it go.
     act(() => {
