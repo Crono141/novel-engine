@@ -1007,6 +1007,8 @@ After reading all tracking files, analyze:
 
 Write your analysis to source/.scratch/lumen-lenses-1-3.md using the assessment framework from your system instructions.
 
+For each lens, start with what isn't working, with chapter evidence, then what is. A draft where every lens finds nothing wrong is almost never true — measure against the best published books in this genre. State problems as what the text does now ("the scene stalls", "the turn is unmotivated"), not as risks ("may", "could", "risks feeling").
+
 Do NOT produce the final dev report yet — this is lens group 1 of 3.`,
     scratchFile: 'source/.scratch/lumen-lenses-1-3.md',
     maxTurns: 10,
@@ -1030,6 +1032,8 @@ After reading all tracking files, analyze:
 
 Write your analysis (including the pacing map and scene audit table) to source/.scratch/lumen-lenses-4-5.md.
 
+For each lens, start with what isn't working, with chapter evidence, then what is. A draft where every lens finds nothing wrong is almost never true — measure against the best published books in this genre. State problems as what the text does now ("the scene stalls", "the turn is unmotivated"), not as risks ("may", "could", "risks feeling").
+
 Do NOT produce the final dev report yet — this is lens group 2 of 3.`,
     scratchFile: 'source/.scratch/lumen-lenses-4-5.md',
     maxTurns: 10,
@@ -1052,6 +1056,8 @@ After reading all tracking files, analyze:
 - **Lens 7: Thematic Integration** — Using your tracked thematic markers, does the theme emerge organically? Over-signaled or under-developed? How do motifs and symbols evolve across the narrative?
 
 Write your analysis to source/.scratch/lumen-lenses-6-7.md.
+
+For each lens, start with what isn't working, with chapter evidence, then what is. A draft where every lens finds nothing wrong is almost never true — measure against the best published books in this genre. State problems as what the text does now ("the scene stalls", "the turn is unmotivated"), not as risks ("may", "could", "risks feeling").
 
 Do NOT produce the final dev report yet — this is lens group 3 of 3.`,
     scratchFile: 'source/.scratch/lumen-lenses-6-7.md',
@@ -1084,7 +1090,7 @@ Then IMMEDIATELY write the final report to source/dev-report.md with these secti
 - Scene necessity audit table
 - Prioritized revision roadmap
 
-Measure against the best published books in this genre, not against other drafts. Do not soften a priority to make it easier to hear, and do not dress a weakness up as a strength (a "deliberate slow burn" where nothing happens is still a stall). No superlatives ("masterclass", "perfectly", "seamless", "exquisite") — show a strength with evidence instead.`,
+Measure against the best published books in this genre, not against other drafts. Do not soften a priority to make it easier to hear, and do not dress a weakness up as a strength (a "deliberate slow burn" where nothing happens is still a stall). No superlatives ("masterclass", "perfectly", "seamless", "exquisite") — show a strength with evidence instead. State problems as what the text does now, not as risks ("may", "could", "there is a risk", "must ensure").`,
     scratchFile: null,
     outputFile: 'source/dev-report.md',
     maxTurns: 30,
