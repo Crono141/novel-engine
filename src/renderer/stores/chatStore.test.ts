@@ -391,6 +391,28 @@ describe('chatStore', () => {
       expect(state._activeCallId).toBeNull();
     });
 
+    it('after an error, shows the saved part of the reply with the error below it', async () => {
+      useChatStore.getState().initStreamListener();
+      useChatStore.setState({
+        isStreaming: true,
+        _activeCallId: 'call-1',
+        _streamConversationId: convA.id,
+        activeConversation: convA,
+        messages: [makeMessage({ id: 'temp-1', role: 'user', content: 'Edit it', conversationId: convA.id })],
+        streamBuffer: 'Performing the edit',
+      });
+      mock.chat.getMessages.mockResolvedValue([
+        makeMessage({ id: 'u1', role: 'user', content: 'Edit it', conversationId: convA.id }),
+        makeMessage({ id: 'a1', role: 'assistant', content: 'Performing the edit\n\n*[Interrupted]*', conversationId: convA.id }),
+      ]);
+
+      emit({ type: 'error', message: 'terminated', callId: 'call-1' });
+
+      await vi.waitFor(() => expect(useChatStore.getState().messages.map((m) => m.id)).toEqual(['u1', 'a1', expect.stringMatching(/^error-/)]));
+      expect(mock.chat.getMessages).toHaveBeenCalledWith(convA.id);
+      expect(useChatStore.getState().messages.at(-1)).toMatchObject({ content: 'Error: terminated' });
+    });
+
     it('filesChanged pushes refresh the changed book pipeline, but file/word UI only for the active book', async () => {
       const loadPipeline = vi.fn(async () => undefined);
       usePipelineStore.setState({ loadPipeline });

@@ -370,6 +370,37 @@ describe('sendMessage — guards and routing', () => {
     expect(h.db.getActiveStreamSessions()).toEqual([]); // cleanupErroredStream ran
     expect(h.chat.getActiveStream()).toBeNull();
   });
+
+  it('a provider that fails mid-reply keeps the reply so far, marked as cut off, and errors once', async () => {
+    h.provider.setImpl(async ({ onEvent }) => {
+      onEvent({ type: 'textDelta', text: 'Performing the edit now' });
+      throw new TypeError('terminated');
+    });
+    const conversationId = await newConversation();
+
+    await send(conversationId);
+
+    expect(events.filter((e) => e.type === 'error')).toEqual([{ type: 'error', message: 'terminated' }]);
+    expect(h.db.getMessages(conversationId).filter((m) => m.role === 'assistant').map((m) => m.content)).toEqual([
+      'Performing the edit now\n\n*[Interrupted by an error \u2014 this reply is incomplete]*',
+    ]);
+    expect(h.db.getActiveStreamSessions()).toEqual([]);
+  });
+
+  it('a provider that reports the error itself (llama-server) keeps the reply so far, too', async () => {
+    h.provider.setImpl(async ({ onEvent }) => {
+      onEvent({ type: 'textDelta', text: 'Half a sentence' });
+      onEvent({ type: 'error', message: 'llama-server closed the connection partway through the reply.' });
+    });
+    const conversationId = await newConversation();
+
+    await send(conversationId);
+
+    expect(events.filter((e) => e.type === 'error')).toHaveLength(1);
+    expect(h.db.getMessages(conversationId).filter((m) => m.role === 'assistant').map((m) => m.content)).toEqual([
+      'Half a sentence\n\n*[Interrupted by an error \u2014 this reply is incomplete]*',
+    ]);
+  });
 });
 
 describe('post-stream extraction fallback', () => {

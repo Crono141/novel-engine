@@ -20,8 +20,13 @@ function formatDuration(ms: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
+/** Stages the activity panel shows. Thinking has its own one-line toggle (ThinkingBlock). */
+function hasStageLine(stage: ProgressStage): boolean {
+  return stage !== 'idle' && stage !== 'complete' && stage !== 'thinking';
+}
+
 function ProgressStageIndicator({ stage }: { stage: ProgressStage }): React.ReactElement | null {
-  if (stage === 'idle' || stage === 'complete') return null;
+  if (!hasStageLine(stage)) return null;
 
   const config = STAGE_CONFIG[stage];
 
@@ -77,7 +82,7 @@ export function StreamingMessage(): React.ReactElement | null {
   const showThinking = thinkingBuffer.length > 0 || isThinking;
   const showResponse = streamBuffer.length > 0;
   const showStatus = isStreaming && !showThinking && !showResponse;
-  const showActivityPanel = isStreaming && (progressStage !== 'idle' || toolTimings.length > 0);
+  const showActivityPanel = isStreaming && (hasStageLine(progressStage) || toolTimings.length > 0);
 
   // Rotate through fun status phrases every 15–30 s while waiting
   const rotatingStatus = useRotatingStatus(showStatus);

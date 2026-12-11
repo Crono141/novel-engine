@@ -629,15 +629,27 @@ export const useChatStore = create<ChatState>((set, get) => ({
     onError: (message) => {
       clearRecoveryPoll();
       stopDeltaFlushTimer();
+      const failedConversationId = useChatStore.getState()._streamConversationId
+        ?? useChatStore.getState().activeConversation?.id ?? '';
+      const errorMessage: Message = {
+        id: 'error-' + Date.now(),
+        role: 'assistant',
+        content: `Error: ${message}`,
+        thinking: '',
+        conversationId: useChatStore.getState().activeConversation?.id ?? '',
+        timestamp: new Date().toISOString(),
+      };
+      // The part of the reply that arrived before the error is saved (marked
+      // as cut off): show it from the conversation, with the error below it.
+      if (failedConversationId) {
+        void window.novelEngine.chat.getMessages(failedConversationId).then((latest) => {
+          const state = useChatStore.getState();
+          if (state.activeConversation?.id !== failedConversationId || state.isStreaming) return;
+          if (!state.messages.some((m) => m.id === errorMessage.id)) return;
+          useChatStore.setState({ messages: [...latest, errorMessage] });
+        }).catch((err: unknown) => console.error('Failed to reload messages after an error:', err));
+      }
       useChatStore.setState((state) => {
-        const errorMessage: Message = {
-          id: 'error-' + Date.now(),
-          role: 'assistant',
-          content: `Error: ${message}`,
-          thinking: '',
-          conversationId: useChatStore.getState().activeConversation?.id ?? '',
-          timestamp: new Date().toISOString(),
-        };
         return {
           messages: [...state.messages, errorMessage],
           isStreaming: false,
