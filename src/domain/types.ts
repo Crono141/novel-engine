@@ -748,6 +748,10 @@ export type ContextDiagnostics = {
   manifestTokenEstimate: number;    // how many tokens the manifest section uses
   /** Room for conversation history after the system prompt and reserves (absent when no budget applied). */
   turnBudgetTokens?: number;
+  /** Estimated size of what this turn sent: instructions plus the conversation history. */
+  contextTokens?: number;
+  /** The room the model has (its window, capped) that `contextTokens` is measured against. */
+  contextWindowTokens?: number;
 };
 
 // === Motif Ledger ===
