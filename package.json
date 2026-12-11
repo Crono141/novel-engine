@@ -1,7 +1,7 @@
 {
   "name": "novel-engine",
   "productName": "Novel Engine",
-  "version": "0.17.6",
+  "version": "0.18.0",
   "description": "A multi-agent AI writing desktop application",
   "main": ".vite/build/index.cjs",
   "private": true,
