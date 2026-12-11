@@ -25,6 +25,7 @@ import {
   MULTI_CALL_SCRATCH_DIR,
   MULTI_CALL_TARGET_WORDS_PER_BATCH,
 } from '@domain/constants';
+import { coverLines } from '@domain/readerCover';
 import { ContextBuilder } from './ContextBuilder';
 import { StreamManager } from './StreamManager';
 import { resolveThinkingBudget } from './thinkingBudget';
@@ -108,6 +109,12 @@ export class MultiCallOrchestrator {
     const manifest = await this.fs.getProjectManifest(bookSlug);
     const seriesBiblePath = await this.series.getSeriesBiblePath(bookSlug);
     const authorProfileAbsPath = this.fs.getAuthorProfilePath();
+    let cover: string[] = [];
+    try {
+      cover = coverLines(await this.fs.readFile(bookSlug, 'about.json'));
+    } catch {
+      // No about.json — the step prompts work without genre context
+    }
 
     // Resolve model context window for budget-aware building, capped at global ceiling
     const modelInfo = this.providers.listAllModels().find(m => m.id === appSettings.model);
@@ -259,6 +266,7 @@ export class MultiCallOrchestrator {
             modelContextWindow,
             authorProfileAbsPath,
             seriesBiblePath,
+            cover,
             onEvent,
             callId: params.callId,
             thinkingBudgetOverride: params.thinkingBudgetOverride,
@@ -327,19 +335,33 @@ export class MultiCallOrchestrator {
   }
 
   /**
-   * Build a minimal system prompt for lightweight read-and-track steps.
+   * Build the system prompt for lightweight read-and-track steps.
    *
-   * Skips the full agent markdown (developmental editing framework, lens
-   * definitions, etc.) and provides only essential instructions: the book
-   * metadata, file manifest, and file-writing instructions.
+   * The agent's own instructions come first — they carry its stance and
+   * honesty rules, which a generic "careful reader" prompt lost (and the
+   * reports came out soft). After them comes a lean book summary in place of
+   * the full context: no read guidance telling it to load reference docs, no
+   * file-writing boilerplate. Ghostlight reads as a stranger, so it isn't
+   * told who wrote the book.
    */
-  private buildLightweightSystemPrompt(manifest: ProjectManifest): string {
-    const lines: string[] = [];
-    lines.push('You are a careful manuscript reader. Your job is to read chapters and produce structured tracking notes.');
+  private buildLightweightSystemPrompt(
+    agentName: AgentName,
+    agentSystemPrompt: string,
+    manifest: ProjectManifest,
+    cover: string[],
+  ): string {
+    const lines: string[] = [agentSystemPrompt, '', '---', ''];
+    lines.push('## This Step');
+    lines.push('This job runs in several steps. Follow the step instructions in the user message exactly — they take priority over any workflow above.');
     lines.push('');
     lines.push(`## Active Book`);
-    lines.push(`- **Title**: ${manifest.meta.title}`);
-    lines.push(`- **Author**: ${manifest.meta.author}`);
+    if (agentName === 'Ghostlight') {
+      lines.push('This is all you know about the book before reading — what a stranger sees on the cover. Read as a demanding reader of this genre would.');
+    }
+    const coverTitle = cover.some(l => l.startsWith('- **Title:**'));
+    if (!coverTitle) lines.push(`- **Title:** ${manifest.meta.title}`);
+    if (agentName !== 'Ghostlight') lines.push(`- **Author:** ${manifest.meta.author}`);
+    lines.push(...cover);
     lines.push(`- **Chapters**: ${manifest.chapterCount}`);
     lines.push(`- **Total words**: ${manifest.totalWordCount.toLocaleString()}`);
     lines.push('');
@@ -350,10 +372,10 @@ export class MultiCallOrchestrator {
     lines.push('');
     lines.push('## Instructions');
     lines.push('- Use the Read tool to read chapter files.');
-    lines.push('- Use the Write tool to create your tracker/notes files.');
+    lines.push('- Use the Write tool to create the file this step names.');
     lines.push('- Write files relative to the working directory (e.g. `source/.scratch/...`).');
     lines.push('- Do NOT skip chapters. Read every file listed in your prompt.');
-    lines.push('- Be concise in your notes — bullet points, not paragraphs.');
+    lines.push('- In tracking notes, be concise — bullet points, not paragraphs.');
     return lines.join('\n');
   }
 
@@ -376,6 +398,7 @@ export class MultiCallOrchestrator {
     modelContextWindow: number | undefined;
     authorProfileAbsPath: string;
     seriesBiblePath: string | null;
+    cover: string[];
     onEvent: (event: StreamEvent) => void;
     callId?: string;
     thinkingBudgetOverride?: number;
@@ -385,13 +408,20 @@ export class MultiCallOrchestrator {
       agentName, conversationId, bookSlug,
       appSettings, agent, manifest, chapterBatches,
       modelContextWindow, authorProfileAbsPath, seriesBiblePath,
-      onEvent,
+      cover, onEvent,
     } = params;
 
     // Resolve the prompt (inject chapter lists for dynamic steps)
-    const prompt = step.dynamic && chapterBatches.has(step.id)
+    let prompt = step.dynamic && chapterBatches.has(step.id)
       ? step.promptTemplate.replace('{{CHAPTER_LIST}}', chapterBatches.get(step.id)!)
       : step.promptTemplate;
+
+    // A second pass after revision compares against the archived first report
+    if (prompt.includes('{{PRIOR_REPORT}}')) {
+      const prior = step.priorReport;
+      const hasPrior = prior ? await this.fs.fileExists(bookSlug, prior.file) : false;
+      prompt = prompt.replace('{{PRIOR_REPORT}}', hasPrior && prior ? `\n${prior.instructions}\n` : '');
+    }
 
     // Save the sub-prompt as a user message in the conversation
     this.db.saveMessage({
@@ -413,7 +443,7 @@ export class MultiCallOrchestrator {
     // Build system prompt: lightweight for read steps, full for analysis/synthesis
     let systemPrompt: string;
     if (step.lightweightPrompt) {
-      systemPrompt = this.buildLightweightSystemPrompt(manifest);
+      systemPrompt = this.buildLightweightSystemPrompt(agentName, agent.systemPrompt, manifest, cover);
     } else {
       // Author-edits section: only Verity revises chapters, so only Verity needs it
       let authorEditsSection: string | undefined;

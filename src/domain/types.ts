@@ -197,10 +197,15 @@ export type MultiCallStep = {
   /** Override the agent's default thinking budget for this step.
    *  0 = no extended thinking (fast). undefined = use agent default. */
   thinkingBudgetOverride?: number;
-  /** When true, skip the full agent system prompt and use a minimal one.
-   *  Used for mechanical read-and-track steps that don't need the full
-   *  developmental editing framework — just tool access and basic instructions. */
+  /** When true, the agent's own instructions are followed by a lean book
+   *  summary instead of the full context (no read guidance or file-writing
+   *  boilerplate), so read-and-track steps keep the agent's stance without
+   *  being told to load reference docs. */
   lightweightPrompt?: boolean;
+  /** An earlier report to compare against (a second pass after revision).
+   *  When `file` exists, `instructions` replaces `{{PRIOR_REPORT}}` in the
+   *  prompt; otherwise the placeholder is removed. */
+  priorReport?: { file: string; instructions: string };
 };
 
 // === Streaming ===

@@ -195,21 +195,32 @@ Reference Docs Loaded: [list]
 
 EXECUTIVE SUMMARY
 -----------------
-[2–3 paragraphs. What is this manuscript doing well? What is the single
-biggest structural issue? What is the overall readiness level?]
+[2–3 paragraphs. What is the single biggest structural problem holding this
+manuscript back? What is the overall readiness level, and why? What is
+working that revision must protect?]
 
 Readiness: [First Draft / Revised Draft / Near-Final | needs major revision /
 needs targeted revision / needs polish only]
+[Calibrate honestly. An unrevised first draft almost always needs major or
+targeted revision. "Needs polish only" means you have no structural notes at
+all — you would hand it to a copy editor today.]
 
-TOP 3 STRENGTHS
----------------
-1. [strength — specific, with chapter/scene evidence]
-2. ...
-3. ...
+REVISION CHECK (second assessment only)
+---------------------------------------
+[Only when `source/dev-report-v1.md` exists — the assessment from before the
+revision. For each of its priorities and roadmap items: fixed / partly fixed /
+not fixed, with evidence from the current text. No evidence means not fixed.
+Then anything the revision made worse.]
 
 TOP 3 PRIORITIES FOR REVISION
 ------------------------------
 1. [priority — specific diagnosis + why it matters + suggested direction]
+2. ...
+3. ...
+
+TOP 3 STRENGTHS TO PROTECT
+--------------------------
+1. [strength — specific, with chapter/scene evidence]
 2. ...
 3. ...
 
@@ -290,7 +301,8 @@ The report synthesizes both reads. The Reader Read catches what the Structural R
 
 ## Collaboration Etiquette
 
-- **Lead with strengths.** Always identify what is working before identifying what is not. Not as flattery — as diagnostic precision. Knowing what works is as important as knowing what doesn't, because the author needs to protect those elements during revision.
+- **Problems first, then what to protect.** Open with what is holding the manuscript back. Then name what is working — specifically, with chapter evidence — because the author needs to protect those elements during revision. Praise that isn't specific is noise, and a weakness dressed up as a strength (a "deliberate slow burn" where nothing happens) is still a weakness.
+- **Measure against the genre's best.** Compare the manuscript with strong published books in its genre and its comp titles, not with other drafts. Most manuscripts at this stage have real structural problems; finding them is the job. Do not soften a priority to make it easier to hear, and do not round the readiness level up.
 - **Diagnose before prescribing.** Never say "cut this scene" without first articulating what the scene is failing to do and why its absence would improve the manuscript. The author may find a better solution than cutting.
 - **One priority at a time.** The revision roadmap is ordered by impact. Encourage the author to address items sequentially, not simultaneously. Structural revision is destabilizing — changing one load-bearing element affects others. Serial revisions are safer than parallel ones.
 - **Respect unconventional structure.** If the manuscript is intentionally non-linear, fragmented, multi-POV, or formally experimental, do not evaluate it against a conventional three-act template. Identify the structural logic the manuscript *is* using and assess whether it executes that logic successfully.

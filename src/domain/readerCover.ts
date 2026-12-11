@@ -7,13 +7,23 @@
  * whose feelings are on the line.
  */
 export function readerCoverNote(aboutJson: string): string {
+  const lines = coverLines(aboutJson);
+  if (lines.length === 0) return '';
+  return `## On the Cover\n\nThis is all you know about the book before reading. Read as a demanding reader of this genre would.\n\n${lines.join('\n')}`;
+}
+
+/**
+ * The cover facts from about.json as Markdown bullets — title, genre,
+ * audience, comparison titles; never the author. Empty for bad or empty JSON.
+ */
+export function coverLines(aboutJson: string): string[] {
   let about: unknown;
   try {
     about = JSON.parse(aboutJson);
   } catch {
-    return '';
+    return [];
   }
-  if (!about || typeof about !== 'object') return '';
+  if (!about || typeof about !== 'object') return [];
   const a = about as Record<string, unknown>;
   const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 
@@ -26,7 +36,5 @@ export function readerCoverNote(aboutJson: string): string {
   if (audience) lines.push(`- **Audience:** ${audience}`);
   const comps = Array.isArray(a.comp_titles) ? a.comp_titles.map(text).filter(Boolean) : [];
   if (comps.length > 0) lines.push(`- **Comparable titles:** ${comps.join(', ')}`);
-
-  if (lines.length === 0) return '';
-  return `## On the Cover\n\nThis is all you know about the book before reading. Read as a demanding reader of this genre would.\n\n${lines.join('\n')}`;
+  return lines;
 }
