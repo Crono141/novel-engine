@@ -238,6 +238,21 @@ describe('sendMessage — happy path', () => {
       expect(h.db.getMessages(conversationId)).toHaveLength(62);
     });
 
+    it('the context counter reflects the compacted conversation: summary + recent messages, about a fifth of the room', async () => {
+      h = makeHarness({ contextWindow: 100_000 });
+      const conversationId = await newConversation();
+      fill(conversationId, 60, 8_000); // ~120K tokens of history: more than fits
+      answer();
+
+      await send(conversationId, { message: 'Where were we?' });
+
+      const diagnostics = h.chat.getLastDiagnostics(conversationId);
+      expect(diagnostics?.contextWindowTokens).toBe(100_000);
+      // Instructions + summary + the few recent messages — far below the window, not the ~120K before.
+      expect(diagnostics?.contextTokens).toBeGreaterThan(0);
+      expect(diagnostics!.contextTokens!).toBeLessThan(40_000);
+    });
+
     it('uses the stored summary on later turns without compacting again while it fits', async () => {
       h = makeHarness({ contextWindow: 100_000 });
       const conversationId = await newConversation();
