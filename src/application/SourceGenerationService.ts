@@ -136,7 +136,7 @@ export class SourceGenerationService implements ISourceGenerationService {
           maxTokens: appSettings.maxTokens,
           thinkingBudget: appSettings.enableThinking
             ? (agentMeta?.thinkingBudget ?? 4000)
-            : undefined,
+            : 0,
           maxTurns: agentMeta?.maxTurns ?? 10,
           bookSlug,
           sessionId,

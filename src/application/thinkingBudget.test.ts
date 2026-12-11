@@ -7,7 +7,7 @@ const base: Settings = { enableThinking: true, thinkingBudget: 5000, overrideThi
 const AGENT_BUDGET = 8000;
 
 describe('resolveThinkingBudget', () => {
-  it.each<{ case: string; settings: Settings; perMessage?: number; expected: number | undefined }>([
+  it.each<{ case: string; settings: Settings; perMessage?: number; expected: number }>([
     {
       case: 'per-message override wins over everything',
       settings: { ...base, overrideThinkingBudget: true },
@@ -24,18 +24,18 @@ describe('resolveThinkingBudget', () => {
       case: 'per-message override of 0 disables thinking for the call',
       settings: base,
       perMessage: 0,
-      expected: undefined,
+      expected: 0,
     },
     {
       case: 'negative per-message override disables thinking',
       settings: base,
       perMessage: -1,
-      expected: undefined,
+      expected: 0,
     },
     {
       case: 'thinking disabled globally → no budget',
       settings: { ...base, enableThinking: false },
-      expected: undefined,
+      expected: 0,
     },
     {
       case: 'global override → settings budget for all agents',

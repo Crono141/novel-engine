@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IDatabaseService } from '@domain/interfaces';
 import type { StreamEvent } from '@domain/types';
-import { LlamaServerClient, isDroppedConnection } from './LlamaServerClient';
+import { LlamaServerClient, isDroppedConnection, thinkingRequestFields } from './LlamaServerClient';
 import { rawStreamResponse, sseBody } from '../../test/fixtures/ollama-responses';
 import { cleanupTempDirs, makeTempDir } from '../../test/tempDir';
 
@@ -127,6 +127,29 @@ describe('single-turn streaming', () => {
     expect(body.max_tokens).toBe(4096);
     expect((body.tools as unknown[]).length).toBe(6);
     expect((body.messages as Json[])[0]).toEqual({ role: 'system', content: 'You are Verity.' });
+  });
+
+  it('sends the writer\'s thinking setting: off, a budget, or the server default', async () => {
+    const reply = () => rawStreamResponse([sseBody([contentDelta('ok'), finishChunk()])]);
+    stubFetch([reply, reply, reply]);
+
+    await send({ thinkingBudget: 0 });
+    await send({ thinkingBudget: 4000 });
+    await send({});
+
+    expect(chatBody(0).chat_template_kwargs).toEqual({ enable_thinking: false });
+    expect(chatBody(0).thinking_budget_tokens).toBeUndefined();
+    expect(chatBody(1).thinking_budget_tokens).toBe(4000);
+    expect(chatBody(1).chat_template_kwargs).toBeUndefined();
+    expect(chatBody(2)).not.toHaveProperty('thinking_budget_tokens');
+    expect(chatBody(2)).not.toHaveProperty('chat_template_kwargs');
+  });
+
+  it('thinkingRequestFields maps budgets to llama-server fields', () => {
+    expect(thinkingRequestFields(undefined)).toEqual({});
+    expect(thinkingRequestFields(0)).toEqual({ chat_template_kwargs: { enable_thinking: false } });
+    expect(thinkingRequestFields(-5)).toEqual({ chat_template_kwargs: { enable_thinking: false } });
+    expect(thinkingRequestFields(1024.4)).toEqual({ thinking_budget_tokens: 1024 });
   });
 
   it('estimates tokens when the server sends no usage', async () => {

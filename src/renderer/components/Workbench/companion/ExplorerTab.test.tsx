@@ -1,14 +1,15 @@
 import { describe, it, expect, vi } from 'vitest';
-import { screen, fireEvent } from '@testing-library/react';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
 import type { FileEntry } from '@domain/types';
 import { ExplorerTab } from './ExplorerTab';
 import { useBookStore } from '../../../stores/bookStore';
 import { useFileChangeStore } from '../../../stores/fileChangeStore';
 import { useViewStore } from '../../../stores/viewStore';
+import { useOpenEditorStore } from '../../../stores/openEditorStore';
 import { renderApp } from '../../../../test/renderWithState';
 import { resetStoresBeforeEach } from '../../../../test/resetStores';
 
-resetStoresBeforeEach(useBookStore, useFileChangeStore, useViewStore);
+resetStoresBeforeEach(useBookStore, useFileChangeStore, useViewStore, useOpenEditorStore);
 
 const TREE: FileEntry[] = [
   {
@@ -39,20 +40,36 @@ const TREE: FileEntry[] = [
   { name: 'about.json', path: 'about.json', isDirectory: false },
 ];
 
-function renderExplorer(files: Record<string, string> = {}) {
-  return renderApp(<ExplorerTab />, {
+function fakeDisk(initial: Record<string, string>) {
+  const disk = { ...initial };
+  return {
+    disk,
+    listDir: vi.fn(async () => TREE),
+    read: vi.fn(async (_slug: string, path: string) => {
+      if (!(path in disk)) throw new Error('ENOENT');
+      return disk[path];
+    }),
+    write: vi.fn(async (_slug: string, path: string, content: string) => {
+      disk[path] = content;
+    }),
+    exists: vi.fn(async () => true),
+  };
+}
+
+function renderExplorer(initial: Record<string, string> = {}) {
+  const files = fakeDisk(initial);
+  renderApp(<ExplorerTab />, {
     stores: [[useBookStore, { activeSlug: 'book-a' }]],
-    bridge: {
-      files: {
-        listDir: vi.fn(async () => TREE),
-        read: vi.fn(async (_slug: string, path: string) => {
-          const content = files[path];
-          if (content === undefined) throw new Error('ENOENT');
-          return content;
-        }),
-      },
-    },
+    bridge: { files },
   });
+  return files;
+}
+
+async function openPitch(initial: Record<string, string>) {
+  const files = renderExplorer(initial);
+  fireEvent.click(await screen.findByText('source'));
+  fireEvent.click(await screen.findByText('pitch'));
+  return files;
 }
 
 describe('ExplorerTab', () => {
@@ -75,39 +92,63 @@ describe('ExplorerTab', () => {
     expect(crumbs.length).toBeGreaterThan(0);
   });
 
-  it('previews a file read-only with History and Edit affordances', async () => {
-    renderExplorer({ 'source/pitch.md': 'A **great** pitch.' });
-
-    fireEvent.click(await screen.findByText('source'));
-    fireEvent.click(await screen.findByText('pitch'));
+  it('opens a Markdown file in the Reader, with Reader / Editor / RAW and History', async () => {
+    await openPitch({ 'source/pitch.md': 'A **great** pitch.' });
 
     expect(await screen.findByText(/great/)).toBeInTheDocument();
     expect(screen.getByTitle('Version history')).toBeInTheDocument();
-    expect(screen.getByTitle('Edit pitch.md in the manuscript editor')).toBeInTheDocument();
+    for (const name of ['Reader', 'Editor', 'RAW']) expect(screen.getByRole('button', { name })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reader' })).toHaveAttribute('aria-pressed', 'true');
 
     // Back returns to the browser at the same directory (source/)
     fireEvent.click(screen.getByRole('button', { name: 'Files' }));
     expect(await screen.findByText('pitch')).toBeInTheDocument();
   });
 
-  it('hides the Edit affordance for Verity-authored body chapter drafts', async () => {
-    renderExplorer({ 'chapters/02-the-burger/draft.md': 'Chapter prose.' });
+  it('edits and saves a document in RAW, right in the Explorer', async () => {
+    const files = await openPitch({ 'source/pitch.md': 'A pitch.' });
+    await screen.findByText('A pitch.');
 
-    fireEvent.click(await screen.findByText('chapters'));
-    // Chapter card exposes a Draft quick-access button
-    fireEvent.click(await screen.findByRole('button', { name: 'Draft' }));
+    fireEvent.click(screen.getByRole('button', { name: 'RAW' }));
+    const box = await screen.findByPlaceholderText('Start writing...');
+    await waitFor(() => expect(box).toHaveValue('A pitch.'));
+    fireEvent.change(box, { target: { value: 'A better pitch.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    expect(await screen.findByText('Chapter prose.')).toBeInTheDocument();
-    expect(screen.queryByTitle(/in the manuscript editor/)).toBeNull();
+    await waitFor(() => expect(files.write).toHaveBeenCalledWith('book-a', 'source/pitch.md', 'A better pitch.'));
+    expect(useOpenEditorStore.getState().editorFor('book-a', 'source/pitch.md')?.owner).toBe('explorer');
+    expect(useViewStore.getState().currentView).not.toBe('manuscript');
   });
 
-  it('hands editable files off to the manuscript editor', async () => {
-    renderExplorer({ 'source/pitch.md': 'A pitch.' });
+  it('Ctrl+F finds in the document; in the Editor, replace changes the text', async () => {
+    await openPitch({ 'source/pitch.md': 'The cat sat.\n\nA cat ran.' });
+    const first = await screen.findByText('The cat sat.');
+    fireEvent.pointerDown(first);
+    fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
+    const box = await screen.findByLabelText('Find');
+    fireEvent.change(box, { target: { value: 'cat' } });
+    await waitFor(() => expect(screen.getByText('1 of 2')).toBeInTheDocument());
 
-    fireEvent.click(await screen.findByText('source'));
-    fireEvent.click(await screen.findByText('pitch'));
-    fireEvent.click(await screen.findByTitle('Edit pitch.md in the manuscript editor'));
+    fireEvent.click(screen.getByRole('button', { name: 'Editor' }));
+    const surface = await screen.findByLabelText('Chapter editor');
+    await waitFor(() => expect(screen.getByText('1 of 2')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Show replace' }));
+    fireEvent.change(screen.getByLabelText('Replace with'), { target: { value: 'dog' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Replace all' }));
+    await waitFor(() => expect(surface).toHaveTextContent('The dog sat.A dog ran.'));
+  });
 
-    expect(useViewStore.getState().currentView).toBe('manuscript');
+  it('a JSON file gets Reader and RAW (no rich Editor), and its Reader is searchable', async () => {
+    renderExplorer({ 'about.json': '{"title":"Menu Test"}' });
+    fireEvent.click(await screen.findByText('about.json'));
+
+    const shown = await screen.findByText(/"title": "Menu Test"/);
+    expect(screen.getByRole('button', { name: 'RAW' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Editor' })).toBeNull();
+
+    fireEvent.pointerDown(shown);
+    fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
+    fireEvent.change(await screen.findByLabelText('Find'), { target: { value: 'Menu' } });
+    await waitFor(() => expect(screen.getByText('1 of 1')).toBeInTheDocument());
   });
 });
