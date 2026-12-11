@@ -3,7 +3,7 @@ import { useBookStore } from './bookStore';
 import { usePipelineStore } from './pipelineStore';
 import { useViewStore } from './viewStore';
 
-export type CompanionTab = 'chapter' | 'sources' | 'reports' | 'motifs' | 'explorer';
+export type CompanionTab = 'chapter' | 'sources' | 'reports' | 'motifs' | 'explorer' | 'chats';
 
 type WorkspaceState = {
   /** The phase whose workbench is shown. Null until a book's pipeline loads. */
@@ -17,6 +17,8 @@ type WorkspaceState = {
    * Cleared by selecting a phase, switching books, or dismissing the banner.
    */
   adhocConversationId: string | null;
+  /** The chapter folder open in the Chapter tab (`chapters/03-x`), for chapter-specific chat lists. */
+  openChapterKey: string | null;
   selectPhase: (id: string) => void;
   setCompanionTab: (tab: CompanionTab) => void;
   setAdhocConversation: (conversationId: string | null) => void;
@@ -26,6 +28,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   selectedPhaseId: null,
   companionTab: 'chapter',
   adhocConversationId: null,
+  openChapterKey: null,
   selectPhase: (id: string) => set({ selectedPhaseId: id, adhocConversationId: null }),
   setCompanionTab: (tab: CompanionTab) => set({ companionTab: tab }),
   setAdhocConversation: (conversationId: string | null) =>
@@ -47,7 +50,7 @@ export function openConversationInWorkspace(conversationId: string): void {
 // Switching books clears the selection so the new book's current phase is adopted.
 useBookStore.subscribe((state, prev) => {
   if (state.activeSlug !== prev.activeSlug) {
-    useWorkspaceStore.setState({ selectedPhaseId: null, adhocConversationId: null });
+    useWorkspaceStore.setState({ selectedPhaseId: null, adhocConversationId: null, openChapterKey: null });
   }
 });
 

@@ -11,6 +11,9 @@ import { ChatInput } from '../Chat/ChatInput';
 import { MessageList } from '../Chat/MessageList';
 import { Icon } from '../common/Icon';
 import { usePhaseConversations } from './usePhaseConversations';
+import { useChatLibraryStore } from '../../stores/chatLibraryStore';
+import { chapterTagLabel, dropdownSections, type ChatListEntry } from '@domain/chatLibrary';
+import { chatWhen } from '../../util/chatTime';
 import { runBookTurnUntilCallEnds } from '../../stores/bookTurnStore';
 import { useChapterSelectionStore } from '../../stores/chapterSelectionStore';
 
@@ -39,6 +42,22 @@ function conversationTitle(conversation: Conversation): string {
 function ConversationChip({ phaseId }: { phaseId: string }): React.ReactElement {
   const { conversations, activeConversation, selectConversation, createConversation } =
     usePhaseConversations(phaseId);
+  // The phase's chats with what each one changed (from the chat library), for
+  // "Most recent" and "<chapter> chats" — the chapter open in the Chapter tab.
+  const libraryEntries = useChatLibraryStore((s) => s.entries);
+  const openChapterKey = useWorkspaceStore((s) => s.openChapterKey);
+  const sections = useMemo(() => {
+    const byId = new Map(libraryEntries.map((e) => [e.conversation.id, e]));
+    const entries: ChatListEntry[] = conversations.map((c) => {
+      const known = byId.get(c.id);
+      // The library's copy is refreshed right after a rename/archive; the chat store's may lag.
+      return known ?? { conversation: c, messageCount: 0, files: [], tagIds: [] };
+    });
+    return dropdownSections(entries, openChapterKey);
+  }, [conversations, libraryEntries, openChapterKey]);
+  const byIdArchived = useMemo(() => new Map(libraryEntries.map((e) => [e.conversation.id, Boolean(e.conversation.archived)])), [libraryEntries]);
+  const chapterLabel = openChapterKey ? chapterTagLabel(openChapterKey.replace(/^chapters\//, '')) : null;
+  const liveCount = conversations.filter((c) => !(byIdArchived.get(c.id) ?? c.archived)).length;
   const allConversations = useChatStore((s) => s.conversations);
   const planningSessions = useMemo(
     () => allConversations
@@ -59,9 +78,9 @@ function ConversationChip({ phaseId }: { phaseId: string }): React.ReactElement 
         <span className="truncate">
           {activeConversation?.title || 'New conversation'}
         </span>
-        {conversations.length > 1 && (
+        {liveCount > 1 && (
           <span className="shrink-0 rounded-full bg-ne-bg3 px-1.5 text-[9px] text-ne-ink-faint">
-            {conversations.length}
+            {liveCount}
           </span>
         )}
         <Icon name="chevronDown" size={11} strokeWidth={2} className="shrink-0" />
@@ -70,28 +89,46 @@ function ConversationChip({ phaseId }: { phaseId: string }): React.ReactElement 
         <>
           <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
           <div className="absolute left-0 top-full z-40 mt-1 w-72 rounded-lg border border-ne-line bg-ne-bg1 py-1 shadow-xl">
-            {conversations.map((conversation) => (
-              <button
-                key={conversation.id}
-                onClick={() => {
+            {sections.recent.length > 0 && <SectionLabel>Most recent</SectionLabel>}
+            {sections.recent.map((entry) => (
+              <ConversationItem
+                key={`recent-${entry.conversation.id}`}
+                entry={entry}
+                active={entry.conversation.id === activeConversation?.id}
+                onPick={() => {
                   setOpen(false);
-                  void selectConversation(conversation.id);
+                  void selectConversation(entry.conversation.id);
                 }}
-                className={`flex w-full items-baseline gap-2 px-3 py-1.5 text-left text-xs hover:bg-ne-bg2 ${
-                  conversation.id === activeConversation?.id
-                    ? 'text-ne-brass-hi'
-                    : 'text-ne-ink-dim'
-                }`}
-              >
-                <span className="min-w-0 flex-1 truncate">
-                  {conversation.title || 'Untitled'}
-                </span>
-                <span className="shrink-0 text-[10px] text-ne-ink-faint">
-                  {shortRelativeTime(conversation.updatedAt)}
-                </span>
-              </button>
+              />
             ))}
-            {conversations.length > 0 && <div className="my-1 border-t border-ne-line-soft" />}
+            {sections.chapter.length > 0 && (
+              <>
+                <div className="my-1 border-t border-ne-line-soft" />
+                <SectionLabel>{chapterLabel ? `${chapterLabel} chats` : 'Chapter chats'}</SectionLabel>
+                {sections.chapter.map((entry) => (
+                  <ConversationItem
+                    key={`chapter-${entry.conversation.id}`}
+                    entry={entry}
+                    active={entry.conversation.id === activeConversation?.id}
+                    onPick={() => {
+                      setOpen(false);
+                      void selectConversation(entry.conversation.id);
+                    }}
+                  />
+                ))}
+              </>
+            )}
+            <button
+              onClick={() => {
+                setOpen(false);
+                useWorkspaceStore.getState().setCompanionTab('chats');
+              }}
+              className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-xs text-ne-ink-dim hover:bg-ne-bg2 hover:text-ne-ink"
+            >
+              <Icon name="search" size={11} strokeWidth={2} />
+              All chats ({liveCount})…
+            </button>
+            <div className="my-1 border-t border-ne-line-soft" />
             <button
               onClick={() => {
                 setOpen(false);
@@ -135,6 +172,23 @@ function ConversationChip({ phaseId }: { phaseId: string }): React.ReactElement 
         </>
       )}
     </div>
+  );
+}
+
+function SectionLabel({ children }: { children: React.ReactNode }): React.ReactElement {
+  return <div className="px-3 pb-0.5 pt-1 text-[10px] uppercase tracking-wide text-ne-ink-faint">{children}</div>;
+}
+
+function ConversationItem({ entry, active, onPick }: { entry: ChatListEntry; active: boolean; onPick: () => void }): React.ReactElement {
+  const c = entry.conversation;
+  return (
+    <button
+      onClick={onPick}
+      className={`flex w-full items-baseline gap-2 px-3 py-1.5 text-left text-xs hover:bg-ne-bg2 ${active ? 'text-ne-brass-hi' : 'text-ne-ink-dim'}`}
+    >
+      <span className="min-w-0 flex-1 truncate">{c.title || 'Untitled'}</span>
+      <span className="shrink-0 text-[10px] text-ne-ink-faint">{chatWhen(c.updatedAt)}</span>
+    </button>
   );
 }
 

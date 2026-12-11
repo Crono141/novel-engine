@@ -37,6 +37,7 @@ import { PitchPreviewModal } from '../Sidebar/PitchPreviewModal';
 import { ImportWizard } from '../Import/ImportWizard';
 import { ImportSeriesWizard } from '../Import/ImportSeriesWizard';
 import { SeriesModal } from '../Series/SeriesModal';
+import { initChatLibraryListener, useChatLibraryStore } from '../../stores/chatLibraryStore';
 
 /**
  * Keeps the stream listener alive for the entire app lifecycle,
@@ -57,6 +58,14 @@ function StreamManager(): null {
     usePitchRoomStore.getState().initStreamListener();
     return () => usePitchRoomStore.getState().destroyStreamListener();
   }, []);
+
+  // Chat library (Chats tab, conversation dropdown): load the open book's chats
+  // and follow changes made in the main process (short titles).
+  const activeSlug = useBookStore((s) => s.activeSlug);
+  useEffect(() => {
+    initChatLibraryListener();
+    void useChatLibraryStore.getState().load(activeSlug);
+  }, [activeSlug]);
 
   // Helper stream listener — persists across the entire app lifecycle
   useEffect(() => {

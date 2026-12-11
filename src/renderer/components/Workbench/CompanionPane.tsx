@@ -4,6 +4,7 @@ import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { MotifLedgerView } from '../MotifLedger/MotifLedgerView';
 import { ChapterTab } from './companion/ChapterTab';
 import { ExplorerTab } from './companion/ExplorerTab';
+import { ChatsTab } from './companion/ChatsTab';
 import { ReportsTab } from './companion/ReportsTab';
 import { SourcesTab } from './companion/SourcesTab';
 
@@ -13,6 +14,7 @@ const TABS: { id: CompanionTab; label: string }[] = [
   { id: 'reports', label: 'Reports' },
   { id: 'motifs', label: 'Motifs' },
   { id: 'explorer', label: 'Explorer' },
+  { id: 'chats', label: 'Chats' },
 ];
 
 // ── Document routing (phase-header artifact chips) ───────────────────────────
@@ -113,6 +115,11 @@ export function CompanionPane(): React.ReactElement {
       {visited.includes('explorer') && (
         <div className={paneClass('explorer')}>
           <ExplorerTab />
+        </div>
+      )}
+      {visited.includes('chats') && (
+        <div className={paneClass('chats')}>
+          <ChatsTab />
         </div>
       )}
     </div>

@@ -36,6 +36,7 @@ export type BridgeChannel =
   | 'import:generationProgress'
   | 'chat:streamEvent'
   | 'chat:filesChanged'
+  | 'chat:conversationsChanged'
   | 'build:progress'
   | 'revision:event'
   | 'motifLedger:normalizing'
@@ -379,6 +380,18 @@ export function installNovelEngineMock(overrides: BridgeOverrides = {}): NovelEn
       onFilesChanged: vi.fn((callback: (paths: string[], bookSlug?: string) => void) =>
         subscribe('chat:filesChanged', callback),
       ),
+    },
+    chats: {
+      list: vi.fn(async () => []),
+      search: vi.fn(async () => []),
+      update: vi.fn(async () => null),
+      delete: vi.fn(async () => undefined),
+      listTags: vi.fn(async () => []),
+      createTag: vi.fn(async (bookSlug: string, name: string) => ({ id: `tag-${name}`, bookSlug, name })),
+      renameTag: vi.fn(async () => undefined),
+      deleteTag: vi.fn(async () => undefined),
+      setTags: vi.fn(async () => undefined),
+      onChanged: vi.fn((callback: (bookSlug: string) => void) => subscribe('chat:conversationsChanged', callback)),
     },
     pipeline: {
       detect: vi.fn(async () => []),

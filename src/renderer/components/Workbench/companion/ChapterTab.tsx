@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useBookStore } from '../../../stores/bookStore';
 import { useDashboardStore } from '../../../stores/dashboardStore';
 import { useViewStore } from '../../../stores/viewStore';
+import { useWorkspaceStore } from '../../../stores/workspaceStore';
+import { useChatLibraryStore } from '../../../stores/chatLibraryStore';
+import { chatTouchesChapter } from '@domain/chatLibrary';
 import { Icon } from '../../common/Icon';
 import { ProseViewer, useBookFile } from '../../common/ProseViewer';
 import { VersionHistoryModal } from '../../common/VersionHistoryModal';
@@ -65,6 +68,14 @@ export function ChapterTab(): React.ReactElement {
     editorRef,
     onSearchBook: setBookSearch,
   });
+
+  // Tell the rest of the workspace which chapter is open (chat lists by chapter).
+  useEffect(() => {
+    useWorkspaceStore.setState({ openChapterKey: selected ? `chapters/${selected}` : null });
+  }, [selected]);
+  const chapterChatCount = useChatLibraryStore((s) =>
+    selected ? s.entries.filter((e) => !e.conversation.archived && chatTouchesChapter(e, `chapters/${selected}`)).length : 0,
+  );
 
   // Book switch → reset so the new book's default is adopted.
   useEffect(() => {
@@ -293,9 +304,21 @@ export function ChapterTab(): React.ReactElement {
       )}
       </div>
 
-      {/* Jump to the manuscript view */}
+      {/* Chats about this chapter + jump to the manuscript view */}
       {selected && (
-        <div className="flex shrink-0 items-center justify-end border-t border-ne-line-soft px-4 py-1.5">
+        <div className="flex shrink-0 items-center justify-end gap-4 border-t border-ne-line-soft px-4 py-1.5">
+          {chapterChatCount > 0 && (
+            <button
+              onClick={() => {
+                useChatLibraryStore.getState().setFilters({ query: '', fileKeys: [`chapters/${selected}`], agent: null, phase: null, tagIds: [] });
+                useWorkspaceStore.getState().setCompanionTab('chats');
+              }}
+              className="text-[11px] text-ne-ink-dim transition-colors hover:text-ne-brass-hi"
+              title="Chats that changed this chapter or were sent a passage from it"
+            >
+              Chats about this chapter ({chapterChatCount}) →
+            </button>
+          )}
           <button
             onClick={() => navigate('manuscript', { chapterSlug: selected })}
             className="text-[11px] text-ne-ink-dim transition-colors hover:text-ne-brass-hi"

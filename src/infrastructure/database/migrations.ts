@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { bookRelativePath } from '@domain/chatLibrary';
 
 export type Migration = {
   version: number;
@@ -97,7 +98,85 @@ export const MIGRATIONS: Migration[] = [
         ON conversation_summaries(conversation_id, created_at);
     `,
   },
+  {
+    version: 8,
+    description: 'Chat library: conversations.archived/pinned/title_source, book tags, chat tags, files each chat changed',
+    sql: `
+      CREATE TABLE IF NOT EXISTS book_tags (
+        id         TEXT PRIMARY KEY,
+        book_slug  TEXT NOT NULL,
+        name       TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_book_tags_name ON book_tags(book_slug, name COLLATE NOCASE);
+
+      CREATE TABLE IF NOT EXISTS conversation_tags (
+        conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        tag_id          TEXT NOT NULL REFERENCES book_tags(id) ON DELETE CASCADE,
+        PRIMARY KEY (conversation_id, tag_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS conversation_files (
+        conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        book_slug       TEXT NOT NULL,
+        file_path       TEXT NOT NULL,
+        source          TEXT NOT NULL CHECK(source IN ('write', 'passage')),
+        last_at         TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (conversation_id, file_path, source)
+      );
+      CREATE INDEX IF NOT EXISTS idx_conversation_files_book ON conversation_files(book_slug, file_path);
+    `,
+  },
 ];
+
+/**
+ * Version 8 backfill: link existing chats to the files their turns changed
+ * (stream_sessions.files_touched) and to the chapters the writer sent
+ * passages from (messages.attachment). Reads never count.
+ */
+function backfillConversationFiles(db: Database.Database): void {
+  const tables = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name));
+  if (!tables.has('conversations')) return;
+  const conversationColumns = db.pragma('table_info(conversations)') as { name: string }[];
+  if (!conversationColumns.some((c) => c.name === 'book_slug')) return;
+  const insert = db.prepare(`
+    INSERT INTO conversation_files (conversation_id, book_slug, file_path, source, last_at)
+    SELECT c.id, c.book_slug, @path, @source, @at FROM conversations c WHERE c.id = @conversationId
+    ON CONFLICT(conversation_id, file_path, source) DO UPDATE SET last_at = max(last_at, excluded.last_at)
+  `);
+  if (tables.has('stream_sessions')) {
+    const sessions = db.prepare(
+      "SELECT conversation_id, book_slug, files_touched, coalesce(ended_at, started_at) AS at FROM stream_sessions WHERE files_touched IS NOT NULL AND files_touched != '{}'",
+    ).all() as { conversation_id: string; book_slug: string; files_touched: string; at: string }[];
+    for (const s of sessions) {
+      let touched: Record<string, unknown>;
+      try {
+        touched = JSON.parse(s.files_touched) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      for (const raw of Object.keys(touched)) {
+        const path = bookRelativePath(s.book_slug, raw);
+        if (path) insert.run({ conversationId: s.conversation_id, path, source: 'write', at: s.at });
+      }
+    }
+  }
+  const messageColumns = db.pragma('table_info(messages)') as { name: string }[];
+  if (messageColumns.some((c) => c.name === 'attachment')) {
+    const rows = db.prepare(
+      'SELECT m.conversation_id, c.book_slug, m.attachment, m.timestamp FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.attachment IS NOT NULL',
+    ).all() as { conversation_id: string; book_slug: string; attachment: string; timestamp: string }[];
+    for (const r of rows) {
+      try {
+        const raw = (JSON.parse(r.attachment) as { path?: unknown }).path;
+        const path = typeof raw === 'string' ? bookRelativePath(r.book_slug, raw) : null;
+        if (path) insert.run({ conversationId: r.conversation_id, path, source: 'passage', at: r.timestamp });
+      } catch {
+        // A malformed attachment links nothing.
+      }
+    }
+  }
+}
 
 /**
  * Run all pending migrations. Called after schema.ts creates the base tables.
@@ -155,6 +234,16 @@ export function runMigrations(db: Database.Database): void {
         if (columns.length > 0 && !columns.some((c) => c.name === 'cost_usd')) {
           db.exec('ALTER TABLE token_usage ADD COLUMN cost_usd REAL');
         }
+      } else if (migration.version === 8) {
+        db.exec(migration.sql);
+        const columns = db.pragma('table_info(conversations)') as { name: string }[];
+        if (columns.length > 0) {
+          const has = (name: string): boolean => columns.some((c) => c.name === name);
+          if (!has('archived')) db.exec('ALTER TABLE conversations ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
+          if (!has('pinned')) db.exec('ALTER TABLE conversations ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
+          if (!has('title_source')) db.exec("ALTER TABLE conversations ADD COLUMN title_source TEXT NOT NULL DEFAULT 'first-message'");
+        }
+        backfillConversationFiles(db);
       } else if (migration.sql.trim()) {
         db.exec(migration.sql);
       }

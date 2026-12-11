@@ -26,7 +26,10 @@ describe('initializeSchema', () => {
   it('creates all tables, including migration-created ones', () => {
     initializeSchema(db);
     expect(names('table').sort()).toEqual([
+      'book_tags',
+      'conversation_files',
       'conversation_summaries',
+      'conversation_tags',
       'conversations',
       'file_versions',
       'messages',
@@ -41,6 +44,8 @@ describe('initializeSchema', () => {
   it('creates the expected indexes', () => {
     initializeSchema(db);
     expect(names('index').sort()).toEqual([
+      'idx_book_tags_name',
+      'idx_conversation_files_book',
       'idx_conversation_summaries_conversation',
       'idx_conversations_book_slug',
       'idx_file_versions_hash',

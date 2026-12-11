@@ -11,6 +11,7 @@ import { renderApp } from '../../../test/renderWithState';
 import { resetStoresBeforeEach } from '../../../test/resetStores';
 import { makeAppSettings, makeConversation, makeMessage } from '../../../test/novelEngineMock';
 import { useChapterSelectionStore } from '../../stores/chapterSelectionStore';
+import { useChatLibraryStore } from '../../stores/chatLibraryStore';
 
 resetStoresBeforeEach(
   useBookStore,
@@ -19,6 +20,7 @@ resetStoresBeforeEach(
   useViewStore,
   useWorkspaceStore,
   useChapterSelectionStore,
+  useChatLibraryStore,
 );
 
 beforeAll(() => {
@@ -209,6 +211,45 @@ describe('ChatPane', () => {
 
     fireEvent.click(screen.getByText('Other convo'));
     expect(setActiveConversation).toHaveBeenCalledWith('b');
+  });
+
+  it('dropdown: 3 most recent, then up to 5 for the open chapter (duplicates kept), no archived, and "All chats"', () => {
+    const conv = (id: string, updatedAt: string, extra = {}) => scaffoldConv({ id, title: `Chat ${id}`, updatedAt, ...extra });
+    const conversations = [
+      conv('a', '2026-01-09'), conv('b', '2026-01-08'), conv('c', '2026-01-07'),
+      conv('d', '2026-01-06'), conv('e', '2026-01-05'), conv('f', '2026-01-04'),
+      conv('g', '2026-01-03'), conv('x', '2026-01-10', { archived: true }),
+    ];
+    const files = (...ids: string[]) => ids.map((id) => ({
+      conversation: conversations.find((c) => c.id === id)!,
+      messageCount: 2,
+      files: [{ path: 'chapters/03-y/draft.md', source: 'write' as const }],
+      tagIds: [],
+    }));
+    renderApp(<ChatPane phase={SCAFFOLD} />, {
+      stores: [
+        [useBookStore, { activeSlug: 'book-a' }],
+        [useChatStore, { conversations, activeConversation: conversations[0] }],
+        [useChatLibraryStore, { bookSlug: 'book-a', entries: files('a', 'c', 'd', 'e', 'f', 'g', 'x') }],
+        [useWorkspaceStore, { openChapterKey: 'chapters/03-y' }],
+      ],
+    });
+
+    fireEvent.click(screen.getByTitle('Switch conversation'));
+
+    expect(screen.getByText('Most recent')).toBeInTheDocument();
+    expect(screen.getByText('Ch 3 chats')).toBeInTheDocument();
+    const titles = [...document.querySelectorAll('button span.truncate')].map((el) => el.textContent);
+    expect(titles).toEqual(expect.arrayContaining(['Chat a', 'Chat b', 'Chat c']));
+    // a and c appear in both lists (a also on the chip itself); g is the 6th chapter chat, so it is not listed; x is archived.
+    expect(screen.getAllByText('Chat a')).toHaveLength(3);
+    expect(screen.getAllByText('Chat c')).toHaveLength(2);
+    expect(screen.getByText('Chat f')).toBeInTheDocument();
+    expect(screen.queryByText('Chat g')).toBeNull();
+    expect(screen.queryByText('Chat x')).toBeNull();
+
+    fireEvent.click(screen.getByText(/All chats \(7\)/));
+    expect(useWorkspaceStore.getState().companionTab).toBe('chats');
   });
 
   it('Try again resends the interrupted message with the passage it carried, not the current selection', () => {

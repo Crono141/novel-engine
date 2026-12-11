@@ -164,7 +164,15 @@ export type Conversation = {
   title: string;           // derived from first user message
   createdAt: string;
   updatedAt: string;
+  /** Hidden from the lists until shown again (never deleted). */
+  archived?: boolean;
+  /** Kept at the top of the chat library. */
+  pinned?: boolean;
+  /** Where the title came from: the first message, the model's short title, or the writer. */
+  titleSource?: ConversationTitleSource;
 };
+
+export type ConversationTitleSource = 'first-message' | 'auto' | 'user';
 
 // === Multi-Call Orchestration ===
 
@@ -393,6 +401,8 @@ export type AppSettings = {
   thinkingBudget: number;
   overrideThinkingBudget: boolean; // when true, all agents use thinkingBudget instead of per-agent defaults
   autoCollapseThinking: boolean;
+  /** Name new chats with a short title from the model after their first reply. */
+  autoTitleChats?: boolean;
   enableNotifications: boolean; // OS notifications when agent calls complete
   checkForUpdates: boolean; // ask GitHub for a newer release when the app starts
   theme: 'light' | 'dark' | 'system';

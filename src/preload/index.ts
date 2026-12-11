@@ -68,6 +68,7 @@ import type {
 import type { ChapterStructureResult } from '@domain/interfaces';
 import type { ChapterSection } from '@domain/chapterLayout';
 import type { ConversationSummary } from '@domain/compaction';
+import type { BookTag, ChatListEntry, ChatMetaPatch } from '@domain/chatLibrary';
 
 const api = {
   // Settings
@@ -286,6 +287,28 @@ const api = {
       const handler = (_: Electron.IpcRendererEvent, paths: string[], bookSlug?: string) => callback(paths, bookSlug);
       ipcRenderer.on('chat:filesChanged', handler);
       return () => ipcRenderer.removeListener('chat:filesChanged', handler);
+    },
+  },
+
+  // Chat library (find, tag and manage a book's chats)
+  chats: {
+    list: (bookSlug: string): Promise<ChatListEntry[]> => ipcRenderer.invoke('chats:list', bookSlug),
+    search: (bookSlug: string, query: string): Promise<string[]> => ipcRenderer.invoke('chats:search', bookSlug, query),
+    update: (conversationId: string, patch: ChatMetaPatch): Promise<Conversation | null> =>
+      ipcRenderer.invoke('chats:update', conversationId, patch),
+    /** Only archived chats can be deleted. */
+    delete: (conversationId: string): Promise<void> => ipcRenderer.invoke('chats:delete', conversationId),
+    listTags: (bookSlug: string): Promise<BookTag[]> => ipcRenderer.invoke('chats:listTags', bookSlug),
+    createTag: (bookSlug: string, name: string): Promise<BookTag> => ipcRenderer.invoke('chats:createTag', bookSlug, name),
+    renameTag: (tagId: string, name: string): Promise<void> => ipcRenderer.invoke('chats:renameTag', tagId, name),
+    deleteTag: (tagId: string): Promise<void> => ipcRenderer.invoke('chats:deleteTag', tagId),
+    setTags: (conversationId: string, tagIds: string[]): Promise<void> =>
+      ipcRenderer.invoke('chats:setTags', conversationId, tagIds),
+    /** A book's chat list changed outside the renderer (e.g. a chat got its short title). */
+    onChanged: (callback: (bookSlug: string) => void) => {
+      const handler = (_: Electron.IpcRendererEvent, bookSlug: string) => callback(bookSlug);
+      ipcRenderer.on('chat:conversationsChanged', handler);
+      return () => ipcRenderer.removeListener('chat:conversationsChanged', handler);
     },
   },
 
