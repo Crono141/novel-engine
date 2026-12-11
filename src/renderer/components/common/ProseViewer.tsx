@@ -35,9 +35,12 @@ type ProseViewerProps = {
 export function ProseViewer({ content, raw = false, wide = false }: ProseViewerProps): React.ReactElement {
   if (raw) {
     return (
-      <pre className="mx-auto max-w-[72ch] whitespace-pre-wrap font-ne-mono text-[12.5px] leading-relaxed text-ne-ink-dim">
-        {content}
-      </pre>
+      // One block inside the prose root, so find (and keeping your place) treat it like prose.
+      <div data-prose-root>
+        <pre className="mx-auto max-w-[72ch] whitespace-pre-wrap font-ne-mono text-[12.5px] leading-relaxed text-ne-ink-dim">
+          {content}
+        </pre>
+      </div>
     );
   }
   const html = renderMarkdown(content);

@@ -79,7 +79,8 @@ export function useChapterFind({ viewRef, surface, mode, targetKey, editorRef, o
       if (!view || !view.isConnected || view.closest('.hidden')) return; // not on screen (screens are hidden, not unmounted)
       const active = document.activeElement as HTMLElement | null;
       const focusInside = Boolean(active && view.contains(active));
-      if (surface === 'workspace') {
+      // Beside the chat (Workspace, Explorer), only when you're working in this pane.
+      if (surface !== 'manuscript') {
         if (!focusInside && !lastInsideRef.current) return;
       } else if (!focusInside && active && (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active.isContentEditable)) {
         return;

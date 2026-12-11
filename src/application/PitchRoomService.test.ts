@@ -137,7 +137,7 @@ describe('provider call', () => {
     await send({ thinkingBudgetOverride: 9000 });
     await send({ enableThinking: false });
 
-    expect(provider.calls.map((c) => c.thinkingBudget)).toEqual([4000, 9000, undefined]);
+    expect(provider.calls.map((c) => c.thinkingBudget)).toEqual([4000, 9000, 0]);
   });
 });
 

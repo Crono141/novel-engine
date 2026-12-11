@@ -125,6 +125,6 @@ describe('generate', () => {
 
     await generate();
 
-    expect(provider.calls.every((c) => c.thinkingBudget === undefined)).toBe(true);
+    expect(provider.calls.every((c) => c.thinkingBudget === 0)).toBe(true);
   });
 });

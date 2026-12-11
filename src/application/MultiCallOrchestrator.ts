@@ -403,7 +403,7 @@ export class MultiCallOrchestrator {
 
     // Resolve thinking budget: per-step override takes priority
     const thinkingBudget = step.thinkingBudgetOverride !== undefined
-      ? (step.thinkingBudgetOverride > 0 ? step.thinkingBudgetOverride : undefined)
+      ? (step.thinkingBudgetOverride > 0 ? step.thinkingBudgetOverride : 0)
       : resolveThinkingBudget(
           appSettings,
           agent.thinkingBudget,

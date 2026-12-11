@@ -83,6 +83,18 @@ function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/**
+ * The writer's thinking setting, in llama-server's terms. 0 turns thinking
+ * off (`enable_thinking: false`, which reasoning models' chat templates read);
+ * a positive budget caps it (`thinking_budget_tokens`); no value leaves the
+ * server's own setting. Servers and templates that don't know a field ignore it.
+ */
+export function thinkingRequestFields(thinkingBudget: number | undefined): Record<string, unknown> {
+  if (thinkingBudget === undefined) return {};
+  if (thinkingBudget <= 0) return { chat_template_kwargs: { enable_thinking: false } };
+  return { thinking_budget_tokens: Math.round(thinkingBudget) };
+}
+
 /** How long (ms) to wait with no stream data before warning the user. */
 const INACTIVITY_WARNING_MS = 90_000;
 
@@ -437,6 +449,7 @@ export class LlamaServerClient implements IModelProvider {
           model,
           apiMessages,
           maxTokens: params.maxTokens,
+          thinkingBudget: params.thinkingBudget,
           controller,
           tracker,
           wrappedOnEvent,
@@ -684,12 +697,13 @@ export class LlamaServerClient implements IModelProvider {
     model: string;
     apiMessages: OpenAIMessage[];
     maxTokens: number;
+    thinkingBudget?: number;
     controller: AbortController;
     tracker: StreamSessionTracker;
     wrappedOnEvent: (event: StreamEvent) => void;
     turn: number;
   }): Promise<TurnResult> {
-    const { model, apiMessages, maxTokens, controller, tracker, wrappedOnEvent, turn } = params;
+    const { model, apiMessages, maxTokens, thinkingBudget, controller, tracker, wrappedOnEvent, turn } = params;
 
     // Convert tool definitions to OpenAI format
     const tools = OLLAMA_TOOLS.map((t) => ({
@@ -710,6 +724,7 @@ export class LlamaServerClient implements IModelProvider {
         max_tokens: maxTokens,
         stream: true,
         tools,
+        ...thinkingRequestFields(thinkingBudget),
       }),
       signal: controller.signal,
       // @ts-expect-error -- undici dispatcher is valid for Node.js fetch but not in DOM types

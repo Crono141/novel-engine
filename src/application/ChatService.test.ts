@@ -275,7 +275,7 @@ describe('sendMessage — happy path', () => {
     expect(call.model).toBe(MODEL);
     expect(call.maxTokens).toBe(DEFAULT_SETTINGS.maxTokens);
     expect(call.maxTurns).toBe(AGENT_REGISTRY.Spark.maxTurns);
-    expect(call.thinkingBudget).toBeUndefined(); // enableThinking=false by default
+    expect(call.thinkingBudget).toBe(0); // enableThinking=false by default → explicitly off
     expect(call.bookSlug).toBe('test-book');
     expect(call.conversationId).toBe(conversationId);
     expect(call.systemPrompt).toContain('Spark system prompt');

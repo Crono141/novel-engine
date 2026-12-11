@@ -20,11 +20,12 @@ function editorContentKey(slug: string, path: string, reloadKey: number): string
   return `${slug}\u0000${path}\u0000${reloadKey}`;
 }
 
-export type EditorSurface = 'manuscript' | 'workspace';
+export type EditorSurface = 'manuscript' | 'workspace' | 'explorer';
 
 const SURFACE_NAMES: Record<EditorSurface, string> = {
   manuscript: 'the Manuscript',
   workspace: 'the Workspace',
+  explorer: 'the Explorer',
 };
 
 export type BookFileEditorHandle = {
@@ -49,6 +50,8 @@ export const RIBBON_MS = 160;
 export const SURFACE_LAYOUT: Record<EditorSurface, { padTop: number; padClass: string; widthClass: string }> = {
   manuscript: { padTop: 48, padClass: 'px-10 pb-24', widthClass: 'max-w-[68ch]' },
   workspace: { padTop: 24, padClass: 'px-8 pb-14', widthClass: 'max-w-[62ch]' },
+  // The Explorer's document pane sits in the same companion column.
+  explorer: { padTop: 24, padClass: 'px-8 pb-14', widthClass: 'max-w-[62ch]' },
 };
 
 function prefersReducedMotion(): boolean {
