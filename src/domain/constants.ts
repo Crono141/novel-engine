@@ -925,11 +925,14 @@ export const LUMEN_MULTI_CALL_STEPS: MultiCallStep[] = [
 1. Use the **Read** tool on each chapter file listed above, one at a time, in order.
 2. After reading ALL chapters in this batch, use the **Write** tool to create the tracker file.
 
+These notes are for you, not the author: be blunt. Measure against the best published books in this genre, not against other drafts.
+
 For each chapter, track these structural elements in concise bullet form:
 - **Premise signals**: What is promised/delivered? Genre contract beats.
 - **Protagonist arc beats**: Want/need, internal state, turning points, growth/regression moments.
 - **Supporting cast function**: Each named character's role (foil, catalyst, mirror, etc.), arc beats.
-- **Pacing**: Scene tempo (fast/medium/slow), tension level (1–5), momentum direction.
+- **Pacing**: Scene tempo (fast/medium/slow), tension level (1–5: 3 = steady; 5 is rare, kept for the book's real peaks), momentum direction.
+- **Weakest element**: The scene, beat or choice holding this chapter back most, and why. Every chapter has one — name it.
 - **Scene purpose**: What each scene accomplishes. Flag scenes doing < 2 jobs.
 - **Prose & craft notes**: Voice consistency, POV discipline, dialogue authenticity, standout passages.
 - **Thematic markers**: Motifs, symbols, thematic statements — organic or forced?
@@ -958,11 +961,14 @@ Do NOT write any analysis or dev report yet — this is a reading pass only.`,
 2. Use the **Read** tool on each chapter file listed above, one at a time, in order.
 3. After reading ALL chapters in this batch, use the **Write** tool to create the tracker file.
 
+These notes are for you, not the author: be blunt. Measure against the best published books in this genre, not against other drafts.
+
 For each chapter, track in concise bullet form:
 - **Premise signals**: What is promised/delivered? Genre contract beats.
 - **Protagonist arc beats**: Want/need, internal state, turning points, growth/regression moments.
 - **Supporting cast function**: Each named character's role, arc beats.
-- **Pacing**: Scene tempo (fast/medium/slow), tension level (1–5), momentum direction.
+- **Pacing**: Scene tempo (fast/medium/slow), tension level (1–5: 3 = steady; 5 is rare, kept for the book's real peaks), momentum direction.
+- **Weakest element**: The scene, beat or choice holding this chapter back most, and why. Every chapter has one — name it.
 - **Scene purpose**: What each scene accomplishes. Flag scenes doing < 2 jobs.
 - **Prose & craft notes**: Voice consistency, POV discipline, dialogue authenticity, standout passages.
 - **Thematic markers**: Motifs, symbols, thematic statements — organic or forced?
@@ -1001,6 +1007,8 @@ After reading all tracking files, analyze:
 
 Write your analysis to source/.scratch/lumen-lenses-1-3.md using the assessment framework from your system instructions.
 
+For each lens, start with what isn't working, with chapter evidence, then what is. A draft where every lens finds nothing wrong is almost never true — measure against the best published books in this genre. State problems as what the text does now ("the scene stalls", "the turn is unmotivated"), not as risks ("may", "could", "risks feeling").
+
 Do NOT produce the final dev report yet — this is lens group 1 of 3.`,
     scratchFile: 'source/.scratch/lumen-lenses-1-3.md',
     maxTurns: 10,
@@ -1023,6 +1031,8 @@ After reading all tracking files, analyze:
 - **Lens 5: Scene Necessity** — Using your tracked scene purposes, produce a **scene audit table** (chapter | scene | jobs performed | verdict). Flag underperformers (scenes doing < 2 jobs) and dead weight.
 
 Write your analysis (including the pacing map and scene audit table) to source/.scratch/lumen-lenses-4-5.md.
+
+For each lens, start with what isn't working, with chapter evidence, then what is. A draft where every lens finds nothing wrong is almost never true — measure against the best published books in this genre. State problems as what the text does now ("the scene stalls", "the turn is unmotivated"), not as risks ("may", "could", "risks feeling").
 
 Do NOT produce the final dev report yet — this is lens group 2 of 3.`,
     scratchFile: 'source/.scratch/lumen-lenses-4-5.md',
@@ -1047,6 +1057,8 @@ After reading all tracking files, analyze:
 
 Write your analysis to source/.scratch/lumen-lenses-6-7.md.
 
+For each lens, start with what isn't working, with chapter evidence, then what is. A draft where every lens finds nothing wrong is almost never true — measure against the best published books in this genre. State problems as what the text does now ("the scene stalls", "the turn is unmotivated"), not as risks ("may", "could", "risks feeling").
+
 Do NOT produce the final dev report yet — this is lens group 3 of 3.`,
     scratchFile: 'source/.scratch/lumen-lenses-6-7.md',
     maxTurns: 10,
@@ -1060,25 +1072,34 @@ Do NOT produce the final dev report yet — this is lens group 3 of 3.`,
     promptTemplate: `Synthesize the final Developmental Assessment Report.
 
 **CRITICAL RULES — read carefully before doing anything:**
-1. You have EXACTLY 3 files to read. Do NOT read anything else — no chapters, no batch trackers, no other files.
-2. After reading all 3 files, write the report IMMEDIATELY. Do not re-read files.
-3. If you are tempted to read a file not listed below, STOP and write the report instead.
+1. Read ONLY the files named in this message. Do NOT read anything else — no chapters, no batch trackers, no other files.
+2. After reading them, write the report IMMEDIATELY. Do not re-read files.
+3. If you are tempted to read a file not named here, STOP and write the report instead.
 
 Read these 3 files (use the Read tool on each):
 - source/.scratch/lumen-lenses-1-3.md (Premise, Protagonist Arc, Supporting Cast)
 - source/.scratch/lumen-lenses-4-5.md (Pacing & Scene Necessity — includes pacing map and scene audit table)
 - source/.scratch/lumen-lenses-6-7.md (Prose Craft & Thematic Integration)
-
-Then IMMEDIATELY write the final report to source/dev-report.md with these sections:
-- Executive summary (what's working, what's not, why)
+{{PRIOR_REPORT}}
+Then IMMEDIATELY write the final report to source/dev-report.md with these sections, in this order:
+- Executive summary — the single biggest problem holding this manuscript back, the readiness level and why, then what's working that revision must protect
+- Readiness, on the scale in your instructions. Calibrate honestly: an unrevised draft almost always needs major or targeted revision, and "needs polish only" means you have no structural notes at all.
+- Top 3 priorities for revision, then top 3 strengths to protect (specific, with chapter evidence). Each priority names a problem in the text as it stands — what happens, where, and what it costs the reader — not a goal ("ensure", "maximize", "continue", "protect").
 - All 7 lens sections (consolidated from the three analyses)
 - Pacing map
 - Scene necessity audit table
-- Prioritized revision roadmap`,
+- Prioritized revision roadmap
+
+Measure against the best published books in this genre, not against other drafts. Do not soften a priority to make it easier to hear, and do not dress a weakness up as a strength (a "deliberate slow burn" where nothing happens is still a stall). No superlatives ("masterclass", "perfectly", "seamless", "exquisite") — show a strength with evidence instead. State problems as what the text does now, not as risks ("may", "could", "there is a risk", "must ensure").`,
     scratchFile: null,
     outputFile: 'source/dev-report.md',
     maxTurns: 30,
     isSynthesis: true,
+    priorReport: {
+      file: 'source/dev-report-v1.md',
+      instructions: `**This is an assessment after a revision.** Also read \`source/dev-report-v1.md\` — your assessment from before the revision. It is the one extra file you may read.
+Put a **Revision Check** section right after the executive summary. For each priority and roadmap item in that earlier report, say **fixed**, **partly fixed** or **not fixed**, with one line of evidence from your notes. If your notes show no evidence of a fix, it is not fixed — a problem that is easier to justify now is still not fixed. Then name anything the revision made worse. Skip this section only if the earlier report raises no specific problems.`,
+    },
   },
 ];
 
@@ -1102,12 +1123,13 @@ export const GHOSTLIGHT_MULTI_CALL_STEPS: MultiCallStep[] = [
 2. After reading each chapter, note your real-time reaction (see tracker fields below).
 3. After reading ALL chapters in this batch, use the **Write** tool to create the tracker file.
 
-Track your real-time experience for each chapter:
-- Engagement level (1–5)
-- Emotional beat
+Track your real-time experience for each chapter. These notes are private — be blunt. Read as a demanding reader of this genre who doesn't know the author, and write down what you actually felt, not what the book was going for. Most drafts have real problems; a first reader who finds none wasn't paying attention.
+- Engagement level (1–5), with one line on why. 3 = fine but not compelled; 5 = you could not stop and never once wanted to skim — rare, and it has to be earned.
+- Emotional beat ("nothing" is a valid answer)
+- Weakest point — where your attention, belief or feeling dipped most in this chapter, and why. Quote it.
 - Clarity issues
-- Pull quote
 - Drift points
+- Pull quote — the line that hit hardest
 - Running questions
 
 **IMPORTANT: You MUST use the Write tool to create \`source/.scratch/ghostlight-read-1.md\` before finishing.** Do not end without writing the file.
@@ -1132,12 +1154,13 @@ Do NOT write the reader report yet — this is batch 1 of 2.`,
 2. Use the **Read** tool on each chapter file listed above, one at a time, in order.
 3. After reading ALL chapters in this batch, use the **Write** tool to create the tracker file.
 
-Continue tracking for each chapter:
-- Engagement level (1–5)
-- Emotional beat
+Continue tracking for each chapter. These notes are private — be blunt. Read as a demanding reader of this genre who doesn't know the author, and write down what you actually felt, not what the book was going for. Most drafts have real problems; a first reader who finds none wasn't paying attention.
+- Engagement level (1–5), with one line on why. 3 = fine but not compelled; 5 = you could not stop and never once wanted to skim — rare, and it has to be earned.
+- Emotional beat ("nothing" is a valid answer)
+- Weakest point — where your attention, belief or feeling dipped most in this chapter, and why. Quote it.
 - Clarity issues
-- Pull quote
 - Drift points
+- Pull quote — the line that hit hardest
 - Running questions (noting which earlier questions got answered)
 
 **IMPORTANT: You MUST use the Write tool to create \`source/.scratch/ghostlight-read-2.md\` before finishing.** Do not end without writing the file.
@@ -1157,24 +1180,32 @@ Do NOT write the reader report yet — this is batch 2 of 2.`,
     promptTemplate: `Synthesize the final Reader Report from your reading experience.
 
 **CRITICAL RULES — read carefully before doing anything:**
-1. You have EXACTLY {{BATCH_COUNT}} files to read. Do NOT read anything else — no chapters, no manuscript files.
-2. After reading all files, write the report IMMEDIATELY. Do not re-read files.
-3. If you are tempted to read a file not listed below, STOP and write the report instead.
+1. Read ONLY the files named in this message. Do NOT read anything else — no chapters, no manuscript files.
+2. After reading them, write the report IMMEDIATELY. Do not re-read files.
+3. If you are tempted to read a file not named here, STOP and write the report instead.
 
 Read these {{BATCH_COUNT}} files (use the Read tool on each):
 {{BATCH_TRACKER_FILES}}
-
+{{PRIOR_REPORT}}
 Then IMMEDIATELY write the final report to source/reader-report.md with:
 - Chapter-by-chapter engagement map (merge all batches)
+- Low points — at least three places the book lost you, told as your own reactions ("I skimmed…", "I stopped believing…"), each pinned to a chapter and quoted where you can. State each one plainly: no "slightly", "a little", "briefly" or "momentarily", and don't excuse it in the same breath ("it was beautiful, but…", "which fits the theme").
+- High points — specific moments, quoted
 - Emotional arc of the read
 - Running questions resolved and unresolved
 - Prediction log
-- Strongest and weakest moments
-- Overall reader verdict`,
+- Overall reader verdict — would you recommend it, as it stands now, to a friend who reads this genre? Yes / yes with reservations / not yet — and why. A plain "yes" means you'd press it on that friend today the way you would the best published books in this genre; if your low points would bother them, it's "yes with reservations"
+
+Measure against the best published books in this genre, not against other drafts. Don't round your reactions up, and don't hedge ("might", "could", "some readers may") — say what happened to you.`,
     scratchFile: null,
     outputFile: 'source/reader-report.md',
     maxTurns: 15,
     isSynthesis: true,
+    priorReport: {
+      file: 'source/reader-report-v1.md',
+      instructions: `**This is a second read after a revision.** After the files above, also read \`source/reader-report-v1.md\` — your report from the read before the revision. It is the one extra file you may read. Your notes above are this read's reactions; don't let the old report change them.
+Add a **Since the Last Read** section at the end. For each low point, confusion and unanswered question in the earlier report, say whether it bothered you this time — **gone**, **better** or **still there** — with one line from your notes. Judge only by what happened to you this time: if it still slowed you, confused you or left you cold, it is **still there**, even if you now see why the author did it. Don't call anything better unless your notes show what changed. Then name anything new that bothered you. Skip this section only if the earlier report raises no specific problems.`,
+    },
   },
 ];
 

@@ -59,7 +59,7 @@ export class ContextBuilder {
     const { agentName, agentSystemPrompt, manifest, messages, purposeInstructions, thinkingBudget, authorProfilePath, seriesBiblePath, maxContextTokens, authorEditsSection, readGuidance, earlierSummary } = params;
 
     // 1. Build file manifest section
-    const manifestSection = this.buildManifestSection(manifest);
+    const manifestSection = this.buildManifestSection(manifest, agentName);
 
     // 2. Build read guidance section (only for creative agents)
     // Replace bare 'author-profile.md' with absolute path so the agent can find it
@@ -124,12 +124,14 @@ export class ContextBuilder {
    * Build the file manifest section.
    * Lists all files with word counts so the agent knows what's available to Read.
    */
-  private buildManifestSection(manifest: ProjectManifest): string {
+  private buildManifestSection(manifest: ProjectManifest, agentName: AgentName): string {
     const lines: string[] = [];
     lines.push('## Active Book');
     lines.push('');
     lines.push(`- **Title**: ${manifest.meta.title}`);
-    lines.push(`- **Author**: ${manifest.meta.author}`);
+    // Ghostlight reads as a stranger: knowing whose feelings are on the line
+    // pulls a first reader toward politeness.
+    if (agentName !== 'Ghostlight') lines.push(`- **Author**: ${manifest.meta.author}`);
     lines.push(`- **Status**: ${manifest.meta.status}`);
     lines.push(`- **Chapters**: ${manifest.chapterCount}`);
     lines.push(`- **Total words**: ${manifest.totalWordCount.toLocaleString()}`);

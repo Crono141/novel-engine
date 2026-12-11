@@ -89,6 +89,14 @@ describe('system prompt assembly', () => {
     expect(result.systemPrompt).toContain('`source/story-plan.md` — big-picture direction');
   });
 
+  it("names the author for every agent except Ghostlight, who reads as a stranger", () => {
+    const forAgent = (agentName: 'Ghostlight' | 'Lumen') =>
+      builder.build({ agentName, agentSystemPrompt: 'P', manifest: makeManifest(), messages: [] }).systemPrompt;
+    expect(forAgent('Lumen')).toContain('- **Author**: Auth');
+    expect(forAgent('Ghostlight')).not.toContain('Auth\n');
+    expect(forAgent('Ghostlight')).not.toContain('**Author**');
+  });
+
   it('omits read guidance for non-creative agents and shows the empty-book note', () => {
     const result = builder.build({
       agentName: 'Wrangler',

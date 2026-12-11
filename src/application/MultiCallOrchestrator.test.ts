@@ -201,12 +201,16 @@ describe('dynamic step expansion (Ghostlight)', () => {
 
     // Synthesis placeholders resolved
     const synthesis = provider.calls[3].messages[0].content;
-    expect(synthesis).toContain('EXACTLY 3 files to read');
+    expect(synthesis).toContain('Read these 3 files');
     expect(synthesis).toContain('- source/.scratch/ghostlight-read-1.md');
     expect(synthesis).toContain('- source/.scratch/ghostlight-read-3.md');
 
-    // Read steps use the lightweight system prompt
-    expect(provider.calls[0].systemPrompt).toContain('You are a careful manuscript reader');
+    // Read steps carry Ghostlight's own instructions, then the lean book summary
+    expect(provider.calls[0].systemPrompt).toContain('Ghostlight system prompt');
+    expect(provider.calls[0].systemPrompt).toContain('## This Step');
+    // No earlier report → no comparison section, and no leftover placeholder
+    expect(synthesis).not.toContain('{{PRIOR_REPORT}}');
+    expect(synthesis).not.toContain('Since the Last Read');
 
     // Progress covers all 4 expanded steps
     const labels = events
@@ -220,6 +224,54 @@ describe('dynamic step expansion (Ghostlight)', () => {
     expect(result.changedFiles).toContain('source/reader-report.md');
   });
 
+  it('reads as a stranger: genre from the cover, no author name, in every step', async () => {
+    await fs.writeFile('book', 'about.json', JSON.stringify({
+      title: 'The Book', author: 'Jo Writer', genre: 'Literary Erotica', comp_titles: ['Comp One'],
+    }));
+    wireProviderWrites([
+      'source/.scratch/ghostlight-read-1.md',
+      'source/.scratch/ghostlight-read-2.md',
+      'source/.scratch/ghostlight-read-3.md',
+      'source/reader-report.md',
+    ]);
+
+    await run('Ghostlight');
+
+    for (const call of provider.calls) {
+      expect(call.systemPrompt).toContain('**Genre:** Literary Erotica');
+      expect(call.systemPrompt).toContain('Comp One');
+      expect(call.systemPrompt).not.toContain('Jo Writer');
+      expect(call.systemPrompt).not.toContain('Test Author');
+    }
+    // The read batches ask for the weakest point and calibrated engagement
+    expect(provider.calls[0].messages[0].content).toContain('Weakest point');
+    expect(provider.calls[0].messages[0].content).toContain('never once wanted to skim');
+    // The report puts low points before high points
+    const synthesis = provider.calls[3].messages[0].content;
+    expect(synthesis.indexOf('Low points')).toBeLessThan(synthesis.indexOf('High points'));
+  });
+
+  it('a second read compares against the archived first reader report', async () => {
+    await fs.writeFile('book', 'source/reader-report-v1.md', 'old report');
+    wireProviderWrites([
+      'source/.scratch/ghostlight-read-1.md',
+      'source/.scratch/ghostlight-read-2.md',
+      'source/.scratch/ghostlight-read-3.md',
+      'source/reader-report.md',
+    ]);
+
+    await run('Ghostlight');
+
+    const synthesis = provider.calls[3].messages[0].content;
+    expect(synthesis).toContain('source/reader-report-v1.md');
+    expect(synthesis).toContain('Since the Last Read');
+    expect(synthesis).not.toContain('{{PRIOR_REPORT}}');
+    // The read batches themselves never see the old report
+    for (const call of provider.calls.slice(0, 3)) {
+      expect(call.messages[0].content).not.toContain('reader-report-v1.md');
+    }
+  });
+
   it('a failed read batch preserves scratch files from completed steps', async () => {
     wireProviderWrites([
       'source/.scratch/ghostlight-read-1.md',
@@ -230,5 +282,58 @@ describe('dynamic step expansion (Ghostlight)', () => {
 
     expect(fs.files.has('book/source/.scratch/ghostlight-read-1.md')).toBe(true); // survives for retry
     expect(events.find((e) => e.type === 'error')?.message).toContain('Prior results saved in source/.scratch/');
+  });
+});
+
+describe('Lumen steps', () => {
+  const lumenFiles = [
+    'source/.scratch/lumen-read-1.md',
+    'source/.scratch/lumen-lenses-1-3.md',
+    'source/.scratch/lumen-lenses-4-5.md',
+    'source/.scratch/lumen-lenses-6-7.md',
+    'source/dev-report.md',
+  ];
+
+  beforeEach(() => {
+    fs = makeFakeFs({ 'chapters/01-ch/draft.md': 'w '.repeat(5_000).trim() }, { bookSlug: 'book' });
+    orchestrator = makeOrchestrator(fs);
+  });
+
+  function runLumen() {
+    return orchestrator.runMultiCall({
+      agentName: 'Lumen',
+      conversationId,
+      bookSlug: 'book',
+      onEvent: (e) => events.push(e),
+    });
+  }
+
+  it("every step carries Lumen's own instructions, and the report leads with problems", async () => {
+    wireProviderWrites(lumenFiles);
+
+    await runLumen();
+
+    expect(provider.calls.length).toBe(5);
+    for (const call of provider.calls) expect(call.systemPrompt).toContain('Lumen system prompt');
+    // Lumen is an editor working for the author — the name stays
+    expect(provider.calls[0].systemPrompt).toContain('Test Author');
+
+    const synthesis = provider.calls[4].messages[0].content;
+    expect(synthesis.indexOf('Top 3 priorities')).toBeLessThan(synthesis.indexOf('strengths to protect'));
+    expect(synthesis).toContain('needs polish only');
+    expect(synthesis).not.toContain('Revision Check');
+    expect(synthesis).not.toContain('{{PRIOR_REPORT}}');
+  });
+
+  it('a second assessment checks each earlier priority against the archived report', async () => {
+    await fs.writeFile('book', 'source/dev-report-v1.md', 'old assessment');
+    wireProviderWrites(lumenFiles);
+
+    await runLumen();
+
+    const synthesis = provider.calls[4].messages[0].content;
+    expect(synthesis).toContain('source/dev-report-v1.md');
+    expect(synthesis).toContain('Revision Check');
+    expect(synthesis).toContain('not fixed');
   });
 });
