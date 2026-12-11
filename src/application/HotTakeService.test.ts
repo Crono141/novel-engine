@@ -91,6 +91,7 @@ describe('single-call mode (Claude CLI)', () => {
     expect(call.systemPrompt).toContain('Ghostlight core prompt');
     expect(call.systemPrompt).toContain('[raw:HOT-TAKE.md]');
     expect(call.systemPrompt).toContain('chapters/02-two/draft.md');
+    expect(call.systemPrompt).not.toContain('On the Cover'); // no about.json in this book
     expect(call.messages[0].content).toBe('__HOT_TAKE__'); // existing history used
 
     // StreamManager saved the reply
@@ -111,6 +112,31 @@ describe('single-call mode (Claude CLI)', () => {
 describe('multi-call sipping mode (non-Claude providers)', () => {
   beforeEach(() => {
     service = makeService(); // default provider id 'fake-provider'
+  });
+
+  it('reads as a critical reader of the book\'s genre in both the batch read and the synthesis', async () => {
+    await fs.writeFile('book', 'about.json', JSON.stringify({ title: 'Sweet Scent', author: 'Jo Writer', genre: 'Literary Erotica', audience: 'Adult', comp_titles: ['Convenience Store Woman'] }));
+    let call = 0;
+    provider.setImpl(async (params) => {
+      call++;
+      if (call === 1) await fs.writeFile('book', 'source/.scratch/hot-take-batch-1.md', 'impressions');
+      params.onEvent({ type: 'textDelta', text: 'ok' });
+      params.onEvent({ type: 'done', inputTokens: 2, outputTokens: 2, thinkingTokens: 0, filesTouched: {} });
+    });
+
+    await handle();
+
+    const [batchCall, synthCall] = provider.calls;
+    for (const c of [batchCall, synthCall]) {
+      expect(c.systemPrompt).toContain('**Genre:** Literary Erotica');
+      expect(c.systemPrompt).toContain('**Comparable titles:** Convenience Store Woman');
+      expect(c.systemPrompt).not.toContain('Jo Writer'); // the reader doesn't know whose feelings are at stake
+    }
+    expect(batchCall.systemPrompt).toContain('no stake in the author\'s feelings');
+    expect(batchCall.messages[0].content).toContain('Put-down point');
+    const synth = synthCall.messages[0].content;
+    expect(synth).toContain('At least three concrete problems');
+    expect(synth.indexOf("**What's not working**")).toBeLessThan(synth.indexOf("**What's working**"));
   });
 
   it('reads in one batch, synthesizes in chat, and cleans up scratch notes', async () => {
