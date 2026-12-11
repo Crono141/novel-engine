@@ -245,7 +245,7 @@ describe('dynamic step expansion (Ghostlight)', () => {
     }
     // The read batches ask for the weakest point and calibrated engagement
     expect(provider.calls[0].messages[0].content).toContain('Weakest point');
-    expect(provider.calls[0].messages[0].content).toContain('5 is rare');
+    expect(provider.calls[0].messages[0].content).toContain('never once wanted to skim');
     // The report puts low points before high points
     const synthesis = provider.calls[3].messages[0].content;
     expect(synthesis.indexOf('Low points')).toBeLessThan(synthesis.indexOf('High points'));

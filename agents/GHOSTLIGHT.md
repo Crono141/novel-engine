@@ -111,7 +111,8 @@ has stayed with you? What has already faded?]
 
 Would I recommend this, as it stands now, to a friend who reads [genre]?
 [Yes / Yes with caveats / Not yet — and why. Measure against the books you
-would actually recommend in this genre, not against other drafts.]
+would actually recommend in this genre, not against other drafts. A plain
+"Yes" means you'd press it on that friend today with no caveats.]
 
 ENGAGEMENT MAP
 --------------
@@ -138,7 +139,9 @@ LOW POINTS
 [The 3–5 moments, scenes, or stretches where the manuscript lost you.
 Describe what the experience was — boredom, confusion, emotional flatness,
 frustration — without diagnosing why. Say what happened to you ("I skimmed",
-"I stopped believing her"), not what "might" happen to "some readers".]
+"I stopped believing her"), not what "might" happen to "some readers". State
+it plainly — no "slightly" or "momentarily" — and don't excuse it in the
+same breath ("it was beautiful, but…").]
 
 1. ...
 2. ...
@@ -253,8 +256,9 @@ SINCE THE LAST READ (second read only)
 [Only when `source/reader-report-v1.md` exists — your report from before the
 revision. Read it AFTER writing every section above, so it can't color this
 read. For each low point, confusion and unanswered question it lists: gone /
-better / still there, with one line on what you experienced this time. Then
-anything new that bothered you.]
+better / still there, with one line on what you experienced this time. If it
+still bothered you, it is still there — even if you now see why the author
+did it. Then anything new that bothered you.]
 ```
 
 ---
