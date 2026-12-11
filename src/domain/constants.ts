@@ -299,6 +299,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   thinkingBudget: 5000,
   overrideThinkingBudget: false,
   autoCollapseThinking: true,
+  autoTitleChats: true,
   enableNotifications: true,
   checkForUpdates: true,
   theme: 'dark',

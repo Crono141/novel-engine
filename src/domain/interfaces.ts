@@ -1,7 +1,23 @@
 import type { ChapterSection } from './chapterLayout';
 import type { ConversationSummary } from './compaction';
+import type { BookTag, ChatFileSource, ChatListEntry, ChatMetaPatch } from './chatLibrary';
+
+/** The chat library: list, search, tag and manage a book's chats. */
+export interface IChatLibraryService {
+  list(bookSlug: string): ChatListEntry[];
+  search(bookSlug: string, query: string): string[];
+  update(conversationId: string, patch: ChatMetaPatch): Conversation | null;
+  /** Only archived chats can be deleted. */
+  delete(conversationId: string): void;
+  listTags(bookSlug: string): BookTag[];
+  createTag(bookSlug: string, name: string): BookTag;
+  renameTag(tagId: string, name: string): void;
+  deleteTag(tagId: string): void;
+  setTags(conversationId: string, tagIds: string[]): void;
+}
 import type {
   UpdateCheckResult,
+  ConversationTitleSource,
   UsageCostRow,
   ArchivedItem,
   KeptText,
@@ -113,6 +129,17 @@ export interface IDatabaseService {
   getConversation(id: string): Conversation | null;
   listConversations(bookSlug: string): Conversation[];
   deleteConversation(id: string): void;
+
+  // Chat library
+  linkConversationFiles(conversationId: string, paths: string[], source: ChatFileSource): void;
+  listChatEntries(bookSlug: string): ChatListEntry[];
+  searchConversations(bookSlug: string, query: string): string[];
+  updateConversationMeta(id: string, patch: ChatMetaPatch & { titleSource?: ConversationTitleSource }): Conversation | null;
+  listBookTags(bookSlug: string): BookTag[];
+  createBookTag(bookSlug: string, name: string): BookTag;
+  renameBookTag(tagId: string, name: string): void;
+  deleteBookTag(tagId: string): void;
+  setConversationTags(conversationId: string, tagIds: string[]): void;
 
   // Messages
   saveMessage(msg: Omit<Message, 'id' | 'timestamp'>): Message;

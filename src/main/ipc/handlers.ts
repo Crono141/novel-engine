@@ -7,6 +7,7 @@ import * as path from 'node:path';
 import { ZipArchive } from 'archiver';
 import { isTrustedAppUrl } from '../trustedUrl';
 import type {
+  IChatLibraryService,
   IAuditService,
   IChatService,
   ISettingsService,
@@ -65,6 +66,7 @@ import type {
   BookDashboardData,
   BookStatistics,
 } from '@domain/types';
+import type { ChatMetaPatch } from '@domain/chatLibrary';
 import type { ChapterSection } from '@domain/chapterLayout';
 import type { NotificationManager } from '../notifications';
 
@@ -85,6 +87,7 @@ export function registerIpcHandlers(services: {
   db: IDatabaseService;
   fs: IFileSystemService;
   chat: IChatService;
+  chatLibrary: IChatLibraryService;
   audit: IAuditService;
   pipeline: IPipelineService;
   build: IBuildService;
@@ -568,6 +571,17 @@ export function registerIpcHandlers(services: {
   handle('chat:getSummary', (_, conversationId: string) =>
     services.chat.getSummary(conversationId),
   );
+
+  // ── Chat library ──
+  handle('chats:list', (_, bookSlug: string) => services.chatLibrary.list(bookSlug));
+  handle('chats:search', (_, bookSlug: string, query: string) => services.chatLibrary.search(bookSlug, query));
+  handle('chats:update', (_, conversationId: string, patch: ChatMetaPatch) => services.chatLibrary.update(conversationId, patch));
+  handle('chats:delete', (_, conversationId: string) => services.chatLibrary.delete(conversationId));
+  handle('chats:listTags', (_, bookSlug: string) => services.chatLibrary.listTags(bookSlug));
+  handle('chats:createTag', (_, bookSlug: string, name: string) => services.chatLibrary.createTag(bookSlug, name));
+  handle('chats:renameTag', (_, tagId: string, name: string) => services.chatLibrary.renameTag(tagId, name));
+  handle('chats:deleteTag', (_, tagId: string) => services.chatLibrary.deleteTag(tagId));
+  handle('chats:setTags', (_, conversationId: string, tagIds: string[]) => services.chatLibrary.setTags(conversationId, tagIds));
 
   handle('chat:deleteConversation', (_, conversationId: string) =>
     services.db.deleteConversation(conversationId),

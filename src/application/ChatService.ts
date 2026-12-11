@@ -77,6 +77,13 @@ import { claimsFileChange, NO_FILES_CHANGED_NOTE } from '@domain/fileChangeClaim
 const STOP_FALLBACK_MS = 5_000;
 
 export class ChatService implements IChatService {
+  /** Runs after each completed turn (the chat library names new chats). Set once at startup. */
+  private afterTurn: ((conversationId: string, model: string) => Promise<void>) | null = null;
+
+  setAfterTurn(fn: (conversationId: string, model: string) => Promise<void>): void {
+    this.afterTurn = fn;
+  }
+
   private diagnosticsMap: Map<string, ContextDiagnostics> = new Map();
   private static readonly MAX_DIAGNOSTICS_ENTRIES = 20;
   private contextBuilder = new ContextBuilder();
@@ -679,7 +686,10 @@ export class ChatService implements IChatService {
       });
 
       // Stopped, and the provider returned without reporting how it ended: end it now.
-      if (this.streamManager.wasStopped(conversationId)) this.streamManager.finishStopped(conversationId);
+      const stopped = this.streamManager.wasStopped(conversationId);
+      if (stopped) this.streamManager.finishStopped(conversationId);
+      // A new chat gets a short title from the model (in the background, after the turn).
+      else if (this.afterTurn) void this.afterTurn(conversationId, effectiveModel);
 
       // Await any pending async hooks (onDone/onError) to ensure post-stream
       // file extraction completes before we return. Without this, the file

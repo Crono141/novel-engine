@@ -55,7 +55,9 @@ export function usePhaseConversations(phaseId: string | null): PhaseConversation
     if (!isWorkspaceActive || adhocConversationId !== null || conversations.length === 0) return;
     const { activeConversation: current, setActiveConversation } = useChatStore.getState();
     if (current && conversations.some((c) => c.id === current.id)) return;
-    void setActiveConversation(conversations[0].id);
+    // Never land on an archived chat by default (one opened on purpose stays open).
+    const pick = conversations.find((c) => !c.archived) ?? conversations[0];
+    void setActiveConversation(pick.id);
   }, [isWorkspaceActive, adhocConversationId, phaseId, conversations]);
 
   const selectConversation = useCallback(async (conversationId: string) => {

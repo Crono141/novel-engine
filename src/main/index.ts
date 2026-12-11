@@ -106,6 +106,7 @@ import type { ModelInfo } from '@domain/types';
 // Application
 import { AuditService } from '@app/AuditService';
 import { ChatService } from '@app/ChatService';
+import { ChatLibraryService } from '@app/ChatLibraryService';
 import { HotTakeService } from '@app/HotTakeService';
 import { AdhocRevisionService } from '@app/AdhocRevisionService';
 import { PitchRoomService } from '@app/PitchRoomService';
@@ -684,6 +685,20 @@ async function initializeApp(): Promise<void> {
   const series = new SeriesService(userDataPath);
   const version = new VersionService(db, fs);
   const chat = new ChatService(settings, agents, db, providers, fs, chapterValidator, pitchRoom, hotTake, adhocRevision, streamManager, series, version);
+  const chatLibrary = new ChatLibraryService(
+    db,
+    providers,
+    settings,
+    (bookSlug) => {
+      for (const w of BrowserWindow.getAllWindows()) {
+        try {
+          w.webContents.send('chat:conversationsChanged', bookSlug);
+        } catch { /* window closing */ }
+      }
+    },
+    (record) => streamManager.recordUsage(record),
+  );
+  chat.setAfterTurn((conversationId, model) => chatLibrary.autoTitle(conversationId, model));
   const pipeline = new PipelineService(fs);
   const build = new BuildService(fs, pandocPath, booksDir, resolvePandocExportAssets(resourcesPath));
   const revisionQueue = new RevisionQueueService(fs, providers, agents, db, settings, version);
@@ -825,7 +840,7 @@ async function initializeApp(): Promise<void> {
 
   // 8. Register IPC handlers (with hook to switch watcher on book change)
   registerIpcHandlers(
-    { settings, agents, db, fs, chat, audit, pipeline, build, usage, revisionQueue, motifLedger, notifications, version, providerRegistry: providers, manuscriptImport, sourceGeneration, series, seriesImport, helper, findReplace, dashboard, statistics, query: queryService, updates: new GitHubReleaseChecker(app.getVersion(), UPDATE_REPOSITORY), fileOrganizer, chapterStructure, bookActivity: activity, unsavedText },
+    { settings, agents, db, fs, chat, chatLibrary, audit, pipeline, build, usage, revisionQueue, motifLedger, notifications, version, providerRegistry: providers, manuscriptImport, sourceGeneration, series, seriesImport, helper, findReplace, dashboard, statistics, query: queryService, updates: new GitHubReleaseChecker(app.getVersion(), UPDATE_REPOSITORY), fileOrganizer, chapterStructure, bookActivity: activity, unsavedText },
     { userDataPath, booksDir },
     {
       onActiveBookChanged: (slug: string) => {

@@ -1,11 +1,13 @@
 import type { MessageAttachment } from '@domain/selectedPassage';
 import type { ConversationSummary } from '@domain/compaction';
+import { bookRelativePath, type BookTag, type ChatFileLink, type ChatFileSource, type ChatListEntry, type ChatMetaPatch } from '@domain/chatLibrary';
 import Database from 'better-sqlite3';
 import { nanoid } from 'nanoid';
 import type { IDatabaseService } from '@domain/interfaces';
 import type {
   Conversation,
   ConversationPurpose,
+  ConversationTitleSource,
   AgentName,
   FileTouchMap,
   FileVersion,
@@ -90,12 +92,12 @@ export class DatabaseService implements IDatabaseService {
     `);
 
     this.stmtGetConversation = this.db.prepare(`
-      SELECT id, book_slug, agent_name, pipeline_phase, purpose, title, created_at, updated_at
+      SELECT id, book_slug, agent_name, pipeline_phase, purpose, title, created_at, updated_at, archived, pinned, title_source
       FROM conversations WHERE id = ?
     `);
 
     this.stmtListConversations = this.db.prepare(`
-      SELECT id, book_slug, agent_name, pipeline_phase, purpose, title, created_at, updated_at
+      SELECT id, book_slug, agent_name, pipeline_phase, purpose, title, created_at, updated_at, archived, pinned, title_source
       FROM conversations WHERE book_slug = ? ORDER BY updated_at DESC
     `);
 
@@ -395,6 +397,136 @@ export class DatabaseService implements IDatabaseService {
     this.stmtDeleteConversation.run(id);
   }
 
+  // === Chat library ===
+
+  /** Link a chat to book files (paths may be absolute or use backslashes; outside the book is ignored). */
+  linkConversationFiles(conversationId: string, paths: string[], source: ChatFileSource): void {
+    const conv = this.stmtGetConversation.get(conversationId) as ConversationRow | undefined;
+    if (!conv) return;
+    const insert = this.db.prepare(`
+      INSERT INTO conversation_files (conversation_id, book_slug, file_path, source, last_at)
+      VALUES (?, ?, ?, ?, datetime('now'))
+      ON CONFLICT(conversation_id, file_path, source) DO UPDATE SET last_at = excluded.last_at
+    `);
+    for (const raw of paths) {
+      const path = bookRelativePath(conv.book_slug, raw);
+      if (path) insert.run(conversationId, conv.book_slug, path, source);
+    }
+  }
+
+  /** A file or folder moved: chat links to it (or inside it) follow. */
+  private moveConversationFilePaths(bookSlug: string, oldPath: string, newPath: string): void {
+    if (!oldPath || oldPath === newPath) return;
+    // Rows that would collide with one already at the destination are merged into it.
+    this.db.prepare(`
+      UPDATE OR REPLACE conversation_files
+      SET file_path = CASE WHEN file_path = @old THEN @new ELSE @new || substr(file_path, length(@old) + 1) END
+      WHERE book_slug = @slug AND (file_path = @old OR substr(file_path, 1, length(@old) + 1) = @old || '/')
+    `).run({ slug: bookSlug, old: oldPath, new: newPath });
+  }
+
+  /** Every chat of a book with its message count, linked files and tags. */
+  listChatEntries(bookSlug: string): ChatListEntry[] {
+    const conversations = this.listConversations(bookSlug);
+    const counts = new Map(
+      (this.db.prepare(`
+        SELECT m.conversation_id AS id, COUNT(*) AS n FROM messages m
+        JOIN conversations c ON c.id = m.conversation_id WHERE c.book_slug = ? GROUP BY m.conversation_id
+      `).all(bookSlug) as { id: string; n: number }[]).map((r) => [r.id, r.n]),
+    );
+    const files = new Map<string, ChatFileLink[]>();
+    for (const r of this.db.prepare('SELECT conversation_id, file_path, source FROM conversation_files WHERE book_slug = ? ORDER BY last_at DESC').all(bookSlug) as { conversation_id: string; file_path: string; source: ChatFileSource }[]) {
+      const list = files.get(r.conversation_id) ?? [];
+      list.push({ path: r.file_path, source: r.source });
+      files.set(r.conversation_id, list);
+    }
+    const tags = new Map<string, string[]>();
+    for (const r of this.db.prepare(`
+      SELECT ct.conversation_id, ct.tag_id FROM conversation_tags ct JOIN book_tags t ON t.id = ct.tag_id WHERE t.book_slug = ? ORDER BY t.name COLLATE NOCASE
+    `).all(bookSlug) as { conversation_id: string; tag_id: string }[]) {
+      const list = tags.get(r.conversation_id) ?? [];
+      list.push(r.tag_id);
+      tags.set(r.conversation_id, list);
+    }
+    return conversations.map((conversation) => ({
+      conversation,
+      messageCount: counts.get(conversation.id) ?? 0,
+      files: files.get(conversation.id) ?? [],
+      tagIds: tags.get(conversation.id) ?? [],
+    }));
+  }
+
+  /** Ids of the book's chats whose title or any message contains `query` (case-insensitive). */
+  searchConversations(bookSlug: string, query: string): string[] {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    const rows = this.db.prepare(`
+      SELECT c.id FROM conversations c WHERE c.book_slug = @slug AND (
+        instr(lower(c.title), @q) > 0
+        OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND instr(lower(m.content), @q) > 0)
+      )
+    `).all({ slug: bookSlug, q }) as { id: string }[];
+    return rows.map((r) => r.id);
+  }
+
+  /** Rename, archive or pin a chat. A rename by the writer is never replaced by an automatic title. */
+  updateConversationMeta(id: string, patch: ChatMetaPatch & { titleSource?: ConversationTitleSource }): Conversation | null {
+    const sets: string[] = [];
+    const values: Record<string, unknown> = { id };
+    if (patch.title !== undefined) {
+      sets.push('title = @title', 'title_source = @titleSource');
+      values.title = patch.title.trim().slice(0, 200);
+      values.titleSource = patch.titleSource ?? 'user';
+    }
+    if (patch.archived !== undefined) {
+      sets.push('archived = @archived');
+      values.archived = patch.archived ? 1 : 0;
+    }
+    if (patch.pinned !== undefined) {
+      sets.push('pinned = @pinned');
+      values.pinned = patch.pinned ? 1 : 0;
+    }
+    if (sets.length > 0) this.db.prepare(`UPDATE conversations SET ${sets.join(', ')} WHERE id = @id`).run(values);
+    return this.getConversation(id);
+  }
+
+  listBookTags(bookSlug: string): BookTag[] {
+    return (this.db.prepare('SELECT id, book_slug, name FROM book_tags WHERE book_slug = ? ORDER BY name COLLATE NOCASE').all(bookSlug) as { id: string; book_slug: string; name: string }[])
+      .map((r) => ({ id: r.id, bookSlug: r.book_slug, name: r.name }));
+  }
+
+  /** Add a tag to the book's list (or return the existing one with that name). */
+  createBookTag(bookSlug: string, name: string): BookTag {
+    const clean = name.trim().replace(/\s+/g, ' ').slice(0, 40);
+    if (!clean) throw new Error('A tag needs a name.');
+    const existing = this.db.prepare('SELECT id, book_slug, name FROM book_tags WHERE book_slug = ? AND name = ? COLLATE NOCASE').get(bookSlug, clean) as { id: string; book_slug: string; name: string } | undefined;
+    if (existing) return { id: existing.id, bookSlug: existing.book_slug, name: existing.name };
+    const id = nanoid();
+    this.db.prepare('INSERT INTO book_tags (id, book_slug, name) VALUES (?, ?, ?)').run(id, bookSlug, clean);
+    return { id, bookSlug, name: clean };
+  }
+
+  renameBookTag(tagId: string, name: string): void {
+    const clean = name.trim().replace(/\s+/g, ' ').slice(0, 40);
+    if (!clean) throw new Error('A tag needs a name.');
+    this.db.prepare('UPDATE book_tags SET name = ? WHERE id = ?').run(clean, tagId);
+  }
+
+  /** Remove a tag from the book's list (and from every chat). */
+  deleteBookTag(tagId: string): void {
+    this.db.prepare('DELETE FROM book_tags WHERE id = ?').run(tagId);
+  }
+
+  /** The tags on a chat, replaced as a whole. */
+  setConversationTags(conversationId: string, tagIds: string[]): void {
+    const run = this.db.transaction(() => {
+      this.db.prepare('DELETE FROM conversation_tags WHERE conversation_id = ?').run(conversationId);
+      const insert = this.db.prepare('INSERT OR IGNORE INTO conversation_tags (conversation_id, tag_id) VALUES (?, ?)');
+      for (const tagId of new Set(tagIds)) insert.run(conversationId, tagId);
+    });
+    run();
+  }
+
   // === Messages ===
 
   saveMessage(msg: Omit<Message, 'id' | 'timestamp'>): Message {
@@ -412,6 +544,9 @@ export class DatabaseService implements IDatabaseService {
 
     // Update parent conversation's updated_at
     this.stmtUpdateConversationTimestamp.run(msg.conversationId);
+
+    // A passage the writer sent links the chat to its chapter (chat library).
+    if (msg.attachment?.path) this.linkConversationFiles(msg.conversationId, [msg.attachment.path], 'passage');
 
     // If this is the first user message, set the conversation title
     if (msg.role === 'user') {
@@ -584,6 +719,12 @@ export class DatabaseService implements IDatabaseService {
 
   endStreamSession(sessionId: string, finalStage: ProgressStage, filesTouched: FileTouchMap): void {
     this.stmtEndStreamSession.run(finalStage, JSON.stringify(filesTouched), sessionId);
+    // The files this turn wrote or edited link its chat to them (chat library).
+    const paths = Object.keys(filesTouched);
+    if (paths.length > 0) {
+      const session = this.db.prepare('SELECT conversation_id FROM stream_sessions WHERE id = ?').get(sessionId) as { conversation_id: string } | undefined;
+      if (session) this.linkConversationFiles(session.conversation_id, paths, 'write');
+    }
   }
 
   getActiveStreamSessions(): StreamSessionRecord[] {
@@ -691,7 +832,10 @@ export class DatabaseService implements IDatabaseService {
       if (!(newPath.startsWith(oldPath + separator) || oldPath.startsWith(newPath + separator))) {
         move.run({ slug: bookSlug, old: newPath, new: `${SUPERSEDED_PREFIX}${Date.now()}${separator}${newPath}`, sep: separator });
       }
-      return move.run({ slug: bookSlug, old: oldPath, new: newPath, sep: separator }).changes;
+      const moved = move.run({ slug: bookSlug, old: oldPath, new: newPath, sep: separator }).changes;
+      // Chat-library links follow the file too (stored book-relative with '/').
+      if (separator === '/') this.moveConversationFilePaths(bookSlug, oldPath, newPath);
+      return moved;
     });
     return run();
   }
@@ -820,6 +964,9 @@ type ConversationRow = {
   title: string;
   created_at: string;
   updated_at: string;
+  archived?: number;
+  pinned?: number;
+  title_source?: string;
 };
 
 type MessageRow = {
@@ -924,6 +1071,9 @@ function mapConversationRow(row: ConversationRow): Conversation {
     title: row.title,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    archived: Boolean(row.archived),
+    pinned: Boolean(row.pinned),
+    titleSource: (row.title_source ?? 'first-message') as ConversationTitleSource,
   };
 }
 
