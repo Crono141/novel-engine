@@ -138,4 +138,21 @@ describe('ChatsTab', () => {
     await waitFor(() => expect(setActiveConversation).toHaveBeenCalledWith('c2'));
     expect(useWorkspaceStore.getState().selectedPhaseId).toBe('first-draft');
   });
+
+  it('opens a chat from anywhere on its row, but not from its tag chips or ⋯ menu', async () => {
+    const setActiveConversation = vi.fn(async () => undefined);
+    useChatStore.setState({ setActiveConversation });
+    renderTab();
+    const row = document.querySelector('[data-chat-row="c1"]') as HTMLElement;
+
+    fireEvent.click(within(row).getByText('Ch 3'));
+    fireEvent.click(within(row).getByText('#Dreams'));
+    fireEvent.click(within(row).getByLabelText('Actions for Dream ending'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Pin to top' }));
+    expect(setActiveConversation).not.toHaveBeenCalled();
+
+    fireEvent.click(within(row).getByText('Verity'));
+    await waitFor(() => expect(setActiveConversation).toHaveBeenCalledWith('c1'));
+    expect(setActiveConversation).toHaveBeenCalledTimes(1);
+  });
 });
