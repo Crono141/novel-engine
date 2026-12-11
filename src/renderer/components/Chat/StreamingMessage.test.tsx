@@ -102,14 +102,29 @@ describe('StreamingMessage', () => {
     expect(screen.getByText(/Mapping the outline/)).toBeInTheDocument();
   });
 
-  it('hides the thinking summary during the thinking stage itself', () => {
-    seed({
+  it('during the thinking stage there is only the one-line thinking toggle — no "Thinking deeply" panel', () => {
+    const { container } = seed({
       isStreaming: true,
+      isThinking: true,
+      thinkingBuffer: 'pondering',
       progressStage: 'thinking',
       thinkingSummary: 'Mapping the outline',
     });
 
-    expect(screen.getByText('Thinking deeply')).toBeInTheDocument();
+    expect(screen.queryByText('Thinking deeply')).toBeNull();
     expect(screen.queryByText(/Mapping the outline/)).toBeNull();
+    expect(screen.getByRole('button', { name: /thinking/i })).toBeInTheDocument();
+    expect(container.querySelector('.bg-zinc-50')).toBeNull(); // no activity panel box
+  });
+
+  it('a tool step during thinking still shows the panel, without a thinking line in it', () => {
+    seed({
+      isStreaming: true,
+      progressStage: 'thinking',
+      toolTimings: [{ toolName: 'Read', toolId: 't1', filePath: 'source/pitch.md', status: 'complete', startedAt: 0, endedAt: 5, durationMs: 5 }],
+    });
+
+    expect(screen.getByText('Read')).toBeInTheDocument();
+    expect(screen.queryByText('Thinking deeply')).toBeNull();
   });
 });

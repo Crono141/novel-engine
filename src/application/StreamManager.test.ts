@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StreamEvent } from '@domain/types';
 import { STOPPED_BEFORE_REPLY, StreamManager } from './StreamManager';
+import { INTERRUPTED_BEFORE_REPLY, INTERRUPTED_MARKER } from '@domain/constants';
 import { makeConversation, makeDb } from '../test/db';
 import { makeUsageRecorder } from '../test/fakes';
 
@@ -109,19 +110,41 @@ describe('stream lifecycle', () => {
     ]);
   });
 
-  it('error ends the session without saving a message and invokes onError with the partial buffer', async () => {
+  it('an error keeps the reply so far, marked as cut off, and invokes onError with it', async () => {
     const onError = vi.fn(async () => undefined);
     const stream = start({ onError });
 
+    stream.onEvent({ type: 'thinkingDelta', text: 'planning the edit' });
     stream.onEvent({ type: 'textDelta', text: 'partial out' });
-    stream.onEvent({ type: 'error', message: 'boom' });
+    stream.onEvent({ type: 'error', message: 'terminated' });
     await stream.awaitPendingHook();
 
     expect(onError).toHaveBeenCalledWith('partial out');
-    expect(db.getMessages(conversationId).some((m) => m.role === 'assistant')).toBe(false);
+    const saved = db.getMessages(conversationId).filter((m) => m.role === 'assistant');
+    expect(saved).toHaveLength(1);
+    expect(saved[0].content).toBe(`partial out\n\n${INTERRUPTED_MARKER}`);
+    expect(saved[0].thinking).toBe('planning the edit');
     expect(usageRecords).toEqual([]);
     expect(manager.getActiveStream()).toBeNull();
     expect(db.getActiveStreamSessions()).toEqual([]);
+  });
+
+  it('an error after thinking but before any reply text keeps the thinking', () => {
+    const stream = start();
+    stream.onEvent({ type: 'thinkingDelta', text: 'hmm' });
+    stream.onEvent({ type: 'error', message: 'terminated' });
+
+    const saved = db.getMessages(conversationId).filter((m) => m.role === 'assistant');
+    expect(saved.map((m) => [m.content, m.thinking])).toEqual([[INTERRUPTED_BEFORE_REPLY, 'hmm']]);
+  });
+
+  it('an error before anything arrived saves nothing, and a second error is ignored', () => {
+    const stream = start();
+    stream.onEvent({ type: 'error', message: 'refused' });
+    stream.onEvent({ type: 'error', message: 'refused again' });
+
+    expect(db.getMessages(conversationId).some((m) => m.role === 'assistant')).toBe(false);
+    expect(forwarded.filter((e) => e.type === 'error')).toHaveLength(1);
   });
 
   it('awaitPendingHook waits for the async onDone hook (and resolves immediately without one)', async () => {

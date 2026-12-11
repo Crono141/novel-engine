@@ -1,6 +1,6 @@
 import type { IDatabaseService, IUsageService } from '@domain/interfaces';
 import type { ActiveStreamInfo, AgentName, FileTouchMap, ProgressStage, StreamEvent } from '@domain/types';
-import { STOPPED_BEFORE_REPLY, STOPPED_MARKER } from '@domain/constants';
+import { INTERRUPTED_BEFORE_REPLY, INTERRUPTED_MARKER, STOPPED_BEFORE_REPLY, STOPPED_MARKER } from '@domain/constants';
 
 /**
  * Parameters needed to start a managed stream.
@@ -150,7 +150,7 @@ export class StreamManager {
 
     // The event handler that the caller passes to claude.sendMessage()
     const streamOnEvent = (event: StreamEvent): void => {
-      if (finished) return; // a stopped turn has ended; ignore stragglers
+      if (finished) return; // a stopped or failed turn has ended; ignore stragglers
       if (this.stopped.has(conversationId) && (event.type === 'done' || event.type === 'error')) {
         finishStopped(event.type === 'done' ? event : null);
         return;
@@ -227,7 +227,23 @@ export class StreamManager {
           }
         }
       } else if (event.type === 'error') {
-        this.db.endStreamSession(sessionId, 'idle', {});
+        finished = true; // one ending per turn
+        // Keep what already arrived — the reply so far and its thinking —
+        // marked as cut off, instead of losing it to the error. There is no
+        // resuming a dropped reply (the server keeps nothing), so this is
+        // what the writer and, next turn, the agent can pick up from.
+        if (responseBuffer.trim() || thinkingBuffer.trim()) {
+          this.db.saveMessage({
+            conversationId,
+            role: 'assistant',
+            content: responseBuffer.trim()
+              ? `${responseBuffer.trimEnd()}\n\n${INTERRUPTED_MARKER}`
+              : INTERRUPTED_BEFORE_REPLY,
+            thinking: thinkingBuffer,
+            model,
+          });
+        }
+        this.db.endStreamSession(sessionId, 'idle', stream?.filesTouched ?? {});
         this.activeStreams.delete(conversationId);
         this.stopFinishers.delete(conversationId);
 

@@ -1,16 +1,17 @@
 import type { Message } from '@domain/types';
-import { STOPPED_BEFORE_REPLY, STOPPED_MARKER } from '@domain/constants';
+import { INTERRUPTED_BEFORE_REPLY, INTERRUPTED_MARKER, STOPPED_BEFORE_REPLY, STOPPED_MARKER } from '@domain/constants';
 
 /** Error bubbles the chat store adds (not saved) when a turn fails. */
 export function isErrorBubble(message: Message): boolean {
   return message.role === 'assistant' && message.id.startsWith('error-');
 }
 
-/** A reply the writer stopped partway or before it began. */
-function isStoppedReply(message: Message): boolean {
+/** A reply the writer stopped, or an error cut off, partway or before it began. */
+function isUnfinishedReply(message: Message): boolean {
   if (message.role !== 'assistant') return false;
   const text = message.content.trimEnd();
-  return text === STOPPED_BEFORE_REPLY || text.endsWith(STOPPED_MARKER);
+  return text === STOPPED_BEFORE_REPLY || text.endsWith(STOPPED_MARKER)
+    || text === INTERRUPTED_BEFORE_REPLY || text.endsWith(INTERRUPTED_MARKER);
 }
 
 /**
@@ -24,7 +25,7 @@ export function retryableMessage(messages: Message[], isStreaming: boolean): Mes
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
     if (m.role === 'user') return m;
-    if (!isErrorBubble(m) && !isStoppedReply(m)) return null;
+    if (!isErrorBubble(m) && !isUnfinishedReply(m)) return null;
   }
   return null;
 }

@@ -253,6 +253,8 @@ export class ChatService implements IChatService {
 
     // Steps 5–9: Context assembly → CLI call → response capture
     // Wrapped in try/catch so errors are always forwarded as events
+    // Set once the managed stream starts; an error after that ends the turn through it.
+    let startedStream: ReturnType<StreamManager['startStream']> | undefined;
     try {
       // Step 5: Retrieve conversation to check purpose
       const conversation = this.db.getConversation(conversationId);
@@ -618,6 +620,7 @@ export class ChatService implements IChatService {
           }
         },
       });
+      startedStream = stream;
 
       onEvent({ type: 'status', message: randomWaitingStatus() });
 
@@ -673,9 +676,15 @@ export class ChatService implements IChatService {
         this.streamManager.finishStopped(conversationId);
         return { changedFiles: [] }; // changes made before the stop were reported as they happened
       }
-      this.streamManager.cleanupErroredStream(conversationId, sessionId);
       const errorMessage = err instanceof Error ? err.message : String(err);
-      onEvent({ type: 'error', message: errorMessage });
+      if (startedStream) {
+        // End the turn through the stream so what already arrived is kept
+        // (a second error for the same turn is ignored there).
+        startedStream.onEvent({ type: 'error', message: errorMessage });
+      } else {
+        this.streamManager.cleanupErroredStream(conversationId, sessionId);
+        onEvent({ type: 'error', message: errorMessage });
+      }
       return { changedFiles: [] };
     }
   }

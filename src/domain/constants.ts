@@ -478,6 +478,12 @@ export const STOPPED_MARKER = '*[Stopped by the writer]*';
 
 /** Saved as the reply when the writer stopped a turn before any text arrived. */
 export const STOPPED_BEFORE_REPLY = '*[Stopped by the writer before a reply arrived.]*';
+
+/** Appended to a reply an error cut off partway (the agent sees it next turn). */
+export const INTERRUPTED_MARKER = '*[Interrupted by an error \u2014 this reply is incomplete]*';
+
+/** Saved when an error ended a turn after the agent had thought but before any reply text. */
+export const INTERRUPTED_BEFORE_REPLY = '*[Interrupted by an error before a reply arrived.]*';
 // Opus context window (used for budget fraction calculations)
 export const MAX_CONTEXT_TOKENS = 200_000;
 /**
