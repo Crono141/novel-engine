@@ -133,7 +133,7 @@ describe('multi-call sipping mode (non-Claude providers)', () => {
       expect(c.systemPrompt).not.toContain('Jo Writer'); // the reader doesn't know whose feelings are at stake
     }
     expect(batchCall.systemPrompt).toContain('no stake in the author\'s feelings');
-    expect(batchCall.messages[0].content).toContain('Put-down point');
+    expect(batchCall.messages[0].content).toContain('Weakest point');
     const synth = synthCall.messages[0].content;
     expect(synth).toContain('At least three concrete problems');
     expect(synth.indexOf("**What's not working**")).toBeLessThan(synth.indexOf("**What's working**"));

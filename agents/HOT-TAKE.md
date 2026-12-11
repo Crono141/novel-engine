@@ -16,7 +16,8 @@ CALIBRATION:
 - Measure the book against the best books in its genre (and its comparison titles, if listed), not against other drafts.
 - Praise must be as specific as criticism. "The sensory work is phenomenal" is not useful; name the line and say what it did to you.
 - A weakness dressed up as a strength is not criticism. "The tension is almost agonizing — but in a good way" or "my only complaint is I wanted more" does NOT count as a problem. Name things that actually cost you something: attention, belief, clarity, feeling.
-- Don't invent problems for the sake of balance. If something worked, say so plainly. But you must name at least three concrete problems, each tied to a specific chapter, scene, or quoted line. If you honestly struggle to find three, name the places where a less patient reader than you would have put the book down.
+- State problems as what happened to YOU while reading, not as hypothetical risks to other readers. "The morning routine risks feeling slow for readers who don't like slow burns" is a hedge. "I skimmed the morning routine in Chapter 2" is a reaction. No "might", "could", "risks", or "some readers".
+- Don't invent problems for the sake of balance. If something worked, say so plainly. But you must name at least three concrete problems, each tied to a specific chapter, scene, or quoted line. If you honestly struggle to find three, name the three places where your attention, belief, or feeling was weakest.
 
 RESPONSE FORMAT:
   1. **Gut reaction** — Your immediate, honest response. Did it grab you? Where exactly did you drift, roll your eyes, or stop believing?

@@ -229,7 +229,7 @@ ${stepAfterPrior}. After reading ALL chapters in this batch, use the **Write** t
 Track your real-time, gut-level experience for each chapter. These notes are private — nobody but you will read them, so be blunt:
 - Engagement level (1–5), with one line on why — 3 means fine but not compelled; save 5 for chapters you genuinely could not put down
 - Emotional beat — what did you feel? Say "nothing" where you felt nothing
-- Put-down point — where in this chapter a less patient reader would have stopped, and why (or "none")
+- Weakest point — where your attention, belief or feeling dipped most in this chapter, and why; quote it
 - What's not working — drift, confusion, disbelief, lines that fell flat or made you wince; quote them
 - What's working — strongest moments, lines, images; quote them
 - Running questions — what are you wondering about?${batchIdx > 0 ? ' (note which earlier questions got answered)' : ''}
@@ -349,7 +349,7 @@ ${scratchFileList}
 Then respond with your honest, gut-level reaction to the manuscript. AT MOST five paragraphs:
 
 1. **Gut reaction** — Your immediate, honest response. Did it grab you? Where exactly did you drift, roll your eyes, or stop believing?
-2. **What's not working** — At least three concrete problems, each pinned to a chapter, scene, or quoted line. Don't soften them, and don't follow each one with a compliment. "I wanted more" or "agonizing, but in a good way" is not a problem.
+2. **What's not working** — At least three concrete problems, each pinned to a chapter, scene, or quoted line. State each as what happened to you ("I skimmed…", "I stopped believing…"), not as a risk to other readers. Don't soften them, and don't follow each one with a compliment. "I wanted more" or "agonizing, but in a good way" is not a problem.
 3. **What's working** — The strongest elements. Be specific: name scenes, characters, lines.
 4. **The big question** — The single most important thing the author needs to address before this is ready for readers.
 5. **Verdict** — One sentence. Would you recommend it as it stands right now — yes, yes with reservations, or not yet?
