@@ -21,11 +21,14 @@ describe('ThinkingBlock', () => {
     expect(screen.queryByText(/plot/)).toBeNull();
   });
 
-  it('stays collapsed while the agent is thinking', () => {
+  it('stays collapsed while the agent is thinking, showing the warm working line (dots + a status phrase)', () => {
     installNovelEngineMock();
     const { rerender } = render(<ThinkingBlock content="live" isStreaming={true} />);
 
-    expect(toggle()).toHaveTextContent('Thinking...');
+    expect(toggle()).toHaveAccessibleName('Thinking — show');
+    expect(toggle().querySelectorAll('.animate-bounce')).toHaveLength(3);
+    expect(toggle().querySelector('.shimmer-text')?.textContent).toBeTruthy();
+    expect(toggle()).not.toHaveTextContent('Agent Thinking');
     expect(toggle()).toHaveAttribute('aria-expanded', 'false');
     rerender(<ThinkingBlock content="live thought, more" isStreaming={true} />);
     expect(screen.queryByText(/live thought/)).toBeNull();

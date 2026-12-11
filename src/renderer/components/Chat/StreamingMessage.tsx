@@ -3,6 +3,7 @@ import { renderChatMarkdown } from '../../util/renderMarkdown';
 import type { ProgressStage, TimestampedToolUse } from '@domain/types';
 import { useChatStore } from '../../stores/chatStore';
 import { ThinkingBlock } from './ThinkingBlock';
+import { BouncingDots } from './BouncingDots';
 import { useRotatingStatus } from '../../hooks/useRotatingStatus';
 
 const STAGE_CONFIG: Record<ProgressStage, { label: string; icon: string; color: string }> = {
@@ -94,21 +95,7 @@ export function StreamingMessage(): React.ReactElement | null {
       <div className="max-w-3xl">
         {showStatus && (
           <div className="flex items-center gap-3 py-2 text-sm text-zinc-500 dark:text-zinc-400">
-            {/* Three bouncing dots — staggered for a lively wave effect */}
-            <span className="flex items-center gap-0.5">
-              <span
-                className="inline-block h-1.5 w-1.5 rounded-full bg-blue-500 animate-bounce"
-                style={{ animationDelay: '0ms', animationDuration: '900ms' }}
-              />
-              <span
-                className="inline-block h-1.5 w-1.5 rounded-full bg-blue-400 animate-bounce"
-                style={{ animationDelay: '150ms', animationDuration: '900ms' }}
-              />
-              <span
-                className="inline-block h-1.5 w-1.5 rounded-full bg-blue-300 animate-bounce"
-                style={{ animationDelay: '300ms', animationDuration: '900ms' }}
-              />
-            </span>
+            <BouncingDots />
             {/* key forces re-mount so the fade-in fires on every new phrase */}
             <span key={rotatingStatus} className="status-fade-in shimmer-text">
               {rotatingStatus}

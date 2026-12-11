@@ -38,7 +38,7 @@ describe('StreamingMessage', () => {
   it('shows a collapsed thinking line while thinking streams; a click opens it', () => {
     seed({ isStreaming: true, isThinking: true, thinkingBuffer: 'pondering plot' });
 
-    expect(screen.getByText('Thinking...')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Thinking — show' })).toBeInTheDocument();
     expect(screen.queryByText('pondering plot')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /thinking/i }));
     expect(screen.getByText('pondering plot')).toBeInTheDocument();

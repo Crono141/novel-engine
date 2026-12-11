@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { renderChatMarkdown } from '../../util/renderMarkdown';
 import { useSettingsStore } from '../../stores/settingsStore';
+import { useRotatingStatus } from '../../hooks/useRotatingStatus';
+import { BouncingDots } from './BouncingDots';
 
 type ThinkingBlockProps = {
   content: string;
@@ -22,6 +24,9 @@ export function ThinkingBlock({
   // Whatever the writer chooses by clicking stays until they click again.
   const [expanded, setExpanded] = useState(!autoCollapseThinking);
   const bodyRef = useRef<HTMLDivElement>(null);
+  // While the agent thinks, the line shows the chat's warm "working" look —
+  // bouncing dots and a gently rotating phrase — rather than a bare label.
+  const rotatingStatus = useRotatingStatus(isStreaming);
 
   // Auto-scroll within thinking panel while streaming
   useEffect(() => {
@@ -43,16 +48,25 @@ export function ThinkingBlock({
         type="button"
         onClick={() => setExpanded((prev) => !prev)}
         aria-expanded={expanded}
+        aria-label={isStreaming ? (expanded ? 'Thinking — hide' : 'Thinking — show') : undefined}
         title={expanded ? 'Hide thinking' : 'Show thinking'}
-        className="inline-flex max-w-full items-baseline gap-1.5 rounded px-1.5 py-0.5 text-xs text-amber-700 hover:bg-amber-500/10 dark:text-amber-300/80"
+        className={`inline-flex max-w-full gap-1.5 rounded px-1.5 py-0.5 transition-colors ${
+          isStreaming
+            ? 'items-center gap-2.5 text-sm text-zinc-500 hover:bg-zinc-500/10 dark:text-zinc-400'
+            : 'items-baseline text-xs text-amber-700 hover:bg-amber-500/10 dark:text-amber-300/80'
+        }`}
       >
-        <span className="w-2.5 text-[10px]">{expanded ? '\u25BE' : '\u25B8'}</span>
-        <span>{isStreaming ? 'Thinking...' : 'Agent Thinking'}</span>
-        {isStreaming && (
-          <span className="relative flex h-1.5 w-1.5 self-center">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-500 opacity-75 dark:bg-amber-400" />
-            <span className="inline-flex h-1.5 w-1.5 rounded-full bg-amber-500 dark:bg-amber-400" />
-          </span>
+        <span className="w-2.5 text-[10px] text-ne-ink-faint">{expanded ? '\u25BE' : '\u25B8'}</span>
+        {isStreaming ? (
+          <>
+            <BouncingDots />
+            {/* key forces re-mount so the fade-in fires on every new phrase */}
+            <span key={rotatingStatus} className="status-fade-in shimmer-text truncate">
+              {rotatingStatus}
+            </span>
+          </>
+        ) : (
+          <span>Agent Thinking</span>
         )}
         {tokenEstimate !== undefined && tokenEstimate > 0 && (
           <span className="text-[11px] tabular-nums text-amber-600/70 dark:text-amber-400/50">
