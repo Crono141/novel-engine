@@ -8,6 +8,7 @@ import { FileEditor } from '../Files/FileEditor';
 import { UserEditsDiffModal } from '../Manuscript/UserEditsDiffModal';
 import { WysiwygEditor, type EditorApi } from './WysiwygEditor';
 import type { FindAdapter } from '../../util/find';
+import { captureScrollAnchor, restoreScrollAnchor } from '../../util/scrollAnchor';
 
 /** Verity-authored chapter drafts (body chapters 02+) get tracked-edit UI: every change is versioned and surfaced to Verity. */
 export function isVerityDraft(path: string): boolean {
@@ -126,6 +127,20 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
   // ── Content, loaded once per file (not revision-driven) ────────────────────
   /** Bumped to force a reload from disk (discard-revert, external-change Reload). */
   const [reloadKey, setReloadKey] = useState(0);
+  /** The editor pane (for keeping the writer's place when the file is reloaded). */
+  const paneRef = useRef<HTMLDivElement>(null);
+  /**
+   * Reload the file into a fresh editor (an agent wrote it, Reload, a revert)
+   * without losing the writer's place: the new editor would otherwise start
+   * at the top. The place is kept by paragraph, so text added or removed
+   * above it moves the view with it.
+   */
+  const reloadKeepingPlace = useCallback((): void => {
+    const place = captureScrollAnchor(paneRef.current);
+    setLoadedContent(null);
+    setReloadKey((k) => k + 1);
+    restoreScrollAnchor(() => paneRef.current, place);
+  }, []);
   const contentKey = editorContentKey(bookSlug, path, reloadKey);
   const [loadedContent, setLoadedContent] = useState<{ key: string; content: string } | null>(null);
   const content = loadedContent !== null && loadedContent.key === contentKey ? loadedContent.content : null;
@@ -175,10 +190,7 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
         // Nothing unsaved here: just show the new version. With unsaved
         // work, the writer chooses (Reload / Keep mine).
         if (editorApiRef.current?.isDirty()) setExternalChange(true);
-        else {
-          setLoadedContent(null);
-          setReloadKey((k) => k + 1);
-        }
+        else reloadKeepingPlace();
       })
       .catch(() => {
         // Deleted on disk — a save will recreate it; ignore.
@@ -252,10 +264,7 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
   // saved changes there since this editor read it.
   const hadHolderRef = useRef(holder);
   useEffect(() => {
-    if (hadHolderRef.current && !holder) {
-      setLoadedContent(null);
-      setReloadKey((k) => k + 1);
-    }
+    if (hadHolderRef.current && !holder) reloadKeepingPlace();
     hadHolderRef.current = holder;
   }, [holder]);
   useEffect(() => {
@@ -338,8 +347,7 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
 
   const reloadFromDisk = (): void => {
     setExternalChange(false);
-    setLoadedContent(null);
-    setReloadKey((k) => k + 1);
+    reloadKeepingPlace();
   };
 
   /** A revert from the editor's own history panel wrote this version: it's what's on disk now. */
@@ -364,7 +372,7 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
   }
 
   return (
-    <div data-editor-pane className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div ref={paneRef} data-editor-pane className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* The ribbon: banners + the editor's own header rows, over the text. */}
       <div
         ref={ribbonRef}
@@ -462,7 +470,7 @@ export const BookFileEditor = forwardRef<BookFileEditorHandle, Props>(function B
           filePath={path}
           chapterTitle={chapterTitle}
           onClose={() => setShowUserEdits(false)}
-          onReverted={() => setReloadKey((k) => k + 1)}
+          onReverted={reloadKeepingPlace}
         />
       )}
     </div>
