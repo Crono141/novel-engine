@@ -101,7 +101,7 @@ export function EditorToolbar({ editor, disabled = false }: ToolbarProps): React
     <div
       role="toolbar"
       aria-label="Formatting"
-      className={`flex shrink-0 flex-wrap items-center gap-0.5 border-b border-ne-line-soft px-4 py-1.5 ${disabled ? 'pointer-events-none opacity-50' : ''}`}
+      className={`flex shrink-0 flex-wrap items-center justify-center gap-0.5 border-b border-ne-line-soft px-4 py-1.5 ${disabled ? 'pointer-events-none opacity-50' : ''}`}
     >
       <ToolButton label="Undo (Ctrl+Z)" disabled={!state.canUndo} onClick={() => chain().undo().run()}><Glyph name="undo" /></ToolButton>
       <ToolButton label="Redo (Ctrl+Shift+Z)" disabled={!state.canRedo} onClick={() => chain().redo().run()}><Glyph name="redo" /></ToolButton>
