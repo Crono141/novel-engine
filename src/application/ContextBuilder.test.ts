@@ -116,6 +116,7 @@ describe('system prompt assembly', () => {
     const sent = later.conversationMessages.at(-1)!.content;
     expect(sent.startsWith('Now tweak that line\n\n')).toBe(true);
     expect(sent).toContain('you have not read any files in this reply yet');
+    expect(sent).toContain('Reading is not a go-ahead to change anything');
     expect(later.conversationMessages[0].content).toBe('Fix chapter 1');
     expect(msgs[2].content).toBe('Now tweak that line');
 

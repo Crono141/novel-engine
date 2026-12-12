@@ -51,7 +51,8 @@ export const EARLIER_READS_RULE =
  */
 export const EARLIER_READS_REMINDER =
   '(Note from the app, not the author: you have not read any files in this reply yet. Files you read in earlier replies are no longer in front of you, and the author may have changed them since. '
-  + 'If your answer quotes, points to, or suggests new wording for specific lines, Read the file first and quote it exactly — do not work from memory.)';
+  + 'If your answer quotes, points to, or suggests new wording for specific lines, Read the file first and quote it exactly — do not work from memory. '
+  + 'Reading is not a go-ahead to change anything: if the author is asking for ideas or has not approved a change yet, suggest it and wait; Edit or Write only when the author has asked you to make the change.)';
 
 function withEarlierReadsReminder(
   history: { role: MessageRole; content: string }[],
