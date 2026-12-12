@@ -44,6 +44,24 @@ export const EARLIER_READS_RULE =
   + 'Before you quote a line, point to a passage, or suggest new wording for specific text, Read that file in this reply. A passage the author attached to their message counts as read. '
   + 'Never quote or paraphrase the text from memory; if you cannot check it, say so.';
 
+/**
+ * The same rule, repeated beside the author's newest message (models follow
+ * what is next to the question far more than a line deep in the instructions).
+ * Only sent, never saved, and only once the conversation has earlier replies.
+ */
+export const EARLIER_READS_REMINDER =
+  '(Note from the app, not the author: you have not read any files in this reply yet. Files you read in earlier replies are no longer in front of you, and the author may have changed them since. '
+  + 'If your answer quotes, points to, or suggests new wording for specific lines, Read the file first and quote it exactly — do not work from memory.)';
+
+function withEarlierReadsReminder(
+  history: { role: MessageRole; content: string }[],
+  hasEarlierReplies: boolean,
+): { role: MessageRole; content: string }[] {
+  const last = history[history.length - 1];
+  if (!hasEarlierReplies || !last || last.role !== 'user') return history;
+  return [...history.slice(0, -1), { ...last, content: `${last.content}\n\n${EARLIER_READS_REMINDER}` }];
+}
+
 export class ContextBuilder {
   private tokenEstimator = new TokenEstimator();
 
@@ -111,7 +129,8 @@ export class ContextBuilder {
     const turnBudgetTokens = Math.max(0, effectiveMaxTokens - fixedOverhead);
 
     // 6. Conversation history: the summary (if compacted) + what fits
-    const { history: conversationMessages, dropped } = this.historyFor(messages, turnBudgetTokens, earlierSummary);
+    const { history, dropped } = this.historyFor(messages, turnBudgetTokens, earlierSummary);
+    const conversationMessages = withEarlierReadsReminder(history, messages.length > 1 || !!earlierSummary);
 
     // 7. Build diagnostics
     const addedContent = [manifestSection, guidanceSection ?? '', writeInstructions].join('\n');
