@@ -225,7 +225,7 @@ describe('sendMessage — happy path', () => {
       expect(runs[1].messages[0].content).toContain('Summary 1');
       expect(agentCall.messages[0].content).toContain('messages were summarized');
       expect(agentCall.messages[0].content).toContain(`Summary ${runs.length}`);
-      expect(agentCall.messages.at(-1)?.content).toBe('Where were we?');
+      expect(agentCall.messages.at(-1)?.content.split('\n\n(Note from the app')[0]).toBe('Where were we?');
       // After compacting only a few recent messages are word for word (about a fifth of the room).
       expect(agentCall.messages.length).toBeLessThan(10);
 

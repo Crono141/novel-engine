@@ -29,6 +29,10 @@ function makeMessages(count: number, contentLength = 20): Message[] {
   }));
 }
 
+function makeMessage(role: 'user' | 'assistant', content: string): Message {
+  return { id: content, conversationId: 'conv', role, content, thinking: '', timestamp: '2026-01-01 00:00:00' };
+}
+
 const builder = new ContextBuilder();
 
 describe('system prompt assembly', () => {
@@ -95,6 +99,29 @@ describe('system prompt assembly', () => {
     expect(forAgent('Lumen')).toContain('- **Author**: Auth');
     expect(forAgent('Ghostlight')).not.toContain('Auth\n');
     expect(forAgent('Ghostlight')).not.toContain('**Author**');
+  });
+
+  it('tells every agent that files read in earlier replies are gone, so it reads before quoting', () => {
+    for (const agentName of ['Verity', 'Wrangler'] as const) {
+      const prompt = builder.build({ agentName, agentSystemPrompt: 'P', manifest: makeManifest(), messages: [] }).systemPrompt;
+      expect(prompt).toContain('Files from earlier replies are gone');
+      expect(prompt).toContain('Read that file in this reply');
+      expect(prompt).toContain('Never quote or paraphrase the text from memory');
+    }
+  });
+
+  it('repeats the rule beside the newest message once there are earlier replies, without changing the saved messages', () => {
+    const msgs = [makeMessage('user', 'Fix chapter 1'), makeMessage('assistant', 'Done'), makeMessage('user', 'Now tweak that line')];
+    const later = builder.build({ agentName: 'Verity', agentSystemPrompt: 'P', manifest: makeManifest(), messages: msgs });
+    const sent = later.conversationMessages.at(-1)!.content;
+    expect(sent.startsWith('Now tweak that line\n\n')).toBe(true);
+    expect(sent).toContain('you have not read any files in this reply yet');
+    expect(sent).toContain('Reading is not a go-ahead to change anything');
+    expect(later.conversationMessages[0].content).toBe('Fix chapter 1');
+    expect(msgs[2].content).toBe('Now tweak that line');
+
+    const first = builder.build({ agentName: 'Verity', agentSystemPrompt: 'P', manifest: makeManifest(), messages: [makeMessage('user', 'Hi')] });
+    expect(first.conversationMessages.at(-1)!.content).toBe('Hi');
   });
 
   it('omits read guidance for non-creative agents and shows the empty-book note', () => {

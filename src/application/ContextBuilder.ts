@@ -34,6 +34,35 @@ import { summaryForAgent } from '@domain/compaction';
  * - Ghostlight full-read (120K manuscript) → keeps 2–3 turns
  * - The system automatically adapts as the book grows
  */
+/**
+ * Files read during a reply are not kept for the next one (only the messages
+ * are), so a later turn can only remember what it said about them. Models
+ * fill the gap by quoting lines that don't exist.
+ */
+export const EARLIER_READS_RULE =
+  '**Files from earlier replies are gone.** A file you read in an earlier reply is not in front of you now — only this conversation is — and the author may have changed it since. '
+  + 'Before you quote a line, point to a passage, or suggest new wording for specific text, Read that file in this reply. A passage the author attached to their message counts as read. '
+  + 'Never quote or paraphrase the text from memory; if you cannot check it, say so.';
+
+/**
+ * The same rule, repeated beside the author's newest message (models follow
+ * what is next to the question far more than a line deep in the instructions).
+ * Only sent, never saved, and only once the conversation has earlier replies.
+ */
+export const EARLIER_READS_REMINDER =
+  '(Note from the app, not the author: you have not read any files in this reply yet. Files you read in earlier replies are no longer in front of you, and the author may have changed them since. '
+  + 'If your answer quotes, points to, or suggests new wording for specific lines, Read the file first and quote it exactly — do not work from memory. '
+  + 'Reading is not a go-ahead to change anything: if the author is asking for ideas or has not approved a change yet, suggest it and wait; Edit or Write only when the author has asked you to make the change.)';
+
+function withEarlierReadsReminder(
+  history: { role: MessageRole; content: string }[],
+  hasEarlierReplies: boolean,
+): { role: MessageRole; content: string }[] {
+  const last = history[history.length - 1];
+  if (!hasEarlierReplies || !last || last.role !== 'user') return history;
+  return [...history.slice(0, -1), { ...last, content: `${last.content}\n\n${EARLIER_READS_REMINDER}` }];
+}
+
 export class ContextBuilder {
   private tokenEstimator = new TokenEstimator();
 
@@ -101,7 +130,8 @@ export class ContextBuilder {
     const turnBudgetTokens = Math.max(0, effectiveMaxTokens - fixedOverhead);
 
     // 6. Conversation history: the summary (if compacted) + what fits
-    const { history: conversationMessages, dropped } = this.historyFor(messages, turnBudgetTokens, earlierSummary);
+    const { history, dropped } = this.historyFor(messages, turnBudgetTokens, earlierSummary);
+    const conversationMessages = withEarlierReadsReminder(history, messages.length > 1 || !!earlierSummary);
 
     // 7. Build diagnostics
     const addedContent = [manifestSection, guidanceSection ?? '', writeInstructions].join('\n');
@@ -139,6 +169,8 @@ export class ContextBuilder {
     lines.push('## Project Files');
     lines.push('');
     lines.push('The following files exist in this book\'s directory. Use the **Read** tool to load any files you need for this task. Do not guess at file contents — read them.');
+    lines.push('');
+    lines.push(EARLIER_READS_RULE);
     lines.push('');
 
     if (manifest.files.length === 0) {
