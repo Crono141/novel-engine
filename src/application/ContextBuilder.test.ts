@@ -97,6 +97,15 @@ describe('system prompt assembly', () => {
     expect(forAgent('Ghostlight')).not.toContain('**Author**');
   });
 
+  it('tells every agent that files read in earlier replies are gone, so it reads before quoting', () => {
+    for (const agentName of ['Verity', 'Wrangler'] as const) {
+      const prompt = builder.build({ agentName, agentSystemPrompt: 'P', manifest: makeManifest(), messages: [] }).systemPrompt;
+      expect(prompt).toContain('Files from earlier replies are gone');
+      expect(prompt).toContain('Read that file in this reply');
+      expect(prompt).toContain('Never quote or paraphrase the text from memory');
+    }
+  });
+
   it('omits read guidance for non-creative agents and shows the empty-book note', () => {
     const result = builder.build({
       agentName: 'Wrangler',

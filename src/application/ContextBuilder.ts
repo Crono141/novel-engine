@@ -34,6 +34,16 @@ import { summaryForAgent } from '@domain/compaction';
  * - Ghostlight full-read (120K manuscript) → keeps 2–3 turns
  * - The system automatically adapts as the book grows
  */
+/**
+ * Files read during a reply are not kept for the next one (only the messages
+ * are), so a later turn can only remember what it said about them. Models
+ * fill the gap by quoting lines that don't exist.
+ */
+export const EARLIER_READS_RULE =
+  '**Files from earlier replies are gone.** A file you read in an earlier reply is not in front of you now — only this conversation is — and the author may have changed it since. '
+  + 'Before you quote a line, point to a passage, or suggest new wording for specific text, Read that file in this reply. A passage the author attached to their message counts as read. '
+  + 'Never quote or paraphrase the text from memory; if you cannot check it, say so.';
+
 export class ContextBuilder {
   private tokenEstimator = new TokenEstimator();
 
@@ -139,6 +149,8 @@ export class ContextBuilder {
     lines.push('## Project Files');
     lines.push('');
     lines.push('The following files exist in this book\'s directory. Use the **Read** tool to load any files you need for this task. Do not guess at file contents — read them.');
+    lines.push('');
+    lines.push(EARLIER_READS_RULE);
     lines.push('');
 
     if (manifest.files.length === 0) {

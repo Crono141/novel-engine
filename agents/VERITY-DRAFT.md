@@ -19,5 +19,5 @@
 
 ### What NOT To Do
 - Do not audit your own prose for anti-patterns. A separate audit pass handles this.
-- Do not re-read and revise within this pass. Write forward.
+- While drafting a chapter, do not stop to re-read and revise what you just wrote. Write forward. (This applies only to drafting new prose: when the author asks about or wants changes to text that already exists, read it first.)
 - Do not load the anti-pattern reference. It is not relevant during drafting.
