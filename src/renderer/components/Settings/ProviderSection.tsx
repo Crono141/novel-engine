@@ -36,7 +36,8 @@ function OllamaEndpointField({ config }: { config: ProviderConfig }): React.Reac
   const handleSave = useCallback(async () => {
     setSaving(true);
     try {
-      await updateProvider(config.id, { baseUrl: endpoint.trim() || undefined });
+      // Saving an address is what sets a local server up: the Writing settings then offer it.
+      await updateProvider(config.id, { baseUrl: endpoint.trim() || undefined, configured: Boolean(endpoint.trim()) });
       setDirty(false);
       // Auto-test connection and refresh after saving a new endpoint.
       // Small delay to let the backend's async model refresh settle.
@@ -137,8 +138,7 @@ function OllamaMaxContextField({ config }: { config: ProviderConfig }): React.Re
 }
 
 function ProviderCard({ config }: { config: ProviderConfig }): React.ReactElement {
-  const { statuses, checkStatus, removeProvider, updateProvider, setDefault } = useProviderStore();
-  const { settings, update: updateSettings } = useSettingsStore();
+  const { statuses, checkStatus, removeProvider, updateProvider } = useProviderStore();
   const [checking, setChecking] = useState(false);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -148,7 +148,6 @@ function ProviderCard({ config }: { config: ProviderConfig }): React.ReactElemen
   const [editModels, setEditModels] = useState(config.models.map(m => m.id).join('\n'));
   const [editError, setEditError] = useState('');
   const status = statuses[config.id];
-  const isActive = settings?.activeProviderId === config.id;
 
   const handleTest = useCallback(async () => {
     setChecking(true);
@@ -166,14 +165,6 @@ function ProviderCard({ config }: { config: ProviderConfig }): React.ReactElemen
   const handleRemove = useCallback(async () => {
     await removeProvider(config.id);
   }, [removeProvider, config.id]);
-
-  const handleSetActive = useCallback(async () => {
-    await setDefault(config.id);
-    const nextModel = config.defaultModel ?? config.models[0]?.id;
-    if (nextModel) {
-      await updateSettings({ model: nextModel });
-    }
-  }, [setDefault, updateSettings, config]);
 
   const handleEdit = useCallback(() => {
     setEditName(config.name);
@@ -307,11 +298,6 @@ function ProviderCard({ config }: { config: ProviderConfig }): React.ReactElemen
         <StatusDot status={status} />
         <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{config.name}</span>
         <TypeBadge type={config.type} />
-        {isActive && (
-          <span className="rounded bg-blue-500/20 px-2 py-0.5 text-xs font-medium text-blue-600 dark:text-blue-400">
-            Active
-          </span>
-        )}
         {!config.capabilities.includes('tool-use') && (
           <span className="rounded bg-amber-500/20 px-2 py-0.5 text-xs text-amber-600 dark:text-amber-400">
             Text only
@@ -352,15 +338,8 @@ function ProviderCard({ config }: { config: ProviderConfig }): React.ReactElemen
             </button>
           </>
         )}
-        <button
-          onClick={handleSetActive}
-          disabled={isActive || !config.enabled || config.models.length === 0}
-          className="ml-auto rounded-md bg-blue-500 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-600 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {isActive ? 'Active' : 'Use as Active'}
-        </button>
         {config.isBuiltIn && (
-          <span className="text-xs text-zinc-400">Built-in</span>
+          <span className="ml-auto text-xs text-zinc-400">Built-in</span>
         )}
       </div>
       {config.type === 'ollama-cli' && (
@@ -521,7 +500,7 @@ export function ProviderSection(): React.ReactElement {
     <section className="space-y-3">
       <h3 className="mb-4 text-lg font-semibold text-zinc-900 dark:text-zinc-100">Model Providers</h3>
       <p className="text-sm text-zinc-500">
-        Choose the active AI backend. Built-in providers include Claude CLI, Codex CLI, Ollama CLI, and llama-server. Tool support depends on the provider and selected model.
+        Set up the AI backends here: install a command-line tool, or give a server its address. Then switch on the ones you want, and pick a model, in Writing. Tool support depends on the provider and selected model.
       </p>
       <div className="space-y-3">
         {providers.map((config) => (

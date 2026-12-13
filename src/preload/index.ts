@@ -520,6 +520,13 @@ const api = {
       ipcRenderer.invoke('providers:checkStatus', providerId),
     setDefault: (providerId: ProviderId): Promise<void> =>
       ipcRenderer.invoke('providers:setDefault', providerId),
+    /** Switch a provider on or off in one Writing-settings section; switching on contacts it. */
+    setActive: (
+      section: 'primary' | 'secondary',
+      providerId: ProviderId,
+      active: boolean,
+    ): Promise<{ activation: { primary: ProviderId[]; secondary: ProviderId[] }; status: ProviderStatus | null }> =>
+      ipcRenderer.invoke('providers:setActive', section, providerId, active),
   },
 
   // Series

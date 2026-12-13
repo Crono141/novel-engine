@@ -47,7 +47,7 @@ function renderSection(providers: ProviderConfig[], bridge: BridgeOverrides = {}
 }
 
 describe('ProviderSection', () => {
-  it('renders built-in provider cards without edit/remove and marks the active one', async () => {
+  it('renders built-in provider cards without edit/remove or an active switch (that lives in Writing)', async () => {
     renderSection([makeProvider()], {
       settings: {
         load: vi.fn(async () => makeAppSettings({ activeProviderId: 'claude-cli' as ProviderId })),
@@ -58,8 +58,7 @@ describe('ProviderSection', () => {
     expect(await screen.findAllByText('Claude CLI')).toHaveLength(2);
     expect(screen.getByText('Built-in')).toBeInTheDocument();
     expect(screen.getByText('1 model')).toBeInTheDocument();
-    // Active badge + disabled "Active" action button
-    expect(screen.getByRole('button', { name: 'Active' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /Active/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Remove' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
   });
@@ -67,17 +66,6 @@ describe('ProviderSection', () => {
   it('flags providers without tool use as text only', async () => {
     renderSection([CUSTOM]);
     expect(await screen.findByText('Text only')).toBeInTheDocument();
-  });
-
-  it('Use as Active sets the default provider and its first model', async () => {
-    const { bridge } = renderSection([CUSTOM]);
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Use as Active' }));
-
-    await waitFor(() => expect(bridge.providers.setDefault).toHaveBeenCalledWith('custom-1'));
-    await waitFor(() =>
-      expect(bridge.settings.update).toHaveBeenCalledWith({ model: 'local-model' }),
-    );
   });
 
   it('Test Connection reports the checked status', async () => {

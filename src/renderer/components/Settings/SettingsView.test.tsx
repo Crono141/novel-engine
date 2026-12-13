@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { screen, fireEvent, waitFor } from '@testing-library/react';
-import type { ModelInfo, ProviderId } from '@domain/types';
+import type { ModelInfo, ProviderConfig, ProviderId } from '@domain/types';
 import { SettingsView } from './SettingsView';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useProviderStore } from '../../stores/providerStore';
@@ -17,54 +17,122 @@ function model(id: string, providerId: string): ModelInfo {
   return { id, label: id.toUpperCase(), description: '', providerId: providerId as ProviderId };
 }
 
-const MODELS = [model('model-a', 'prov-a'), model('model-b', 'prov-b')];
+function provider(id: string, overrides: Partial<ProviderConfig> = {}): ProviderConfig {
+  return {
+    id: id as ProviderId,
+    type: 'openai-compatible',
+    name: id.toUpperCase(),
+    enabled: true,
+    isBuiltIn: false,
+    models: [model(`${id}-model`, id)],
+    capabilities: ['tool-use'],
+    ...overrides,
+  };
+}
 
-function renderSettings(opts: { bridge?: BridgeOverrides; stores?: StoreSeed } = {}) {
+/** A set up, an unused but set up B, and a llama-server nobody gave an address. */
+const PROVIDERS = [
+  provider('prov-a'),
+  provider('prov-b'),
+  provider('llama-server', { type: 'llama-server', name: 'llama-server', isBuiltIn: true, enabled: false, models: [], baseUrl: 'http://127.0.0.1:8080' }),
+];
+
+function renderSettings(opts: { bridge?: BridgeOverrides; stores?: StoreSeed; providers?: ProviderConfig[] } = {}) {
   return renderApp(<SettingsView />, {
     stores: [
-      [useSettingsStore, { settings: makeAppSettings({ activeProviderId: 'prov-a' as ProviderId }) }],
+      [useSettingsStore, {
+        settings: makeAppSettings({
+          activeProviderId: 'prov-a' as ProviderId,
+          model: 'prov-a-model',
+          secondaryModel: 'prov-a-model',
+          providerActivation: { primary: ['prov-a' as ProviderId], secondary: ['prov-a' as ProviderId] },
+        }),
+      }],
       ...(opts.stores ?? []),
     ],
     bridge: {
-      models: { getAvailable: vi.fn(async () => MODELS) },
+      providers: { list: vi.fn(async () => opts.providers ?? PROVIDERS) },
       ...opts.bridge,
     },
   });
 }
 
 describe('SettingsView', () => {
-  it('opens on the Writing tab and warns when no models are available', async () => {
-    renderSettings({ bridge: { models: { getAvailable: vi.fn(async () => []) } } });
+  it('opens on the Writing tab and points to Providers when nothing is set up', async () => {
+    renderSettings({ providers: [] });
 
     expect(screen.getByText('Model Selection')).toBeInTheDocument();
-    expect(await screen.findByText(/No models are available yet/)).toBeInTheDocument();
+    expect(await screen.findByText(/No model provider is set up yet/)).toBeInTheDocument();
     // Other tabs' content is not mounted
     expect(screen.queryByText('Built-in CLI Status')).not.toBeInTheDocument();
   });
 
-  it('selecting a primary model saves it and switches the active provider', async () => {
+  it('shows set-up providers with an Active switch; only active ones list models', async () => {
+    renderSettings();
+
+    const primaryA = await screen.findByRole('switch', { name: 'PROV-A active for the primary model' });
+    expect(primaryA).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('switch', { name: 'PROV-B active for the primary model' })).toHaveAttribute('aria-checked', 'false');
+    // A's model is listed (in both sections); B's isn't, since B is off.
+    expect(screen.getAllByRole('button', { name: /PROV-A-MODEL/ })).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: /PROV-B-MODEL/ })).not.toBeInTheDocument();
+    // llama-server has no address yet: not offered at all.
+    expect(screen.queryByText('llama-server')).not.toBeInTheDocument();
+  });
+
+  it('switching a provider on asks the app to activate it for that section only', async () => {
     const { bridge } = renderSettings();
-    await screen.findAllByText('MODEL-B');
+    fireEvent.click(await screen.findByRole('switch', { name: 'PROV-B active for the secondary model' }));
+    await waitFor(() => expect(bridge.providers.setActive).toHaveBeenCalledWith('secondary', 'prov-b', true));
+  });
 
-    // Primary section renders first
-    fireEvent.click(screen.getAllByRole('button', { name: /MODEL-B/ })[0]);
+  it("the provider of the chosen model can't be switched off", async () => {
+    renderSettings();
+    expect(await screen.findByRole('switch', { name: 'PROV-A active for the primary model' })).toBeDisabled();
+    expect(screen.getByRole('switch', { name: 'PROV-B active for the primary model' })).toBeEnabled();
+  });
 
-    await waitFor(() =>
-      expect(bridge.settings.update).toHaveBeenCalledWith({ model: 'model-b' }),
-    );
+  it('an active provider that does not answer says so instead of listing models', async () => {
+    renderSettings({
+      providers: [provider('prov-a'), provider('prov-b', { enabled: false, models: [], baseUrl: 'http://10.0.0.5:8101' })],
+      stores: [[useSettingsStore, {
+        settings: makeAppSettings({
+          activeProviderId: 'prov-a' as ProviderId,
+          model: 'prov-a-model',
+          providerActivation: { primary: ['prov-a' as ProviderId, 'prov-b' as ProviderId], secondary: ['prov-a' as ProviderId] },
+        }),
+      }]],
+    });
+    expect(await screen.findByText(/PROV-B isn't answering at http:\/\/10\.0\.0\.5:8101/)).toBeInTheDocument();
+  });
+
+  it('selecting a primary model saves it and switches the default provider', async () => {
+    const { bridge } = renderSettings({
+      stores: [[useSettingsStore, {
+        settings: makeAppSettings({
+          activeProviderId: 'prov-a' as ProviderId,
+          model: 'prov-a-model',
+          providerActivation: { primary: ['prov-a' as ProviderId, 'prov-b' as ProviderId], secondary: ['prov-a' as ProviderId] },
+        }),
+      }]],
+    });
+    fireEvent.click(await screen.findByRole('button', { name: /PROV-B-MODEL/ }));
+    await waitFor(() => expect(bridge.settings.update).toHaveBeenCalledWith({ model: 'prov-b-model' }));
     await waitFor(() => expect(bridge.providers.setDefault).toHaveBeenCalledWith('prov-b'));
   });
 
   it('selecting a secondary model never switches the provider', async () => {
-    const { bridge } = renderSettings();
-    await screen.findAllByText('MODEL-B');
-
-    // Second MODEL-B button lives in the secondary section
-    fireEvent.click(screen.getAllByRole('button', { name: /MODEL-B/ })[1]);
-
-    await waitFor(() =>
-      expect(bridge.settings.update).toHaveBeenCalledWith({ secondaryModel: 'model-b' }),
-    );
+    const { bridge } = renderSettings({
+      stores: [[useSettingsStore, {
+        settings: makeAppSettings({
+          activeProviderId: 'prov-a' as ProviderId,
+          model: 'prov-a-model',
+          providerActivation: { primary: ['prov-a' as ProviderId], secondary: ['prov-a' as ProviderId, 'prov-b' as ProviderId] },
+        }),
+      }]],
+    });
+    fireEvent.click(await screen.findByRole('button', { name: /PROV-B-MODEL/ }));
+    await waitFor(() => expect(bridge.settings.update).toHaveBeenCalledWith({ secondaryModel: 'prov-b-model' }));
     expect(bridge.providers.setDefault).not.toHaveBeenCalled();
   });
 
@@ -85,7 +153,7 @@ describe('SettingsView', () => {
   it('Providers tab shows CLI status rows and re-checks a CLI', async () => {
     const { bridge } = renderSettings();
 
-    fireEvent.click(screen.getByRole('button', { name: /Providers/ }));
+    fireEvent.click(screen.getByRole('button', { name: /🔌 Providers/ }));
 
     expect(screen.getByText('Claude CLI')).toBeInTheDocument();
     expect(screen.getByText('Connected')).toBeInTheDocument(); // hasClaudeCli: true

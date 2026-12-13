@@ -101,7 +101,9 @@ import { resolvePandocPath, resolvePandocExportAssets } from '@infra/pandoc';
 import { SeriesService } from '@infra/series';
 import { GitHubReleaseChecker } from '@infra/updates';
 import { BUILT_IN_PROVIDER_CONFIGS, OLLAMA_CLI_PROVIDER_ID, LLAMA_SERVER_PROVIDER_ID, CLAUDE_CLI_PROVIDER_ID, CODEX_CLI_PROVIDER_ID, FABLE_MODEL_ID, UPDATE_REPOSITORY } from '@domain/constants';
-import type { ModelInfo } from '@domain/types';
+import type { ModelInfo, ProviderId } from '@domain/types';
+import { activeProviderIds, resolveProviderActivation } from '@domain/providerActivation';
+import { ProviderActivator, type ProviderProbe } from './providerActivator';
 
 // Application
 import { AuditService } from '@app/AuditService';
@@ -148,6 +150,9 @@ declare const MAIN_WINDOW_VITE_NAME: string;
 
 // Module-level references for lifecycle cleanup
 let db: DatabaseService;
+/** The Ollama CLI runner — stops the `ollama serve` the app started when the app quits. */
+let ollamaRunner: OllamaCliRunner | null = null;
+let providerActivator: ProviderActivator | null = null;
 let bookWatcher: BookWatcher | null = null;
 let booksDirWatcher: BooksDirWatcher | null = null;
 let mainWindow: BrowserWindow | null = null;
@@ -516,129 +521,116 @@ async function initializeApp(): Promise<void> {
   // 3b. Initialize provider registry
   const providerRegistry = new ProviderRegistry(settings);
 
-  // Register the built-in Claude CLI provider
+  // Register every built-in provider, but contact only the ones the writer
+  // switched on in the Writing settings (ProviderActivator, below): an
+  // inactive provider is never probed — Ollama in particular is never started.
   const appSettings = await settings.load();
+  const startupActive = new Set(activeProviderIds(resolveProviderActivation(appSettings)));
   const claudeConfig = appSettings.providers.find(p => p.id === 'claude-cli');
-  providerRegistry.registerProvider(
-    claudeClient,
-    claudeConfig ?? BUILT_IN_PROVIDER_CONFIGS[0],
-  );
+  providerRegistry.registerProvider(claudeClient, {
+    ...(claudeConfig ?? BUILT_IN_PROVIDER_CONFIGS[0]),
+    enabled: startupActive.has(CLAUDE_CLI_PROVIDER_ID),
+  });
 
-  // Probe for the optional Claude Fable model.
-  // The Claude CLI validates model names locally before touching the API, so
-  // an unavailable model fails instantly (no tokens spent). Only add the model
-  // to the selectable list if the probe confirms access.
-  {
-    const fableAvailable = await probeFableModel();
-    if (fableAvailable) {
-      const existingClaudeConfig = providerRegistry.getProviderConfig(CLAUDE_CLI_PROVIDER_ID);
-      if (existingClaudeConfig) {
-        const alreadyListed = existingClaudeConfig.models.some(m => m.id === FABLE_MODEL_ID);
-        if (!alreadyListed) {
-          providerRegistry.updateProviderConfig(CLAUDE_CLI_PROVIDER_ID, {
-            models: [
-              ...existingClaudeConfig.models,
-              {
-                id: FABLE_MODEL_ID,
-                label: 'Claude Fable',
-                description: 'Most capable — slower and pricier (always the newest Fable)',
-                providerId: CLAUDE_CLI_PROVIDER_ID,
-                contextWindow: 200_000,
-                supportsThinking: true,
-                supportsToolUse: true,
-              },
-            ],
-          });
-        }
-      }
-      console.log('[startup] Claude Fable available — added to Claude CLI model list');
-    } else {
+  // The optional Claude Fable model: the Claude CLI validates model names
+  // locally before touching the API, so an unavailable model fails instantly
+  // (no tokens spent). Listed only if the probe confirms access.
+  const addFableIfAvailable = async (): Promise<void> => {
+    if (!(await probeFableModel())) {
       console.log('[startup] Claude Fable not available — skipped');
+      return;
     }
-  }
+    const existingClaudeConfig = providerRegistry.getProviderConfig(CLAUDE_CLI_PROVIDER_ID);
+    if (existingClaudeConfig && !existingClaudeConfig.models.some(m => m.id === FABLE_MODEL_ID)) {
+      providerRegistry.updateProviderConfig(CLAUDE_CLI_PROVIDER_ID, {
+        models: [
+          ...existingClaudeConfig.models,
+          {
+            id: FABLE_MODEL_ID,
+            label: 'Claude Fable',
+            description: 'Most capable — slower and pricier (always the newest Fable)',
+            providerId: CLAUDE_CLI_PROVIDER_ID,
+            contextWindow: 200_000,
+            supportsThinking: true,
+            supportsToolUse: true,
+          },
+        ],
+      });
+    }
+    console.log('[startup] Claude Fable available — added to Claude CLI model list');
+  };
 
-
-  // Register the built-in Codex CLI provider (always registered so the user
-  // can see and configure it even if the CLI is not installed yet)
+  // Codex CLI
   const savedCodexConfig = appSettings.providers.find(p => p.id === CODEX_CLI_PROVIDER_ID);
   const codexClient = new CodexCliClient(booksDir, db);
   const codexBaseConfig = savedCodexConfig
     ?? BUILT_IN_PROVIDER_CONFIGS.find(p => p.id === CODEX_CLI_PROVIDER_ID)!;
-
-  const codexAvailable = await codexClient.isAvailable();
-  const codexModels = codexAvailable
-    ? await fetchCodexModels(codexBaseConfig.models)
-    : normalizeCodexModels(codexBaseConfig.models);
-  await settings.update({ hasCodexCli: codexAvailable });
-  if (codexAvailable) {
-    console.log(`[startup] Codex CLI detected — ${codexModels.length} model(s) available`);
-  } else {
-    console.log('[startup] Codex CLI not found — provider registered for configuration');
-  }
-
   providerRegistry.registerProvider(codexClient, {
     ...codexBaseConfig,
-    enabled: codexAvailable,
-    models: codexModels,
-    defaultModel: codexBaseConfig.defaultModel ?? codexModels[0]?.id,
+    enabled: false,
+    models: normalizeCodexModels(codexBaseConfig.models),
+    defaultModel: codexBaseConfig.defaultModel ?? normalizeCodexModels(codexBaseConfig.models)[0]?.id,
   });
 
-  // Register the built-in Ollama CLI provider (always registered so the user
-  // can configure the endpoint in Settings even if Ollama isn't reachable yet)
+  // Ollama
   const savedOllamaConfig = appSettings.providers.find(p => p.id === OLLAMA_CLI_PROVIDER_ID);
   const ollamaCliRunner = new OllamaCliRunner();
+  ollamaRunner = ollamaCliRunner;
   const ollamaClient = new OllamaCodeClient(booksDir, db, savedOllamaConfig?.baseUrl, ollamaCliRunner);
   ollamaClient.setMaxContextTokens(savedOllamaConfig?.maxContextTokens);
   const ollamaBaseConfig = savedOllamaConfig
     ?? BUILT_IN_PROVIDER_CONFIGS.find(p => p.id === OLLAMA_CLI_PROVIDER_ID)!;
+  providerRegistry.registerProvider(ollamaClient, { ...ollamaBaseConfig, enabled: false, models: [], defaultModel: undefined });
 
-  const ollamaCliAvailable = await ollamaCliRunner.detect();
-  const ollamaAvailable = await ollamaClient.isAvailable();
-  let ollamaModels: ModelInfo[] = [];
-  await settings.update({ hasOllamaCli: ollamaCliAvailable });
-  if (ollamaAvailable) {
-    ollamaModels = await fetchOllamaModels(ollamaClient.getBaseUrl(), ollamaCliRunner);
-    // Budget context building against what each model can actually have on
-    // this machine (memory, user cap), not its full advertised window.
-    await Promise.allSettled(ollamaModels.map(async (model) => {
-      const window = await ollamaClient.getContextWindow(model.id, model.contextWindow);
-      if (window.tokens !== undefined) model.contextWindow = window.tokens;
-      console.log(`[startup] Ollama ${model.id}: context window ${window.tokens?.toLocaleString() ?? 'unknown'} (${window.detail})`);
-    }));
-    console.log(`[startup] Ollama detected at ${ollamaClient.getBaseUrl()} — ${ollamaModels.length} model(s) available`);
-  } else {
-    console.log(`[startup] Ollama not reachable at ${ollamaClient.getBaseUrl()} — provider registered for configuration`);
-  }
-
-  providerRegistry.registerProvider(ollamaClient, {
-    ...ollamaBaseConfig,
-    enabled: ollamaAvailable,
-    models: ollamaModels,
-    defaultModel: ollamaModels[0]?.id,
-  });
-
-  // Register the built-in llama-server provider (always registered so the user
-  // can configure the endpoint in Settings even if llama-server isn't running yet)
+  // llama-server
   const savedLlamaConfig = appSettings.providers.find(p => p.id === LLAMA_SERVER_PROVIDER_ID);
   const llamaClient = new LlamaServerClient(booksDir, db, savedLlamaConfig?.baseUrl);
   const llamaBaseConfig = savedLlamaConfig
     ?? BUILT_IN_PROVIDER_CONFIGS.find(p => p.id === LLAMA_SERVER_PROVIDER_ID)!;
+  providerRegistry.registerProvider(llamaClient, { ...llamaBaseConfig, enabled: false, models: [], defaultModel: undefined });
 
-  const llamaAvailable = await llamaClient.isAvailable();
-  let llamaModels: ModelInfo[] = [];
-  if (llamaAvailable) {
-    llamaModels = await fetchLlamaServerModels(llamaClient);
-    console.log(`[startup] llama-server detected at ${llamaClient.getBaseUrl()} — ${llamaModels.length} model(s) available`);
-  } else {
-    console.log(`[startup] llama-server not reachable at ${llamaClient.getBaseUrl()} — provider registered for configuration`);
-  }
-
-  providerRegistry.registerProvider(llamaClient, {
-    ...llamaBaseConfig,
-    enabled: llamaAvailable,
-    models: llamaModels,
-    defaultModel: llamaModels[0]?.id,
-  });
+  // What each built-in provider's check does — run only for active providers.
+  const providerProbes: Partial<Record<ProviderId, ProviderProbe>> = {
+    [CLAUDE_CLI_PROVIDER_ID]: async () => {
+      await addFableIfAvailable();
+      return { available: true };
+    },
+    [CODEX_CLI_PROVIDER_ID]: async () => {
+      codexClient.invalidateAvailabilityCache();
+      const available = await codexClient.isAvailable();
+      await settings.update({ hasCodexCli: available });
+      const models = available
+        ? await fetchCodexModels(codexBaseConfig.models)
+        : normalizeCodexModels(codexBaseConfig.models);
+      console.log(`[startup] Codex CLI ${available ? `detected — ${models.length} model(s)` : 'not found'}`);
+      return { available, models };
+    },
+    [OLLAMA_CLI_PROVIDER_ID]: async () => {
+      ollamaClient.invalidateAvailabilityCache();
+      const available = await ollamaClient.isAvailable();
+      if (!available) {
+        console.log(`[startup] Ollama not reachable at ${ollamaClient.getBaseUrl()}`);
+        return { available: false, models: [] };
+      }
+      const models = await fetchOllamaModels(ollamaClient.getBaseUrl(), ollamaCliRunner);
+      // Budget context building against what each model can actually have on
+      // this machine (memory, user cap), not its full advertised window.
+      await Promise.allSettled(models.map(async (model) => {
+        const window = await ollamaClient.getContextWindow(model.id, model.contextWindow);
+        if (window.tokens !== undefined) model.contextWindow = window.tokens;
+        console.log(`[startup] Ollama ${model.id}: context window ${window.tokens?.toLocaleString() ?? 'unknown'} (${window.detail})`);
+      }));
+      console.log(`[startup] Ollama detected at ${ollamaClient.getBaseUrl()} — ${models.length} model(s) available`);
+      return { available: true, models };
+    },
+    [LLAMA_SERVER_PROVIDER_ID]: async () => {
+      llamaClient.invalidateAvailabilityCache();
+      const available = await llamaClient.isAvailable();
+      const models = available ? await fetchLlamaServerModels(llamaClient) : [];
+      console.log(`[startup] llama-server ${available ? `detected at ${llamaClient.getBaseUrl()} — ${models.length} model(s)` : `not reachable at ${llamaClient.getBaseUrl()}`}`);
+      return { available, models };
+    },
+  };
 
   // Initialize user-configured providers from settings
   for (const config of appSettings.providers) {
@@ -658,6 +650,21 @@ async function initializeApp(): Promise<void> {
       providerRegistry.registerProvider(provider, config);
     }
   }
+
+  // Installed command-line tools (a version check only — nothing is started),
+  // so the Writing settings know which providers are set up.
+  await settings.detectClaudeCli();
+  await settings.detectCodexCli();
+  await settings.update({ hasOllamaCli: await ollamaCliRunner.detect() });
+
+  providerActivator = new ProviderActivator({
+    registry: providerRegistry,
+    settings,
+    probes: providerProbes,
+    // Switched off everywhere: stop the Ollama server if the app started it.
+    onDeactivated: { [OLLAMA_CLI_PROVIDER_ID]: () => ollamaCliRunner.stopServe() },
+  });
+  await providerActivator.startup();
 
   providerRegistry.setDefaultProvider(appSettings.activeProviderId);
   // Never rewrite the writer's model choice here: a local server that's still
@@ -851,7 +858,7 @@ async function initializeApp(): Promise<void> {
 
   // 8. Register IPC handlers (with hook to switch watcher on book change)
   registerIpcHandlers(
-    { settings, agents, db, fs, chat, chatLibrary, audit, pipeline, build, usage, revisionQueue, motifLedger, notifications, version, providerRegistry: providers, manuscriptImport, sourceGeneration, series, seriesImport, helper, findReplace, dashboard, statistics, query: queryService, updates: new GitHubReleaseChecker(app.getVersion(), UPDATE_REPOSITORY), fileOrganizer, chapterStructure, bookActivity: activity, unsavedText },
+    { settings, agents, db, fs, chat, chatLibrary, audit, pipeline, build, usage, revisionQueue, motifLedger, notifications, version, providerRegistry: providers, providerActivator: providerActivator!, manuscriptImport, sourceGeneration, series, seriesImport, helper, findReplace, dashboard, statistics, query: queryService, updates: new GitHubReleaseChecker(app.getVersion(), UPDATE_REPOSITORY), fileOrganizer, chapterStructure, bookActivity: activity, unsavedText },
     { userDataPath, booksDir },
     {
       onActiveBookChanged: (slug: string) => {
@@ -921,6 +928,9 @@ app.on('activate', () => {
 
 // Clean up database connection and file watchers on quit
 app.on('before-quit', () => {
+  // An Ollama server the app started would otherwise outlive it (and keep an
+  // AppImage's mount busy, so updaters think the app is still running).
+  ollamaRunner?.stopServe();
   if (bookWatcher) {
     bookWatcher.stop();
   }

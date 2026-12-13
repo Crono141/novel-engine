@@ -24,6 +24,7 @@ import type {
   IUsageService,
   IVersionService,
   IProviderRegistry,
+  IProviderActivator,
   IManuscriptImportService,
   ISeriesService,
   ISourceGenerationService,
@@ -97,6 +98,7 @@ export function registerIpcHandlers(services: {
   notifications: NotificationManager;
   version: IVersionService;
   providerRegistry: IProviderRegistry;
+  providerActivator: IProviderActivator;
   manuscriptImport: IManuscriptImportService;
   sourceGeneration: ISourceGenerationService;
   series: ISeriesService;
@@ -207,6 +209,10 @@ export function registerIpcHandlers(services: {
 
   handle('providers:checkStatus', (_, providerId: ProviderId) =>
     services.providerRegistry.checkProviderStatus(providerId)
+  );
+
+  handle('providers:setActive', (_, section: 'primary' | 'secondary', providerId: ProviderId, active: boolean) =>
+    services.providerActivator.setActive(section, providerId, active)
   );
 
   handle('providers:setDefault', async (_, providerId: ProviderId) => {

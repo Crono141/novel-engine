@@ -3,6 +3,7 @@ import { useSettingsStore } from '../../stores/settingsStore';
 import { useBookStore } from '../../stores/bookStore';
 import { useViewStore } from '../../stores/viewStore';
 import { useTourStore } from '../../stores/tourStore';
+import { ModelSelectionSection } from '../Settings/ModelSelectionSection';
 
 type Step = 'welcome' | 'claude-setup' | 'model-select' | 'author-profile' | 'ready';
 
@@ -160,67 +161,27 @@ function ClaudeSetupStep({ onNext }: { onNext: () => void }): React.ReactElement
   );
 }
 
-function ModelSelectStep({ onNext }: { onNext: (model: string) => void }): React.ReactElement {
-  const [models, setModels] = useState<ModelOption[]>([]);
-  const [selected, setSelected] = useState('');
-
-  useEffect(() => {
-    window.novelEngine.models.getAvailable()
-      .then((available) => {
-        setModels(available);
-        // Default to the first available model if none has been selected yet.
-        setSelected((prev) => prev || available[0]?.id || '');
-      })
-      .catch(console.error);
-  }, []);
+function ModelSelectStep({ onNext, onSetUpProviders }: {
+  onNext: (model: string) => void;
+  onSetUpProviders: () => void;
+}): React.ReactElement {
+  const model = useSettingsStore((state) => state.settings?.model ?? '');
 
   return (
     <div className="flex flex-col items-center">
       <h2 className="mb-2 text-2xl font-bold text-zinc-900 dark:text-zinc-100">Choose Your Model</h2>
       <p className="mb-6 text-sm text-zinc-500 dark:text-zinc-400">
-        Select the Claude model to use for your AI agents.
+        Switch on the provider you'll write with, then pick one of its models. You can change this later in Settings.
       </p>
 
-      <div className="mb-6 w-full space-y-3">
-        {models.map((model) => (
-          <button
-            key={model.id}
-            onClick={() => setSelected(model.id)}
-            className={`w-full rounded-lg border p-4 text-left transition-colors ${
-              selected === model.id
-                ? 'border-blue-500 bg-blue-500/10'
-                : 'border-zinc-300 dark:border-zinc-700 bg-zinc-200/50 dark:bg-zinc-800/50 hover:border-zinc-400 dark:hover:border-zinc-600'
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              <div
-                className={`h-4 w-4 rounded-full border-2 ${
-                  selected === model.id
-                    ? 'border-blue-500 bg-blue-500'
-                    : 'border-zinc-300 dark:border-zinc-600'
-                }`}
-              >
-                {selected === model.id && (
-                  <div className="flex h-full items-center justify-center">
-                    <div className="h-1.5 w-1.5 rounded-full bg-white" />
-                  </div>
-                )}
-              </div>
-              <span className="text-base font-semibold text-zinc-900 dark:text-zinc-100">{model.label}</span>
-              {models[0]?.id === model.id && (
-                <span className="rounded bg-blue-500/20 px-2 py-0.5 text-xs font-medium text-blue-600 dark:text-blue-400">
-                  Recommended
-                </span>
-              )}
-            </div>
-            <p className="mt-1 pl-6 text-sm text-zinc-500">{model.description}</p>
-          </button>
-        ))}
+      <div className="mb-6 w-full text-left">
+        <ModelSelectionSection primaryOnly onOpenProviders={onSetUpProviders} />
       </div>
 
       <button
-        onClick={() => onNext(selected)}
-        className="rounded-lg bg-blue-600 px-8 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-500"
+        onClick={() => onNext(model)}
+        disabled={!model}
+        className="rounded-lg bg-blue-600 px-8 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-500 disabled:opacity-50"
       >
         Next
       </button>
@@ -477,7 +438,7 @@ export function OnboardingWizard(): React.ReactElement {
               <ClaudeSetupStep onNext={() => goTo('model-select')} />
             )}
             {currentStep === 'model-select' && (
-              <ModelSelectStep onNext={handleModelSelect} />
+              <ModelSelectStep onNext={handleModelSelect} onSetUpProviders={() => goTo('claude-setup')} />
             )}
             {currentStep === 'author-profile' && (
               <AuthorProfileStep onNext={handleAuthorProfile} />

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { screen, fireEvent, waitFor } from '@testing-library/react';
-import type { ModelInfo, ProviderId } from '@domain/types';
+import type { AppSettings, ModelInfo, ProviderId } from '@domain/types';
 import { OnboardingWizard } from './OnboardingWizard';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useBookStore } from '../../stores/bookStore';
@@ -18,11 +18,20 @@ const MODELS: ModelInfo[] = [
 ];
 
 function renderWizard(bridge: BridgeOverrides = {}) {
+  // Settings remember what is saved, as the real app's do.
+  let current = makeAppSettings({ hasClaudeCli: true });
   return renderApp(<OnboardingWizard />, {
     bridge: {
       models: { getAvailable: vi.fn(async () => MODELS) },
+      providers: {
+        list: vi.fn(async () => [{
+          id: 'claude-cli' as ProviderId, type: 'claude-cli' as const, name: 'Claude CLI', enabled: true,
+          isBuiltIn: true, models: MODELS, capabilities: ['tool-use' as const],
+        }]),
+      },
       settings: {
-        load: vi.fn(async () => makeAppSettings({ hasClaudeCli: true })),
+        load: vi.fn(async () => current),
+        update: vi.fn(async (partial: Partial<AppSettings>) => { current = { ...current, ...partial }; }),
         detectClaudeCli: vi.fn(async () => true),
         ...bridge.settings,
       },
@@ -75,10 +84,11 @@ describe('OnboardingWizard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Check Providers' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Next' }));
 
-    // Model select — first model is recommended and pre-selected
+    // Model select — the provider's switch, then its models
     expect(await screen.findByText('Model A')).toBeInTheDocument();
-    expect(screen.getByText('Recommended')).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Claude CLI active for the primary model' })).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(screen.getByText('Model B'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     await waitFor(() => expect(bridge.settings.update).toHaveBeenCalledWith({ model: 'model-b' }));
 
@@ -121,7 +131,9 @@ describe('OnboardingWizard', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Get Started' }));
     fireEvent.click(screen.getByRole('button', { name: 'Skip for now' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Next' })); // model
+    // Model step: Next waits until a model is chosen (the saved one, here)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     fireEvent.click(await screen.findByRole('button', { name: "Skip — I'll set this up later" }));
     fireEvent.click(await screen.findByRole('button', { name: 'Launch Novel Engine' }));
 

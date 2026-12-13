@@ -3,7 +3,8 @@ import { renderMarkdown } from '../../util/renderMarkdown';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useBookStore } from '../../stores/bookStore';
 import { useModalChatStore } from '../../stores/modalChatStore';
-import type { ModelInfo, TourId, UsageSummary } from '@domain/types';
+import type { TourId, UsageSummary } from '@domain/types';
+import { ModelSelectionSection } from './ModelSelectionSection';
 import { ProviderSection } from './ProviderSection';
 import { useProviderStore } from '../../stores/providerStore';
 import { useTourStore } from '../../stores/tourStore';
@@ -110,186 +111,6 @@ function BuiltInCliStatusSection(): React.ReactElement {
           </div>
         ))}
       </div>
-    </section>
-  );
-}
-
-function ModelSelectionSection(): React.ReactElement {
-  const { settings, update } = useSettingsStore();
-  const { providers, load: loadProviders, setDefault } = useProviderStore();
-  const [models, setModels] = useState<ModelInfo[]>([]);
-
-  useEffect(() => {
-    window.novelEngine.models.getAvailable().then(setModels).catch(console.error);
-    loadProviders().catch(console.error);
-  }, [loadProviders]);
-
-  const primaryModelExists = Boolean(settings?.model && models.some((model) => model.id === settings.model));
-  // Highlight only the model the writer chose — never a stand-in.
-  const primarySelected = settings?.model ?? '';
-  const secondarySelected = settings?.secondaryModel || '';
-
-  // Primary: change model + potentially switch active provider
-  const handleSelectPrimary = useCallback(
-    async (model: ModelInfo) => {
-      await update({ model: model.id });
-      const currentProvider = settings?.activeProviderId;
-      if (model.providerId && model.providerId !== currentProvider) {
-        await setDefault(model.providerId);
-      }
-    },
-    [update, setDefault, settings?.activeProviderId],
-  );
-
-  // Secondary: only update secondaryModel — never changes the active provider
-  const handleSelectSecondary = useCallback(
-    async (model: ModelInfo) => {
-      await update({ secondaryModel: model.id });
-    },
-    [update],
-  );
-
-  // Group all models by provider (for primary picker)
-  const groupedModels: Record<string, ModelInfo[]> = {};
-  for (const model of models) {
-    const pid = model.providerId || 'unknown';
-    if (!groupedModels[pid]) groupedModels[pid] = [];
-    groupedModels[pid].push(model);
-  }
-
-  // Resolve provider display names
-  const providerNames: Record<string, string> = {};
-  for (const p of providers) {
-    providerNames[p.id] = p.name;
-  }
-
-  const primaryRecommendedId = models[0]?.id ?? '';
-  const secondaryRecommendedId = secondarySelected
-    || models.find((model) => model.id !== primarySelected)?.id
-    || models[0]?.id
-    || '';
-
-  // Reusable model radio button renderer
-  const renderModelButton = (
-    model: ModelInfo,
-    isSelected: boolean,
-    onClick: () => void,
-    showRecommended: boolean,
-  ) => (
-    <button
-      key={model.id}
-      onClick={onClick}
-      className={`w-full rounded-lg border p-3 text-left transition-colors ${
-        isSelected
-          ? 'border-blue-500 bg-blue-500/10'
-          : 'border-zinc-300 dark:border-zinc-700 bg-zinc-200/50 dark:bg-zinc-800/50 hover:border-zinc-400 dark:hover:border-zinc-600'
-      }`}
-    >
-      <div className="flex items-center gap-2">
-        <div
-          className={`h-4 w-4 rounded-full border-2 flex-shrink-0 ${
-            isSelected
-              ? 'border-blue-500 bg-blue-500'
-              : 'border-zinc-300 dark:border-zinc-600'
-          }`}
-        >
-          {isSelected && (
-            <div className="flex h-full items-center justify-center">
-              <div className="h-1.5 w-1.5 rounded-full bg-white" />
-            </div>
-          )}
-        </div>
-        <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{model.label}</span>
-        {showRecommended && (
-          <span className="rounded bg-blue-500/20 px-2 py-0.5 text-xs font-medium text-blue-600 dark:text-blue-400">
-            Recommended
-          </span>
-        )}
-        {model.supportsToolUse === false && (
-          <span className="rounded bg-amber-500/20 px-2 py-0.5 text-xs text-amber-600 dark:text-amber-400">
-            Text only
-          </span>
-        )}
-      </div>
-      <p className="mt-1 pl-6 text-xs text-zinc-500">{model.description}</p>
-    </button>
-  );
-
-  const renderGroupedModelButtons = (
-    selectedModelId: string,
-    onSelect: (model: ModelInfo) => void,
-    recommendedPredicate: (model: ModelInfo, index: number, providerId: string) => boolean,
-  ): React.ReactElement[] =>
-    Object.entries(groupedModels).map(([providerId, providerModels]) => (
-      <div key={providerId} className="space-y-2">
-        {Object.keys(groupedModels).length > 1 && (
-          <h5 className="text-xs font-medium uppercase tracking-wider text-zinc-400">
-            {providerNames[providerId] ?? providerId}
-          </h5>
-        )}
-        {providerModels.map((model, idx) =>
-          renderModelButton(
-            model,
-            selectedModelId === model.id,
-            () => onSelect(model),
-            recommendedPredicate(model, idx, providerId),
-          ),
-        )}
-      </div>
-    ));
-
-  return (
-    <section className="space-y-6">
-      <SectionHeading>Model Selection</SectionHeading>
-
-      {models.length === 0 && (
-        <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">
-          No models are available yet. Install or connect Claude CLI, Codex CLI, Ollama CLI, or llama-server. For Ollama, run `ollama pull model-name`, then re-check providers.
-        </p>
-      )}
-
-      {/* ── Primary Model ──────────────────────────────────── */}
-      <div className="space-y-3">
-        <div>
-          <h4 className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">Primary Model</h4>
-          <p className="mt-0.5 text-xs text-zinc-500">
-            Used for all agent sessions, chat, revision queue, and hot-take reads. Choosing a model also switches the active provider.
-          </p>
-        </div>
-        {!primaryModelExists && settings?.model && (
-          <HelpText>
-            Your chosen model, <strong>{settings.model}</strong>, isn't available right now (for example, its server isn't running or has
-            another model loaded). Nothing will be sent until it is — start it, or choose another model below.
-          </HelpText>
-        )}
-        <div className="space-y-4">
-          {renderGroupedModelButtons(
-            primarySelected,
-            handleSelectPrimary,
-            (model) => model.id === primaryRecommendedId,
-          )}
-        </div>
-      </div>
-
-      {/* ── Secondary Model ────────────────────────────────── */}
-      {models.length > 0 && (
-        <div className="space-y-3 border-t border-zinc-200 dark:border-zinc-800 pt-5">
-          <div>
-            <h4 className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">Secondary Model</h4>
-            <p className="mt-0.5 text-xs text-zinc-500">
-              Used for fast lightweight passes — chapter audits run on this model to save cost or use a local provider.
-              Choose any available model from an installed or reachable provider.
-            </p>
-          </div>
-          <div className="space-y-4">
-            {renderGroupedModelButtons(
-              secondarySelected,
-              handleSelectSecondary,
-              (model) => model.id === secondaryRecommendedId,
-            )}
-          </div>
-        </div>
-      )}
     </section>
   );
 }
@@ -886,7 +707,7 @@ export function SettingsView(): React.ReactElement {
 
           {activeTab === 'writing' && (
             <>
-              <ModelSelectionSection />
+              <ModelSelectionSection onOpenProviders={() => setActiveTab('providers')} />
               <SectionDivider />
               <ThinkingSection />
             </>

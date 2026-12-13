@@ -645,6 +645,15 @@ export interface IUsageService {
   getByConversation(conversationId: string): UsageRecord[];
 }
 
+/** Switches providers on and off per model section of the Writing settings (see ProviderActivator). */
+export interface IProviderActivator {
+  setActive(
+    section: 'primary' | 'secondary',
+    providerId: ProviderId,
+    active: boolean,
+  ): Promise<{ activation: { primary: ProviderId[]; secondary: ProviderId[] }; status: ProviderStatus | null }>;
+}
+
 export interface IChatService {
   sendMessage(params: {
     agentName: AgentName;
