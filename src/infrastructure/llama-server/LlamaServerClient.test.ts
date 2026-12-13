@@ -630,6 +630,27 @@ describe('end-of-reply edit check (verifyEdits)', () => {
     expect(events.at(-1)).toMatchObject({ type: 'done', filesTouched: { [CHAPTER]: 1 } });
   });
 
+  it('shows the same confirmation only once when the agent repeats it after another check', async () => {
+    stubFetch([text('Applying the edit now.'), editCall, text('All the changes are in the chapter now.'), text('All the changes are in the chapter now.')]);
+    await send({ verifyEdits: true });
+    const shown = events.filter((e) => e.type === 'textDelta').map((e) => (e as { text: string }).text).join('');
+    expect(shown.split('All the changes are in the chapter now.')).toHaveLength(2);
+  });
+
+  it('stops a model that keeps making the same failing call instead of letting it spin', async () => {
+    const stuck = () => {
+      const args = JSON.stringify({ file_path: CHAPTER, old_string: 'Text that is not there.', new_string: 'New.' });
+      return rawStreamResponse([sseBody([toolCallDelta(0, 'Edit', args), finishChunk()])]);
+    };
+    stubFetch(Array.from({ length: 10 }, () => stuck));
+    await send({ verifyEdits: true });
+    // Two real attempts, two refused, and the fifth ends the reply.
+    expect(fetchCalls.filter((c) => c.url.endsWith('/v1/chat/completions'))).toHaveLength(5);
+    const refused = (chatBody(3).messages as Json[]).at(-1);
+    expect(String(refused?.content)).toContain('Not run: this exact Edit call');
+    expect(events.at(-1)).toMatchObject({ type: 'done', isMaxTurns: false });
+  });
+
   it('adds no request when the reply is only discussion', async () => {
     stubFetch([text('Here are two ideas. Which do you prefer?')]);
     await send({ verifyEdits: true });
