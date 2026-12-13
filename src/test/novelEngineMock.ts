@@ -498,6 +498,7 @@ export function installNovelEngineMock(overrides: BridgeOverrides = {}): NovelEn
       update: vi.fn(async () => undefined),
       remove: vi.fn(async () => undefined),
       checkStatus: notStubbed('providers.checkStatus'),
+      setActive: vi.fn(async () => ({ activation: { primary: [], secondary: [] }, status: null })),
       setDefault: vi.fn(async () => undefined),
     },
     series: {

@@ -360,6 +360,8 @@ export type ProviderConfig = {
   defaultModel?: string;                 // preferred model ID from this provider
   /** Upper limit on context tokens (Ollama): caps context building and the size requested from the server. */
   maxContextTokens?: number;
+  /** The writer has set this provider up (llama-server: saved its address), so the Writing settings offer it. */
+  configured?: boolean;
   capabilities: ProviderCapability[];
 };
 
@@ -416,6 +418,12 @@ export type AppSettings = {
   // Multi-provider configuration
   providers: ProviderConfig[];           // all configured providers (persisted)
   activeProviderId: ProviderId;          // which provider is currently selected
+  /**
+   * Providers switched on in the Writing settings, per model section. Only
+   * these are contacted and listed. Absent in settings from before it
+   * existed — see resolveProviderActivation.
+   */
+  providerActivation?: { primary: ProviderId[]; secondary: ProviderId[] };
   // Guided tour completion tracking
   completedTours: TourId[];             // which tours the user has finished
   // Saved prompt library
