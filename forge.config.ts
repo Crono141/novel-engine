@@ -5,8 +5,40 @@ import { MakerZIP } from '@electron-forge/maker-zip';
 import { MakerAppImage } from '@reforged/maker-appimage';
 import { VitePlugin } from '@electron-forge/plugin-vite';
 import { AutoUnpackNativesPlugin } from '@electron-forge/plugin-auto-unpack-natives';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+
+/**
+ * The desktop entry inside the AppImage: what the maker would write, plus
+ * StartupWMClass. Electron's window class is the executable name
+ * ("novel-engine"); without this line a taskbar that can't match the window
+ * to the installed entry (AppImage managers rename it) shows a generic icon.
+ * The CI builds each architecture on its own machine, so process.arch is the
+ * target.
+ */
+function appImageDesktopFile(): string {
+  const version = (JSON.parse(readFileSync('package.json', 'utf-8')) as { version: string }).version;
+  const arch = ({ x64: 'x86_64', arm64: 'aarch64' } as Record<string, string>)[process.arch] ?? process.arch;
+  const entry = [
+    '[Desktop Entry]',
+    'Version=1.5',
+    'Type=Application',
+    'Name=Novel Engine',
+    'GenericName=AI Writing Tool',
+    'Exec=novel-engine %U',
+    'Icon=novel-engine',
+    'Categories=Office;TextEditor;',
+    'StartupWMClass=novel-engine',
+    'X-AppImage-Name=novel-engine',
+    `X-AppImage-Version=${version}`,
+    `X-AppImage-Arch=${arch}`,
+    '',
+  ].join('\n');
+  const file = path.join(mkdtempSync(path.join(os.tmpdir(), 'novel-engine-desktop-')), 'novel-engine.desktop');
+  writeFileSync(file, entry, 'utf-8');
+  return file;
+}
 
 /**
  * Packages the main-process bundle require()s at runtime. They are marked
@@ -89,6 +121,7 @@ const config: ForgeConfig = {
       './resources/export',   // Pandoc alignment filter + DOCX reference doc
       './agents',             // Agent .md definitions
       './docs',               // User guide for Helper agent
+      './assets/window-icon.png', // Linux window icon (taskbar), see createWindow
     ],
 
     // macOS signing (environment variables)
@@ -135,6 +168,8 @@ const config: ForgeConfig = {
         description: 'Multi-agent AI system for writing novels',
         categories: ['Office', 'TextEditor'],
         icon: './assets/icon.png',
+        // Only read when building the AppImage (Linux).
+        ...(process.platform === 'linux' ? { desktopFile: appImageDesktopFile() } : {}),
       },
     }),
   ],

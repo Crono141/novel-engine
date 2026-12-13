@@ -358,6 +358,13 @@ async function probeFableModel(): Promise<boolean> {
 
 // ── Window ─────────────────────────────────────────────────────────
 
+/** The 256 px window icon: bundled into resources/ (packaged) or in assets/ (dev). */
+function linuxWindowIcon(): string {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'window-icon.png')
+    : path.join(app.getAppPath(), 'assets', 'window-icon.png');
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1400,
@@ -367,6 +374,10 @@ function createWindow(): void {
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
     trafficLightPosition: { x: 16, y: 16 },
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#09090b' : '#ffffff',
+    // Linux: the window carries its own icon, so the taskbar shows it even
+    // when it can't match the window to an installed desktop entry (KDE under
+    // XWayland showed a generic X11 icon). Other platforms use the app bundle's.
+    ...(process.platform === 'linux' ? { icon: linuxWindowIcon() } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
