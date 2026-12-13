@@ -363,6 +363,7 @@ export class ProviderRegistry implements IProviderRegistry {
     workingDir?: string;
     sessionId?: string;
     conversationId?: string;
+    verifyEdits?: boolean;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void> {
     const resolved = await this.requireModel(params.model);

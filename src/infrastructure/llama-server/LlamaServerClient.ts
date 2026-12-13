@@ -6,6 +6,8 @@ import type { MessageRole, StreamEvent, ProviderCapability, ProviderId } from '@
 import { CHARS_PER_TOKEN, MAX_CALL_CONTEXT_TOKENS, LLAMA_SERVER_PROVIDER_ID } from '@domain/constants';
 import { StreamSessionTracker } from '../claude-cli/StreamSessionTracker';
 import { ToolExecutor } from '../ollama-cli/ToolExecutor';
+import { EditCheck } from '../ollama-cli/EditCheck';
+import { stripLeakedToolCallMarkers } from '@domain/fileChangeClaims';
 import { compactToolHistory } from '../ollama-cli/contextCompactor';
 import { OLLAMA_TOOLS, WRITE_TOOLS } from '../ollama-cli/tools';
 import type { OllamaToolCall } from '../ollama-cli/tools';
@@ -296,6 +298,8 @@ export class LlamaServerClient implements IModelProvider {
     workingDir?: string;
     sessionId?: string;
     conversationId?: string;
+    /** Check at the end that the edits the reply meant to make were saved (main chat turns). */
+    verifyEdits?: boolean;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void> {
     const { model, systemPrompt, messages, bookSlug } = params;
@@ -370,6 +374,7 @@ export class LlamaServerClient implements IModelProvider {
       ? path.join(this.booksDir, bookSlug)
       : (params.workingDir ?? this.booksDir);
     const toolExecutor = new ToolExecutor(bookDir, [this.booksDir]);
+    const editCheck = params.verifyEdits ? new EditCheck(() => toolExecutor.changes()) : null;
 
     const _totalChars = apiMessages.reduce((s, m) => {
       if (typeof m.content === 'string') return s + m.content.length;
@@ -458,6 +463,7 @@ export class LlamaServerClient implements IModelProvider {
 
         totalThinkingText += turnResult.thinkingText;
         totalText += turnResult.contentText;
+        editCheck?.noteText(turnResult.contentText);
         totalInputTokens += turnResult.inputTokens;
         totalOutputTokens += turnResult.outputTokens;
 
@@ -470,6 +476,16 @@ export class LlamaServerClient implements IModelProvider {
         );
 
         if (turnResult.toolCalls.length === 0) {
+          // Before finishing, make sure what the reply meant to change was saved.
+          const check = editCheck ? await editCheck.next() : null;
+          if (check) {
+            console.log(`[LlamaServerClient] Edit check after turn ${turn + 1}: sending the agent back to confirm its changes`);
+            wrappedOnEvent({ type: 'status', message: 'Checking the changes were saved…' });
+            wrappedOnEvent({ type: 'textDelta', text: '\n\n' });
+            apiMessages.push({ role: 'assistant', content: turnResult.contentText || '' });
+            apiMessages.push({ role: 'user', content: check });
+            continue;
+          }
           exitReason = 'natural';
           console.log(
             `[LlamaServerClient] No tool calls \u2014 agent loop complete after ${turn + 1} turn(s)`,
@@ -533,6 +549,7 @@ export class LlamaServerClient implements IModelProvider {
           }
 
           const result = await toolExecutor.execute(toolCall);
+          editCheck?.noteToolResult(toolName, result);
 
           if (result.isWrite && result.filePath) {
             tracker.touchFile(result.filePath);
@@ -792,7 +809,7 @@ export class LlamaServerClient implements IModelProvider {
         }
 
         contentText += frag.text;
-        wrappedOnEvent({ type: 'textDelta', text: frag.text });
+        wrappedOnEvent({ type: 'textDelta', text: stripLeakedToolCallMarkers(frag.text) });
       }
     };
 

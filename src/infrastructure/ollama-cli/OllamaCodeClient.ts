@@ -6,6 +6,8 @@ import type { MessageRole, StreamEvent, ProviderCapability, ProviderId } from '@
 import { CHARS_PER_TOKEN, MAX_CALL_CONTEXT_TOKENS, OLLAMA_CLI_PROVIDER_ID } from '@domain/constants';
 import { StreamSessionTracker } from '../claude-cli/StreamSessionTracker';
 import { ToolExecutor } from './ToolExecutor';
+import { EditCheck } from './EditCheck';
+import { stripLeakedToolCallMarkers } from '@domain/fileChangeClaims';
 import { compactToolHistory } from './contextCompactor';
 import { contextWindowFrom, kvBytesPerToken, memoryCeilingTokens, requestedContext } from './contextSizing';
 import { systemMemory, type MemoryReaders } from './systemMemory';
@@ -278,6 +280,8 @@ export class OllamaCodeClient implements IModelProvider {
     workingDir?: string;
     sessionId?: string;
     conversationId?: string;
+    /** Check at the end that the edits the reply meant to make were saved (main chat turns). */
+    verifyEdits?: boolean;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void> {
     const { model, systemPrompt, messages, bookSlug } = params;
@@ -367,6 +371,7 @@ export class OllamaCodeClient implements IModelProvider {
       ? path.join(this.booksDir, bookSlug)
       : (params.workingDir ?? this.booksDir);
     const toolExecutor = new ToolExecutor(bookDir, [this.booksDir]);
+    const editCheck = params.verifyEdits ? new EditCheck(() => toolExecutor.changes()) : null;
 
     const _totalChars = apiMessages.reduce((s, m) => s + m.content.length, 0);
     console.log(
@@ -469,6 +474,7 @@ export class OllamaCodeClient implements IModelProvider {
         // Accumulate text and token counts
         totalThinkingText += turnResult.thinkingText;
         totalText += turnResult.contentText;
+        editCheck?.noteText(turnResult.contentText);
         totalInputTokens += turnResult.inputTokens;
         totalOutputTokens += turnResult.outputTokens;
 
@@ -487,6 +493,16 @@ export class OllamaCodeClient implements IModelProvider {
         // produced (or nothing at all).
         if (turnResult.toolCalls.length === 0) {
           if (turnResult.contentText.length > 0) {
+            // Before finishing, make sure what the reply meant to change was saved.
+            const check = editCheck ? await editCheck.next() : null;
+            if (check) {
+              console.log(`[OllamaCodeClient] Edit check after turn ${turn + 1}: sending the agent back to confirm its changes`);
+              wrappedOnEvent({ type: 'status', message: 'Checking the changes were saved…' });
+              wrappedOnEvent({ type: 'textDelta', text: '\n\n' });
+              apiMessages.push({ role: 'assistant', content: turnResult.contentText });
+              apiMessages.push({ role: 'user', content: check });
+              continue;
+            }
             exitReason = 'natural';
             console.log(`[OllamaCodeClient] No tool calls — agent loop complete after ${turn + 1} turn(s)`);
             break;
@@ -568,6 +584,7 @@ export class OllamaCodeClient implements IModelProvider {
           }
 
           const result = await toolExecutor.execute(toolCall);
+          editCheck?.noteToolResult(toolName, result);
 
           // Track file touches for write operations
           if (result.isWrite && result.filePath) {
@@ -883,7 +900,7 @@ export class OllamaCodeClient implements IModelProvider {
           }
 
           contentText += content;
-          wrappedOnEvent({ type: 'textDelta', text: content });
+          wrappedOnEvent({ type: 'textDelta', text: stripLeakedToolCallMarkers(content) });
         }
 
         // ── Stream completion ────────────────────────────────

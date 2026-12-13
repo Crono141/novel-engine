@@ -1,7 +1,7 @@
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { pandocMarkdown } from '../editor/pandocMarkdown';
-import { latexSymbolsToUnicode } from './latexSymbols';
+import { latexSymbolsToUnicode } from '@domain/latexSymbols';
 
 // Shared options — matches the existing call sites (gfm + line breaks), plus
 // Pandoc's bracketed spans (underline) and fenced divs (alignment).
