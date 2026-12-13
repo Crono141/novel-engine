@@ -591,3 +591,75 @@ describe('availability + base URL', () => {
     expect(client.getBaseUrl()).toBe('http://bare-host:8081');
   });
 });
+
+describe('end-of-reply edit check (verifyEdits)', () => {
+  const CHAPTER = 'chapters/01-start/draft.md';
+
+  beforeEach(async () => {
+    await mkdir(path.join(booksDir, 'my-book', 'chapters/01-start'), { recursive: true });
+    const { writeFile } = await import('node:fs/promises');
+    await writeFile(path.join(booksDir, 'my-book', CHAPTER), '"Not yet," I said.\n', 'utf-8');
+  });
+
+  const text = (t: string) => () => rawStreamResponse([sseBody([contentDelta(t), finishChunk({ prompt: 10, completion: 5 })])]);
+  const editCall = () => {
+    const args = JSON.stringify({ file_path: CHAPTER, old_string: '"Not yet," I said.', new_string: '"Not yet," I whispered.' });
+    return rawStreamResponse([sseBody([toolCallDelta(0, 'Edit', args), finishChunk()])]);
+  };
+
+  it('sends the agent back when it says it applied an edit that never ran, and the edit lands', async () => {
+    stubFetch([
+      text('Applying now...<tool_call|>The section is now fully integrated.'),
+      editCall,
+      text('The missing edit is in now.'),
+      text('All the changes are in the chapter now.'),
+    ]);
+
+    await send({ verifyEdits: true });
+
+    expect(await readFile(path.join(booksDir, 'my-book', CHAPTER), 'utf-8')).toBe('"Not yet," I whispered.\n');
+    // The check went to the model as the latest message, not to the author.
+    const second = chatBody(1).messages as Json[];
+    expect(String(second.at(-1)?.content)).toContain('No book file has changed during this reply');
+    const fourth = chatBody(3).messages as Json[];
+    expect(String(fourth.at(-1)?.content)).toContain('+"Not yet," I whispered.');
+    // The leaked marker never reaches the author.
+    const shown = events.filter((e) => e.type === 'textDelta').map((e) => (e as { text: string }).text).join('');
+    expect(shown).not.toContain('<tool_call|>');
+    expect(shown).toContain('All the changes are in the chapter now.');
+    expect(events.at(-1)).toMatchObject({ type: 'done', filesTouched: { [CHAPTER]: 1 } });
+  });
+
+  it('shows the same confirmation only once when the agent repeats it after another check', async () => {
+    stubFetch([text('Applying the edit now.'), editCall, text('All the changes are in the chapter now.'), text('All the changes are in the chapter now.')]);
+    await send({ verifyEdits: true });
+    const shown = events.filter((e) => e.type === 'textDelta').map((e) => (e as { text: string }).text).join('');
+    expect(shown.split('All the changes are in the chapter now.')).toHaveLength(2);
+  });
+
+  it('stops a model that keeps making the same failing call instead of letting it spin', async () => {
+    const stuck = () => {
+      const args = JSON.stringify({ file_path: CHAPTER, old_string: 'Text that is not there.', new_string: 'New.' });
+      return rawStreamResponse([sseBody([toolCallDelta(0, 'Edit', args), finishChunk()])]);
+    };
+    stubFetch(Array.from({ length: 10 }, () => stuck));
+    await send({ verifyEdits: true });
+    // Two real attempts, two refused, and the fifth ends the reply.
+    expect(fetchCalls.filter((c) => c.url.endsWith('/v1/chat/completions'))).toHaveLength(5);
+    const refused = (chatBody(3).messages as Json[]).at(-1);
+    expect(String(refused?.content)).toContain('Not run: this exact Edit call');
+    expect(events.at(-1)).toMatchObject({ type: 'done', isMaxTurns: false });
+  });
+
+  it('adds no request when the reply is only discussion', async () => {
+    stubFetch([text('Here are two ideas. Which do you prefer?')]);
+    await send({ verifyEdits: true });
+    expect(fetchCalls.filter((c) => c.url.endsWith('/v1/chat/completions'))).toHaveLength(1);
+  });
+
+  it('is off unless asked for (pipeline steps, summaries, titles)', async () => {
+    stubFetch([text('Applying now...')]);
+    await send();
+    expect(fetchCalls.filter((c) => c.url.endsWith('/v1/chat/completions'))).toHaveLength(1);
+  });
+});

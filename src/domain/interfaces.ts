@@ -387,6 +387,12 @@ export interface IModelProvider {
     workingDir?: string;
     sessionId?: string;
     conversationId?: string;
+    /**
+     * Before finishing, check that the edits the reply meant to make were
+     * saved, and send the agent back to finish any that weren't (local-model
+     * providers; others ignore it). Set for the author's own chat turns.
+     */
+    verifyEdits?: boolean;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void>;
 
@@ -466,6 +472,8 @@ export interface IProviderRegistry {
     workingDir?: string;
     sessionId?: string;
     conversationId?: string;
+    /** See IModelProvider.sendMessage. */
+    verifyEdits?: boolean;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void>;
 

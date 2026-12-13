@@ -58,7 +58,7 @@ import type { GuardReport } from './ProtectedFileGuard';
 import { MultiCallOrchestrator } from './MultiCallOrchestrator';
 import { StreamManager } from './StreamManager';
 import { resolveThinkingBudget } from './thinkingBudget';
-import { claimsFileChange, NO_FILES_CHANGED_NOTE } from '@domain/fileChangeClaims';
+import { announcesFileChange, claimsFileChange, hasLeakedToolCall, NO_FILES_CHANGED_NOTE } from '@domain/fileChangeClaims';
 
 /**
  * ChatService — Central orchestrator for the send→stream→save message flow.
@@ -593,7 +593,9 @@ export class ChatService implements IChatService {
           if (
             !autoSavesReply &&
             Object.keys(doneEvent.filesTouched).length === 0 &&
-            claimsFileChange(stream.getResponseBuffer())
+            (claimsFileChange(stream.getResponseBuffer())
+              || announcesFileChange(stream.getResponseBuffer())
+              || hasLeakedToolCall(stream.getResponseBuffer()))
           ) {
             this.db.saveMessage({ conversationId, role: 'assistant', content: `> **Novel Engine:** ${NO_FILES_CHANGED_NOTE}`, thinking: '' });
             onEvent({ type: 'warning', message: NO_FILES_CHANGED_NOTE });
@@ -682,6 +684,8 @@ export class ChatService implements IChatService {
         bookSlug,
         sessionId,
         conversationId,
+        // The author's own turn: an edit the reply meant to make must not be lost.
+        verifyEdits: true,
         onEvent: providerOnEvent,
       });
 

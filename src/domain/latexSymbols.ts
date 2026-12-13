@@ -1,8 +1,10 @@
 /**
  * Some models (Gemma in particular) write symbols as inline LaTeX math —
  * `$\rightarrow$`, `$\times$`, `$\le$` — which the chat's Markdown renderer
- * shows literally. In a novel-writing chat these are symbols, not equations,
- * so known ones are turned into their Unicode characters.
+ * shows literally, and which end up in the prose when an agent writes them
+ * into a book file. In a novel these are symbols, not equations, so known
+ * ones are turned into their Unicode characters (in the chat view, and in
+ * what local models write to Markdown files).
  *
  * Conservative by design: a math span is converted only if everything in it
  * is a known command, spaces or simple characters (so `$5 and $10` and real

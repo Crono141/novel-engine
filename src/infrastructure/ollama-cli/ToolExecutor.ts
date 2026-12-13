@@ -6,6 +6,7 @@ import { BashEmulator } from './BashEmulator';
 import { WebSearcher } from './WebSearcher';
 import { BOOK_ARCHIVE_DIR, looseNameKey } from '@domain/bookPaths';
 import { closestPassage, findEditTarget, trimReplacementLikeOld } from './editMatch';
+import { latexSymbolsToUnicode } from '@domain/latexSymbols';
 
 /**
  * Result of executing a single tool call.
@@ -43,6 +44,27 @@ export class ToolExecutor {
      */
     private readonly additionalRoots: string[] = [],
   ) {}
+
+  /** A file this executor changed: its text before the first change (null if it did not exist). */
+  private readonly originals = new Map<string, { path: string; before: string | null }>();
+
+  /**
+   * Every file this executor wrote or edited, with its text before the first
+   * change and now (null when missing). One executor serves one reply, so this
+   * is what the reply changed — the basis of the end-of-reply edit check.
+   */
+  async changes(): Promise<{ path: string; before: string | null; after: string | null }[]> {
+    const out: { path: string; before: string | null; after: string | null }[] = [];
+    for (const [absPath, { path: filePath, before }] of this.originals) {
+      out.push({ path: filePath, before, after: await readIfExists(absPath) });
+    }
+    return out;
+  }
+
+  private async rememberOriginal(target: { absPath: string; path: string }): Promise<void> {
+    if (this.originals.has(target.absPath)) return;
+    this.originals.set(target.absPath, { path: target.path, before: await readIfExists(target.absPath) });
+  }
 
   private bashEmulator?: BashEmulator;
 
@@ -151,15 +173,20 @@ export class ToolExecutor {
       }
     }
 
+    // Gemma writes symbols as LaTeX (`$\rightarrow$`), which would land in the prose.
+    const latexNote = filePath.endsWith('.md') ? convertLatex(content) : null;
+    if (latexNote) content = latexNote.text;
+
     // Ensure parent directory exists
     await fs.mkdir(path.dirname(absPath), { recursive: true });
+    await this.rememberOriginal(target);
     await fs.writeFile(absPath, content, 'utf-8');
 
     return {
       toolName: 'Write',
       filePath,
       isWrite: true,
-      content: [target.note, warning ?? `Successfully wrote ${content.length} characters to ${filePath}`].filter(Boolean).join('\n'),
+      content: [target.note, warning ?? `Successfully wrote ${content.length} characters to ${filePath}`, latexNote?.note].filter(Boolean).join('\n'),
       isError: false,
     };
   }
@@ -168,7 +195,9 @@ export class ToolExecutor {
     const target = await this.resolveNearMiss(this.requireString(args, 'file_path', ['path', 'file']));
     const filePath = target.path;
     const oldString = this.requireString(args, 'old_string', ['oldString', 'search', 'find']);
-    const newString = this.requireString(args, 'new_string', ['newString', 'replace', 'replacement']);
+    let newString = this.requireString(args, 'new_string', ['newString', 'replace', 'replacement']);
+    const latexNote = filePath.endsWith('.md') ? convertLatex(newString) : null;
+    if (latexNote) newString = latexNote.text;
     const absPath = target.absPath;
 
     const existing = await fs.readFile(absPath, 'utf-8');
@@ -203,6 +232,7 @@ export class ToolExecutor {
 
     const replacement = match.kind === 'loose' ? trimReplacementLikeOld(oldString, newString) : newString;
     const updated = existing.slice(0, match.start) + replacement + existing.slice(match.end);
+    await this.rememberOriginal(target);
     await fs.writeFile(absPath, updated, 'utf-8');
 
     const looseNote = match.kind === 'loose'
@@ -212,7 +242,7 @@ export class ToolExecutor {
       toolName: 'Edit',
       filePath,
       isWrite: true,
-      content: [target.note, `Successfully edited ${filePath}`, looseNote].filter(Boolean).join('\n'),
+      content: [target.note, `Successfully edited ${filePath}`, looseNote, latexNote?.note].filter(Boolean).join('\n'),
       isError: false,
     };
   }
@@ -442,4 +472,22 @@ async function pathExists(p: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+async function readIfExists(absPath: string): Promise<string | null> {
+  try {
+    return await fs.readFile(absPath, 'utf-8');
+  } catch {
+    return null;
+  }
+}
+
+/** LaTeX symbols in text bound for a Markdown file → Unicode, with a note for the model. */
+function convertLatex(text: string): { text: string; note: string } | null {
+  const converted = latexSymbolsToUnicode(text);
+  if (converted === text) return null;
+  return {
+    text: converted,
+    note: 'Note: LaTeX math in the text (such as $\\rightarrow$) was converted to plain characters. Book files are prose — write symbols as plain text or words, never LaTeX.',
+  };
 }

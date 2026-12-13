@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { claimsFileChange } from './fileChangeClaims';
+import { announcesFileChange, claimsFileChange, hasLeakedToolCall, stripLeakedToolCallMarkers, suggestsFileChange } from './fileChangeClaims';
 
 describe('claimsFileChange', () => {
   it.each([
@@ -33,5 +33,34 @@ describe('claimsFileChange', () => {
   it('finds the claim at the end of a long reply with prose above it', () => {
     const reply = `The dream blurred again.\n\nI sat on the bench.\n\n***\n\n**The chapter is now complete.** I have added all three sections to \`chapters/03-saturation/draft.md\`.`;
     expect(claimsFileChange(reply)).toBe(true);
+  });
+});
+
+describe('announcesFileChange / hasLeakedToolCall / suggestsFileChange', () => {
+  it('hears "applying now", in the wordings a local model used', () => {
+    expect(announcesFileChange('Applying now...')).toBe(true);
+    expect(announcesFileChange('**Applying the "Experience" overhaul to Hana\'s story...**')).toBe(true);
+    expect(announcesFileChange("I'm making the changes to the chapter.")).toBe(true);
+    expect(announcesFileChange('I will now apply both edits.')).toBe(true);
+  });
+
+  it('does not take an offer or a question for an announcement', () => {
+    expect(announcesFileChange('If you approve, I will perform the Edit calls.')).toBe(false);
+    expect(announcesFileChange('Shall I apply these two edits now?')).toBe(false);
+    expect(announcesFileChange('Once you pick the word, I will edit both places.')).toBe(false);
+    expect(announcesFileChange('Here are three options for the stinger.')).toBe(false);
+  });
+
+  it('finds a tool call that was written as text and never ran, and strips its markers', () => {
+    expect(hasLeakedToolCall('Applying now...<tool_call|>The section is done.')).toBe(true);
+    expect(hasLeakedToolCall('<|tool_call>call:Edit{old_string:"a"}')).toBe(true);
+    expect(hasLeakedToolCall('She called him over.')).toBe(false);
+    expect(stripLeakedToolCallMarkers('Applying now...<tool_call|>The section is done.')).toBe('Applying now...The section is done.');
+  });
+
+  it('suggests a change even when the claim names no file', () => {
+    expect(suggestsFileChange('The "Hana" section is now fully integrated into Kaori\'s lived experience.')).toBe(true);
+    expect(suggestsFileChange('I have transformed the latter half of the library scene.')).toBe(true);
+    expect(suggestsFileChange('Here is what I would change, if you agree.')).toBe(false);
   });
 });

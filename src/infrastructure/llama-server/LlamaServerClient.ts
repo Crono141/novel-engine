@@ -6,6 +6,10 @@ import type { MessageRole, StreamEvent, ProviderCapability, ProviderId } from '@
 import { CHARS_PER_TOKEN, MAX_CALL_CONTEXT_TOKENS, LLAMA_SERVER_PROVIDER_ID } from '@domain/constants';
 import { StreamSessionTracker } from '../claude-cli/StreamSessionTracker';
 import { ToolExecutor } from '../ollama-cli/ToolExecutor';
+import type { ToolResult } from '../ollama-cli/ToolExecutor';
+import { EditCheck } from '../ollama-cli/EditCheck';
+import { stripLeakedToolCallMarkers } from '@domain/fileChangeClaims';
+import { RepeatGuard, repeatedCallMessage } from '../ollama-cli/repeatGuard';
 import { compactToolHistory } from '../ollama-cli/contextCompactor';
 import { OLLAMA_TOOLS, WRITE_TOOLS } from '../ollama-cli/tools';
 import type { OllamaToolCall } from '../ollama-cli/tools';
@@ -296,6 +300,8 @@ export class LlamaServerClient implements IModelProvider {
     workingDir?: string;
     sessionId?: string;
     conversationId?: string;
+    /** Check at the end that the edits the reply meant to make were saved (main chat turns). */
+    verifyEdits?: boolean;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void> {
     const { model, systemPrompt, messages, bookSlug } = params;
@@ -370,6 +376,12 @@ export class LlamaServerClient implements IModelProvider {
       ? path.join(this.booksDir, bookSlug)
       : (params.workingDir ?? this.booksDir);
     const toolExecutor = new ToolExecutor(bookDir, [this.booksDir]);
+    const editCheck = params.verifyEdits ? new EditCheck(() => toolExecutor.changes()) : null;
+    const repeatGuard = new RepeatGuard();
+    let stopForRepeats = false;
+    // Text written in answer to an edit check is held until that request ends,
+    // so the same confirmation is not shown to the author more than once.
+    let lastCheckText = '';
 
     const _totalChars = apiMessages.reduce((s, m) => {
       if (typeof m.content === 'string') return s + m.content.length;
@@ -445,6 +457,13 @@ export class LlamaServerClient implements IModelProvider {
 
         console.log(`[LlamaServerClient] Turn ${turn + 1}/${maxTurns} starting (est. ~${estimatedTokens.toLocaleString()} tokens)...`);
 
+        const heldText: string[] = [];
+        const requestOnEvent = editCheck?.checking
+          ? (event: StreamEvent): void => {
+              if (event.type === 'textDelta') heldText.push(event.text);
+              else wrappedOnEvent(event);
+            }
+          : wrappedOnEvent;
         const turnResult = await this.streamTurnWithRetry({
           model,
           apiMessages,
@@ -452,12 +471,18 @@ export class LlamaServerClient implements IModelProvider {
           thinkingBudget: params.thinkingBudget,
           controller,
           tracker,
-          wrappedOnEvent,
+          wrappedOnEvent: requestOnEvent,
           turn: turn + 1,
         });
 
         totalThinkingText += turnResult.thinkingText;
         totalText += turnResult.contentText;
+        editCheck?.noteText(turnResult.contentText);
+        const answer = heldText.join('').trim();
+        if (answer && answer !== lastCheckText) {
+          wrappedOnEvent({ type: 'textDelta', text: `\n\n${answer}` });
+          lastCheckText = answer;
+        }
         totalInputTokens += turnResult.inputTokens;
         totalOutputTokens += turnResult.outputTokens;
 
@@ -470,6 +495,15 @@ export class LlamaServerClient implements IModelProvider {
         );
 
         if (turnResult.toolCalls.length === 0) {
+          // Before finishing, make sure what the reply meant to change was saved.
+          const check = editCheck ? await editCheck.next() : null;
+          if (check) {
+            console.log(`[LlamaServerClient] Edit check after turn ${turn + 1}: sending the agent back to confirm its changes`);
+            wrappedOnEvent({ type: 'status', message: 'Checking the changes were saved…' });
+            apiMessages.push({ role: 'assistant', content: turnResult.contentText || '' });
+            apiMessages.push({ role: 'user', content: check });
+            continue;
+          }
           exitReason = 'natural';
           console.log(
             `[LlamaServerClient] No tool calls \u2014 agent loop complete after ${turn + 1} turn(s)`,
@@ -532,7 +566,13 @@ export class LlamaServerClient implements IModelProvider {
             wrappedOnEvent({ type: 'progressStage', stage: 'reading' });
           }
 
-          const result = await toolExecutor.execute(toolCall);
+          const verdict = repeatGuard.check(toolName, toolCall.function.arguments);
+          if (verdict === 'stop') stopForRepeats = true;
+          if (verdict !== 'run') console.warn(`[%s] Same ${toolName} call repeated — ${verdict === 'stop' ? 'ending the reply' : 'not run'}`, 'LlamaServerClient');
+          const result: ToolResult = verdict === 'run'
+            ? await toolExecutor.execute(toolCall)
+            : { toolName, filePath: eventFilePath, isWrite: false, content: repeatedCallMessage(toolName), isError: true };
+          editCheck?.noteToolResult(toolName, result);
 
           if (result.isWrite && result.filePath) {
             tracker.touchFile(result.filePath);
@@ -571,6 +611,12 @@ export class LlamaServerClient implements IModelProvider {
             tool_call_id: toolCallId,
             content: result.content,
           });
+        }
+
+        // The model kept making the same call: end the reply rather than let it spin.
+        if (stopForRepeats) {
+          exitReason = 'natural';
+          break;
         }
       }
 
@@ -792,7 +838,7 @@ export class LlamaServerClient implements IModelProvider {
         }
 
         contentText += frag.text;
-        wrappedOnEvent({ type: 'textDelta', text: frag.text });
+        wrappedOnEvent({ type: 'textDelta', text: stripLeakedToolCallMarkers(frag.text) });
       }
     };
 
