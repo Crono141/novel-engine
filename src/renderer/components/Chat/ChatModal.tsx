@@ -32,7 +32,7 @@ const PURPOSE_LABELS: Record<ConversationPurpose, { title: string; subtitle: str
   },
   'hot-take': {
     title: 'Hot Take',
-    subtitle: 'Ghostlight reads the full manuscript',
+    subtitle: 'Ghostlight reads the full manuscript, then talks it over with you',
     badge: 'Hot Take',
   },
   'adhoc-revision': {

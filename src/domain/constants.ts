@@ -429,6 +429,13 @@ export const STORY_PLANNING_PROTECTED_FILES: readonly string[] = [
 export const STORY_PLANNING_PROTECTED_DIRS: readonly string[] = ['chapters/'];
 
 /** Upper bound for the "book so far" digest, whatever the model's window. */
+/** Instructions for replies in a hot-take chat after the hot take: a discussion with Ghostlight. */
+export const HOT_TAKE_DISCUSSION_FILE = 'HOT-TAKE-DISCUSSION.md';
+
+/** What a hot-take discussion must leave as it is: it talks about the book, it doesn't change it. */
+export const HOT_TAKE_PROTECTED_FILES: readonly string[] = ['about.json', 'pipeline-state.json'];
+export const HOT_TAKE_PROTECTED_DIRS: readonly string[] = ['chapters/', 'source/'];
+
 export const STORY_PLANNING_DIGEST_MAX_TOKENS = 80_000;
 
 /** Never shrink the digest below this, even on a very small window. */

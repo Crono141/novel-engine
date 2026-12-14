@@ -170,14 +170,19 @@ export function hasGuardFindings(report: GuardReport): boolean {
 }
 
 /** Plain-language notice for the author about what the guard did. */
-export function describeGuardReport(report: GuardReport, agentName: string): string {
+export function describeGuardReport(
+  report: GuardReport,
+  agentName: string,
+  /** What kind of session it was, and where it must not add files. */
+  where: { session: string; area: string } = { session: 'a planning session', area: 'your written chapters' },
+): string {
   const parts: string[] = [];
   const list = (paths: string[]) => paths.map((p) => `\`${p}\``).join(', ');
   if (report.restored.length > 0) {
-    parts.push(`${agentName} changed ${list(report.restored)}, which a planning session must not touch. The earlier version has been put back.`);
+    parts.push(`${agentName} changed ${list(report.restored)}, which ${where.session} must not touch. The earlier version has been put back.`);
   }
   if (report.removed.length > 0) {
-    parts.push(`${agentName} created ${list(report.removed)} inside your written chapters. It has been removed.`);
+    parts.push(`${agentName} created ${list(report.removed)} inside ${where.area}. It has been removed.`);
   }
   if (report.failed.length > 0) {
     parts.push(`${agentName} changed ${list(report.failed)} and it could not be put back automatically. Use Version History to restore it.`);
