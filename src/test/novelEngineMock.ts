@@ -434,6 +434,7 @@ export function installNovelEngineMock(overrides: BridgeOverrides = {}): NovelEn
     },
     hotTake: {
       start: vi.fn(async () => ({ conversationId: '', callId: '' })),
+      review: vi.fn(async () => ({ callId: '' })),
     },
     adhocRevision: {
       start: vi.fn(async () => ({ conversationId: '', callId: '' })),

@@ -70,6 +70,7 @@ import type {
 import type { ChatMetaPatch } from '@domain/chatLibrary';
 import type { ChapterSection } from '@domain/chapterLayout';
 import type { NotificationManager } from '../notifications';
+import { HOT_TAKE_START_MESSAGE } from '@domain/hotTakeDiscussion';
 
 /**
  * Check whether a BrowserWindow's webContents is still alive and sendable.
@@ -947,7 +948,7 @@ export function registerIpcHandlers(services: {
     let hotTakeChangedFiles: string[] = [];
     services.chat.sendMessage({
       agentName: 'Ghostlight',
-      message: 'Read the full manuscript and give me your honest reaction.',
+      message: HOT_TAKE_START_MESSAGE,
       conversationId: conversation.id,
       bookSlug,
       callId,
@@ -967,6 +968,33 @@ export function registerIpcHandlers(services: {
     });
 
     return { conversationId: conversation.id, callId };
+  });
+
+  // Hot Take from the writer's chat with Verity: Ghostlight reads, then Verity
+  // reviews the hot take in that chat and holds for the author. Runs in the
+  // background; the renderer follows it in that chat by callId.
+  handle('hot-take:review', async (_, bookSlug: string, conversationId: string) => {
+    const callId = randomUUID();
+    const broadcast = (streamEvent: StreamEvent & { callId: string; conversationId: string; source?: StreamEventSource }) => {
+      for (const w of BrowserWindow.getAllWindows()) {
+        if (!isWebContentsAlive(w)) continue;
+        try {
+          w.webContents.send('chat:streamEvent', streamEvent);
+        } catch {
+          // Window may be closing
+        }
+      }
+    };
+    services.chat.reviewHotTake({
+      bookSlug,
+      conversationId,
+      callId,
+      onEvent: (streamEvent) => broadcast({ ...streamEvent, callId, conversationId, source: 'chat' }),
+    }).catch((err) => {
+      console.error('[hot-take] Review failed:', err);
+      broadcast({ type: 'error', message: err instanceof Error ? err.message : String(err), callId, conversationId, source: 'chat' });
+    });
+    return { callId };
   });
 
   // === Ad Hoc Revision ===

@@ -63,8 +63,11 @@ import { StreamManager } from './StreamManager';
 import { resolveThinkingBudget } from './thinkingBudget';
 import { announcesFileChange, claimsFileChange, hasLeakedToolCall, NO_FILES_CHANGED_NOTE } from '@domain/fileChangeClaims';
 import { modelForAgent } from '@domain/agentModels';
-import { hotTakeDiscussion } from '@domain/hotTakeDiscussion';
+import { HOT_TAKE_START_MESSAGE, deliveredHotTake, hotTakeDiscussion, hotTakeHandoff } from '@domain/hotTakeDiscussion';
 import { readerCoverNote } from '@domain/readerCover';
+
+/** What the writer's chat shows of a hot-take read running for it: progress, not Ghostlight's text. */
+const READ_PROGRESS_EVENTS = new Set<StreamEvent['type']>(['status', 'multiCallProgress', 'toolUse', 'toolDuration', 'progressStage', 'callStart', 'warning']);
 
 /**
  * ChatService — Central orchestrator for the send→stream→save message flow.
@@ -85,6 +88,10 @@ const STOP_FALLBACK_MS = 5_000;
 export class ChatService implements IChatService {
   /** Runs after each completed turn (the chat library names new chats). Set once at startup. */
   private afterTurn: ((conversationId: string, model: string) => Promise<void>) | null = null;
+  /** The writer's chat → the hot-take read running for it (see reviewHotTake). */
+  private readonly linkedReads = new Map<string, string>();
+  /** Writers' chats whose hot-take read was stopped (the review doesn't run). */
+  private readonly stoppedReviews = new Set<string>();
 
   setAfterTurn(fn: (conversationId: string, model: string) => Promise<void>): void {
     this.afterTurn = fn;
@@ -170,6 +177,8 @@ export class ChatService implements IChatService {
     callId?: string;
     /** A passage the writer had selected in the chapter beside the chat. */
     selection?: SelectedPassage;
+    /** Verity reviewing a hot take brought into the chat: talk only, no file changes. */
+    hotTakeReview?: boolean;
     onEvent: (event: StreamEvent) => void;
   }): Promise<{ changedFiles: string[] }> {
     const { agentName, message, conversationId, bookSlug, onEvent } = params;
@@ -417,8 +426,8 @@ export class ChatService implements IChatService {
         );
       }
 
-      if (hotTakeTalk) {
-        guardedSession = 'a hot-take discussion';
+      if (hotTakeTalk || params.hotTakeReview) {
+        guardedSession = hotTakeTalk ? 'a hot-take discussion' : 'a hot-take review';
         guardedArea = "your book's files";
         fileGuard = await ProtectedFileGuard.capture(this.fs, bookSlug, HOT_TAKE_PROTECTED_FILES, HOT_TAKE_PROTECTED_DIRS);
       }
@@ -711,8 +720,8 @@ export class ChatService implements IChatService {
         sessionId,
         conversationId,
         // The author's own turn: an edit the reply meant to make must not be lost.
-        // (A hot-take discussion makes no edits, so its suggestions aren't chased.)
-        verifyEdits: !hotTakeTalk,
+        // (Hot-take discussions and reviews make no edits, so their suggestions aren't chased.)
+        verifyEdits: !hotTakeTalk && !params.hotTakeReview,
         onEvent: providerOnEvent,
       });
 
@@ -850,7 +859,91 @@ export class ChatService implements IChatService {
    * cancelled — and the turn then ends as a stop (see StreamManager): what
    * arrived is saved once, marked "[Stopped by the writer]", and no error is shown.
    */
+  /**
+   * Hot Take from the writer's chat with Verity: Ghostlight reads the draft
+   * cold (in a hot-take conversation of its own, kept in the chat list), then
+   * the hot take is brought into this chat and Verity reviews it — which
+   * points it agrees with, which depend on the author's intent, an order for
+   * fixing — without changing anything, holding for the author's comments.
+   *
+   * Events of both steps go to `onEvent`; the read shows only its progress
+   * (status, steps, files read), and only the review's end ends the turn.
+   */
+  async reviewHotTake(params: {
+    bookSlug: string;
+    /** The writer's conversation with Verity. */
+    conversationId: string;
+    callId?: string;
+    onEvent: (event: StreamEvent) => void;
+  }): Promise<{ hotTakeConversationId: string }> {
+    const { bookSlug, conversationId, onEvent } = params;
+    const date = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    const read = this.db.createConversation({
+      id: nanoid(),
+      bookSlug,
+      agentName: 'Ghostlight',
+      pipelinePhase: null,
+      purpose: 'hot-take',
+      title: `Hot Take — ${date}`,
+    });
+
+    let readError: string | null = null;
+    const readProgress = (event: StreamEvent): void => {
+      if (event.type === 'error') readError = event.message;
+      // Ghostlight's own scratch notes aren't part of this chat: show its reads only.
+      if (event.type === 'toolUse' && event.tool.toolName !== 'Read') return;
+      if (READ_PROGRESS_EVENTS.has(event.type)) onEvent(event);
+    };
+    // Stopping the writer's chat stops the read too.
+    this.linkedReads.set(conversationId, read.id);
+    try {
+      onEvent({ type: 'status', message: 'Ghostlight is reading the draft for a hot take…' });
+      await this.sendMessage({
+        agentName: 'Ghostlight',
+        message: HOT_TAKE_START_MESSAGE,
+        conversationId: read.id,
+        bookSlug,
+        callId: params.callId,
+        onEvent: readProgress,
+      });
+    } finally {
+      this.linkedReads.delete(conversationId);
+    }
+
+    const finish = (event: StreamEvent): { hotTakeConversationId: string } => {
+      onEvent(event);
+      return { hotTakeConversationId: read.id };
+    };
+    if (this.stoppedReviews.delete(conversationId)) {
+      return finish({ type: 'done', inputTokens: 0, outputTokens: 0, thinkingTokens: 0, filesTouched: {} });
+    }
+    const hotTake = deliveredHotTake(this.db.getMessages(read.id));
+    if (!hotTake) {
+      return finish({
+        type: 'error',
+        message: `Ghostlight's read didn't finish${readError ? ` (${readError})` : ''}, so there's no hot take to review. Try again, or open the hot take from the chat list.`,
+      });
+    }
+
+    await this.sendMessage({
+      agentName: 'Verity',
+      message: hotTakeHandoff(hotTake),
+      conversationId,
+      bookSlug,
+      callId: params.callId,
+      hotTakeReview: true,
+      onEvent,
+    });
+    return { hotTakeConversationId: read.id };
+  }
+
   abortStream(conversationId: string): void {
+    const read = this.linkedReads.get(conversationId);
+    if (read) {
+      this.stoppedReviews.add(conversationId);
+      this.abortStream(read);
+      return;
+    }
     this.streamManager.markStopped(conversationId);
     this.providers.abortStream(conversationId);
     // A provider that just stops without reporting back: end the turn anyway.

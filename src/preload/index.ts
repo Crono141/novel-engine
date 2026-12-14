@@ -402,6 +402,9 @@ const api = {
   hotTake: {
     start: (bookSlug: string): Promise<{ conversationId: string; callId: string }> =>
       ipcRenderer.invoke('hot-take:start', bookSlug),
+    /** Hot Take from Verity's chat: Ghostlight reads, then Verity reviews it in that chat. */
+    review: (bookSlug: string, conversationId: string): Promise<{ callId: string }> =>
+      ipcRenderer.invoke('hot-take:review', bookSlug, conversationId),
   },
 
   // Ad Hoc Revision

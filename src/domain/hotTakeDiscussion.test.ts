@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HOT_TAKE_SYNTHESIS_OPENING, hotTakeDiscussion, isHotTakeStepPrompt } from './hotTakeDiscussion';
+import { HOT_TAKE_HANDOFF_OPENING, HOT_TAKE_SYNTHESIS_OPENING, deliveredHotTake, hotTakeDiscussion, hotTakeHandoff, isHotTakeStepPrompt } from './hotTakeDiscussion';
 
 const user = (content: string) => ({ role: 'user', content });
 const assistant = (content: string) => ({ role: 'assistant', content });
@@ -40,5 +40,21 @@ describe('hotTakeDiscussion', () => {
     expect(isHotTakeStepPrompt(START)).toBe(false);
     expect(isHotTakeStepPrompt(user('Read chapter 3 again — was the ending earned?'))).toBe(false);
     expect(isHotTakeStepPrompt(assistant(HOT_TAKE_SYNTHESIS_OPENING))).toBe(false);
+  });
+});
+
+describe('hot take hand-off to Verity', () => {
+  it('finds the delivered hot take', () => {
+    const messages = [START, BATCH_1, assistant('Notes.'), SYNTH, assistant('THE HOT TAKE'), user('a reply')];
+    expect(deliveredHotTake(messages)).toBe('THE HOT TAKE');
+    expect(deliveredHotTake([START, BATCH_1])).toBeNull();
+  });
+
+  it('quotes the hot take and asks for a review that holds for the author', () => {
+    const message = hotTakeHandoff('Gut reaction: it grabbed me.\n\nWhat is not working: chapter 3.');
+    expect(message.startsWith(HOT_TAKE_HANDOFF_OPENING)).toBe(true);
+    expect(message).toContain('> Gut reaction: it grabbed me.\n>\n> What is not working: chapter 3.');
+    expect(message).toContain("Don't change any files yet.");
+    expect(message.trimEnd().endsWith('Hold for author comments.')).toBe(true);
   });
 });

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AGENT_REGISTRY, STORY_PLANNING_QUICK_ACTIONS } from '@domain/constants';
+import { AGENT_REGISTRY, HOT_TAKE_REVIEW_ACTION, STORY_PLANNING_QUICK_ACTIONS } from '@domain/constants';
 import type { Conversation, CreativeAgentName, Message, PipelinePhase } from '@domain/types';
 import { openStoryPlanningSession } from '../../actions/agentActions';
 import { useBookStore } from '../../stores/bookStore';
@@ -257,6 +257,18 @@ export function ChatPane({ phase }: { phase: PipelinePhase | null }): React.Reac
           useChatStore.getState().attachToExternalStream(callId, conversationId);
         } catch (error) {
           console.error('Failed to start hot take:', error);
+        }
+        return;
+      }
+      // Verity's Hot Take: Ghostlight reads, then Verity reviews it right here.
+      if (content === HOT_TAKE_REVIEW_ACTION) {
+        const conversation = useChatStore.getState().activeConversation;
+        if (!activeSlug || !conversation) return;
+        try {
+          const { callId } = await runBookTurnUntilCallEnds(activeSlug, () => window.novelEngine.hotTake.review(activeSlug, conversation.id));
+          useChatStore.getState().attachToExternalStream(callId, conversation.id);
+        } catch (error) {
+          console.error('Failed to start hot take review:', error);
         }
         return;
       }
