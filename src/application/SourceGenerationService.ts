@@ -15,6 +15,7 @@ import type {
 } from '@domain/types';
 import { AGENT_REGISTRY } from '@domain/constants';
 import { ContextBuilder } from './ContextBuilder';
+import { modelForAgent } from '@domain/agentModels';
 
 type GenerationStep = {
   label: string;
@@ -130,7 +131,7 @@ export class SourceGenerationService implements ISourceGenerationService {
         const agentMeta = AGENT_REGISTRY[step.agentName];
 
         await this.providers.sendMessage({
-          model: appSettings.model,
+          model: modelForAgent(appSettings, step.agentName),
           systemPrompt: context.systemPrompt,
           messages: context.conversationMessages,
           maxTokens: appSettings.maxTokens,

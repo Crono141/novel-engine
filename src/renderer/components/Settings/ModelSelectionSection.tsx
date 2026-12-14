@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import type { ModelInfo, ProviderId } from '@domain/types';
+import type { CreativeAgentName, ModelInfo, ProviderId } from '@domain/types';
+import { AGENT_REGISTRY, CREATIVE_AGENT_NAMES } from '@domain/constants';
+import { withAgentModel } from '@domain/agentModels';
 import { isProviderSetUp, resolveProviderActivation, type ModelSection } from '@domain/providerActivation';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useProviderStore } from '../../stores/providerStore';
@@ -74,6 +76,9 @@ export function ModelSelectionSection({ onOpenProviders, primaryOnly = false }: 
   const handleSelectSecondary = async (model: ModelInfo): Promise<void> => {
     await update({ secondaryModel: model.id });
   };
+  const handleSelectAgentModel = async (agent: CreativeAgentName, modelId: string): Promise<void> => {
+    await update({ agentModels: withAgentModel(settings.agentModels, agent, modelId) });
+  };
 
   const handleToggle = async (section: ModelSection, providerId: ProviderId, active: boolean): Promise<void> => {
     setBusy(`${section}:${providerId}`);
@@ -113,10 +118,20 @@ export function ModelSelectionSection({ onOpenProviders, primaryOnly = false }: 
     </button>
   );
 
-  const renderSection = (section: ModelSection, selectedId: string, onSelect: (model: ModelInfo) => void) => {
+  // The models chosen for individual agents (agents left on the primary aren't listed).
+  const agentChoices = CREATIVE_AGENT_NAMES.map((agent) => settings.agentModels?.[agent]).filter((id): id is string => Boolean(id));
+
+  /**
+   * One section's providers, each with its Active switch. The primary and
+   * secondary sections list an active provider's models to choose from; the
+   * agent section only switches providers on (each agent picks from a list below).
+   */
+  const renderSection = (section: ModelSection, selectedIds: string[], onSelect?: (model: ModelInfo) => void) => {
     const active = activation[section];
-    // The provider whose model is chosen can't be switched off until another model is picked.
-    const holder = setUp.find((c) => active.includes(c.id) && c.models.some((m) => m.id === selectedId))?.id;
+    // A provider whose model is chosen can't be switched off until another model is picked.
+    const holders = new Set(
+      setUp.filter((c) => active.includes(c.id) && c.models.some((m) => selectedIds.includes(m.id))).map((c) => c.id),
+    );
     return (
       <div className="space-y-3">
         {setUp.map((config) => {
@@ -131,15 +146,25 @@ export function ModelSelectionSection({ onOpenProviders, primaryOnly = false }: 
                   <span className="text-xs text-zinc-500">{checking ? 'Checking…' : 'Active'}</span>
                   <Switch
                     checked={isActive}
-                    disabled={busy !== null || (isActive && holder === config.id)}
-                    label={`${config.name} active for the ${section} model`}
-                    title={isActive && holder === config.id ? 'Your chosen model is from this provider — pick another model first' : undefined}
+                    disabled={busy !== null || (isActive && holders.has(config.id))}
+                    label={section === 'agents' ? `${config.name} active for agent models` : `${config.name} active for the ${section} model`}
+                    title={isActive && holders.has(config.id)
+                      ? section === 'agents'
+                        ? 'An agent uses a model from this provider — set it back to the primary model first'
+                        : 'Your chosen model is from this provider — pick another model first'
+                      : undefined}
                     onChange={(next) => void handleToggle(section, config.id, next)}
                   />
                 </div>
               </div>
               {isActive && !checking && (reachable
-                ? config.models.map((model) => renderModelButton(model, selectedId === model.id, () => void onSelect(model)))
+                ? onSelect
+                  ? config.models.map((model) => renderModelButton(model, selectedIds.includes(model.id), () => void onSelect(model)))
+                  : (
+                    <p className="text-xs text-zinc-500">
+                      {config.models.length === 1 ? '1 model' : `${config.models.length} models`}: {config.models.map((m) => m.label).join(', ')}
+                    </p>
+                  )
                 : (
                   <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">
                     {config.name} isn't answering{config.baseUrl ? ` at ${config.baseUrl}` : ''}, so its models can't be listed.
@@ -152,6 +177,34 @@ export function ModelSelectionSection({ onOpenProviders, primaryOnly = false }: 
             </div>
           );
         })}
+      </div>
+    );
+  };
+
+  const agentProviders = setUp.filter((c) => activation.agents.includes(c.id) && c.enabled && c.models.length > 0);
+  const renderAgentRow = (agent: CreativeAgentName) => {
+    const chosen = settings.agentModels?.[agent] ?? '';
+    const offered = agentProviders.some((c) => c.models.some((m) => m.id === chosen));
+    return (
+      <div key={agent} className="flex items-center gap-3">
+        <label htmlFor={`agent-model-${agent}`} className="w-56 flex-shrink-0 text-sm text-zinc-800 dark:text-zinc-200">
+          <span className="font-semibold" style={{ color: AGENT_REGISTRY[agent].color }}>{agent}</span>
+          <span className="ml-1.5 text-xs text-zinc-500">{AGENT_REGISTRY[agent].role}</span>
+        </label>
+        <select
+          id={`agent-model-${agent}`}
+          value={chosen}
+          onChange={(e) => void handleSelectAgentModel(agent, e.target.value)}
+          className="min-w-0 flex-1 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+        >
+          <option value="">Primary model{settings.model ? ` (${settings.model})` : ''}</option>
+          {chosen && !offered && <option value={chosen}>{chosen} (not available right now)</option>}
+          {agentProviders.map((config) => (
+            <optgroup key={config.id} label={config.name}>
+              {config.models.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
+            </optgroup>
+          ))}
+        </select>
       </div>
     );
   };
@@ -173,7 +226,8 @@ export function ModelSelectionSection({ onOpenProviders, primaryOnly = false }: 
         <div>
           <h4 className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">Primary Model</h4>
           <p className="mt-0.5 text-xs text-zinc-500">
-            Used for all agent sessions, chat, revision queue, and hot-take reads. Switch on a provider to see its models.
+            Used for all agent sessions, chat, revision queue, and hot-take reads, except agents given their own model below.
+            Switch on a provider to see its models.
           </p>
         </div>
         {!primaryAvailable && settings.model && setUp.length > 0 && (
@@ -182,7 +236,7 @@ export function ModelSelectionSection({ onOpenProviders, primaryOnly = false }: 
             another model loaded). Nothing will be sent until it is — start it, or choose another model below.
           </HelpText>
         )}
-        {renderSection('primary', settings.model, handleSelectPrimary)}
+        {renderSection('primary', [settings.model], handleSelectPrimary)}
       </div>
 
       {setUp.length > 0 && !primaryOnly && (
@@ -193,7 +247,23 @@ export function ModelSelectionSection({ onOpenProviders, primaryOnly = false }: 
               Used for fast lightweight passes — chapter audits run on this model to save cost or use a local provider.
             </p>
           </div>
-          {renderSection('secondary', settings.secondaryModel, handleSelectSecondary)}
+          {renderSection('secondary', [settings.secondaryModel], handleSelectSecondary)}
+        </div>
+      )}
+
+      {setUp.length > 0 && !primaryOnly && (
+        <div className="space-y-3 border-t border-zinc-200 pt-5 dark:border-zinc-800">
+          <div>
+            <h4 className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">Agent Models</h4>
+            <p className="mt-0.5 text-xs text-zinc-500">
+              Give an agent its own model instead of the primary — for example, a different model for Ghostlight&apos;s first reads.
+              Switch on a provider here to choose from its models.
+            </p>
+          </div>
+          {renderSection('agents', agentChoices)}
+          <div className="space-y-2 pt-1">
+            {CREATIVE_AGENT_NAMES.map((agent) => renderAgentRow(agent))}
+          </div>
         </div>
       )}
     </section>

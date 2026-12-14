@@ -211,7 +211,7 @@ export function registerIpcHandlers(services: {
     services.providerRegistry.checkProviderStatus(providerId)
   );
 
-  handle('providers:setActive', (_, section: 'primary' | 'secondary', providerId: ProviderId, active: boolean) =>
+  handle('providers:setActive', (_, section: 'primary' | 'secondary' | 'agents', providerId: ProviderId, active: boolean) =>
     services.providerActivator.setActive(section, providerId, active)
   );
 

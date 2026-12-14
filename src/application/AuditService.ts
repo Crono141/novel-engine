@@ -18,6 +18,7 @@ import {
   MULTI_CALL_TARGET_WORDS_PER_BATCH,
 } from '@domain/constants';
 import { resolveThinkingBudget } from './thinkingBudget';
+import { modelForAgent } from '@domain/agentModels';
 
 /**
  * AuditService — Owns the chapter audit/fix subsystem.
@@ -51,7 +52,7 @@ export class AuditService implements IAuditService {
       return { model: appSettings.secondaryModel, maxTokens: VERITY_AUDIT_MAX_TOKENS };
     }
 
-    const resolved = await this.providers.requireModel(appSettings.model);
+    const resolved = await this.providers.requireModel(modelForAgent(appSettings, 'Verity'));
     return { model: resolved.model, maxTokens: appSettings.maxTokens };
   }
 
@@ -220,7 +221,7 @@ export class AuditService implements IAuditService {
     const appSettings = await this.settings.load();
     const thinkingBudget = resolveThinkingBudget(appSettings, AGENT_REGISTRY.Verity.thinkingBudget);
 
-    const fixResolved = await this.providers.requireModel(appSettings.model);
+    const fixResolved = await this.providers.requireModel(modelForAgent(appSettings, 'Verity'));
     const fixModel = fixResolved.model;
 
     // Build the fix prompt with audit findings (loaded from agent file)
@@ -325,7 +326,9 @@ export class AuditService implements IAuditService {
     onEvent: (event: StreamEvent) => void;
     sessionId: string;
   }): Promise<void> {
-    const { appSettings } = params;
+    // Lumen runs the motif audit, on its own model if the writer chose one.
+    const appSettings = { ...params.appSettings, model: modelForAgent(await this.settings.load(), 'Lumen') };
+    params = { ...params, appSettings };
 
     const activeProvider = this.providers.getProviderForModel(appSettings.model)
       ?? this.providers.getDefaultProvider();

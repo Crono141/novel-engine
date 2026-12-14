@@ -16,7 +16,7 @@ describe('resolveProviderActivation', () => {
       secondaryModel: 'gemma-31b',
       providers: [config('claude-cli', { isBuiltIn: true }), llama(['gemma-12b', 'gemma-31b'])],
     });
-    expect(activation).toEqual({ primary: ['llama-server'], secondary: ['llama-server'] });
+    expect(activation).toEqual({ primary: ['llama-server'], secondary: ['llama-server'], agents: [] });
   });
 
   it('puts a Claude secondary model on the Claude CLI', () => {
@@ -27,22 +27,29 @@ describe('resolveProviderActivation', () => {
   it('keeps a saved activation', () => {
     const saved = { primary: [id('a'), id('a')], secondary: [id('b')] };
     expect(resolveProviderActivation({ activeProviderId: id('a'), secondaryModel: '', providers: [], providerActivation: saved }))
-      .toEqual({ primary: ['a'], secondary: ['b'] });
+      .toEqual({ primary: ['a'], secondary: ['b'], agents: [] });
+  });
+
+  it('keeps the providers switched on for agent models', () => {
+    const saved = { primary: [id('a')], secondary: [id('a')], agents: [id('c'), id('c')] };
+    const activation = resolveProviderActivation({ activeProviderId: id('a'), secondaryModel: '', providers: [], providerActivation: saved });
+    expect(activation.agents).toEqual(['c']);
+    expect(activeProviderIds(activation)).toEqual(['a', 'c']);
   });
 });
 
 describe('withProviderActive / activeProviderIds', () => {
   it('switches one provider in one section and lists every active provider once', () => {
-    const start = { primary: [id('a')], secondary: [id('a')] };
+    const start = { primary: [id('a')], secondary: [id('a')], agents: [] };
     const next = withProviderActive(start, 'secondary', id('b'), true);
-    expect(next).toEqual({ primary: ['a'], secondary: ['a', 'b'] });
+    expect(next).toEqual({ primary: ['a'], secondary: ['a', 'b'], agents: [] });
     expect(activeProviderIds(next)).toEqual(['a', 'b']);
     expect(withProviderActive(next, 'secondary', id('a'), false).secondary).toEqual(['b']);
   });
 });
 
 describe('isProviderSetUp', () => {
-  const none = { primary: [], secondary: [] };
+  const none = { primary: [], secondary: [], agents: [] };
   const flags = { hasClaudeCli: true, hasCodexCli: false, hasOllamaCli: false };
 
   it('offers installed CLIs, a llama-server with an address, and custom providers that are switched on', () => {
@@ -57,6 +64,6 @@ describe('isProviderSetUp', () => {
   });
 
   it('always offers an active provider, so it can be switched off', () => {
-    expect(isProviderSetUp(config('codex-cli', { isBuiltIn: true }), flags, { primary: [], secondary: [id('codex-cli')] })).toBe(true);
+    expect(isProviderSetUp(config('codex-cli', { isBuiltIn: true }), flags, { primary: [], secondary: [id('codex-cli')], agents: [] })).toBe(true);
   });
 });

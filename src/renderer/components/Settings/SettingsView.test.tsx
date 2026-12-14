@@ -136,6 +136,45 @@ describe('SettingsView', () => {
     expect(bridge.providers.setDefault).not.toHaveBeenCalled();
   });
 
+  it('agents use the primary model until given their own, chosen from providers switched on for agents', async () => {
+    const { bridge } = renderSettings({
+      stores: [[useSettingsStore, {
+        settings: makeAppSettings({
+          activeProviderId: 'prov-a' as ProviderId,
+          model: 'prov-a-model',
+          providerActivation: { primary: ['prov-a' as ProviderId], secondary: ['prov-a' as ProviderId], agents: ['prov-b' as ProviderId] },
+        }),
+      }]],
+    });
+    const ghostlight = await screen.findByRole('combobox', { name: /^Ghostlight/ });
+    expect(ghostlight).toHaveValue('');
+    expect(screen.getByRole('switch', { name: 'PROV-B active for agent models' })).toHaveAttribute('aria-checked', 'true');
+    // Only providers switched on for agents are offered.
+    expect(screen.getAllByRole('option', { name: 'PROV-B-MODEL' }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('option', { name: 'PROV-A-MODEL' })).not.toBeInTheDocument();
+
+    fireEvent.change(ghostlight, { target: { value: 'prov-b-model' } });
+    await waitFor(() => expect(bridge.settings.update).toHaveBeenCalledWith({ agentModels: { Ghostlight: 'prov-b-model' } }));
+    expect(bridge.providers.setDefault).not.toHaveBeenCalled();
+  });
+
+  it("a provider an agent's model comes from can't be switched off for agents; an unavailable choice still shows", async () => {
+    renderSettings({
+      stores: [[useSettingsStore, {
+        settings: makeAppSettings({
+          activeProviderId: 'prov-a' as ProviderId,
+          model: 'prov-a-model',
+          agentModels: { Ghostlight: 'prov-b-model', Lumen: 'gone-model' },
+          providerActivation: { primary: ['prov-a' as ProviderId], secondary: ['prov-a' as ProviderId], agents: ['prov-b' as ProviderId] },
+        }),
+      }]],
+    });
+    expect(await screen.findByRole('switch', { name: 'PROV-B active for agent models' })).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: /^Ghostlight/ })).toHaveValue('prov-b-model');
+    expect(screen.getByRole('combobox', { name: /^Lumen/ })).toHaveValue('gone-model');
+    expect(screen.getByRole('option', { name: 'gone-model (not available right now)' })).toBeInTheDocument();
+  });
+
   it('toggles extended thinking and the thinking budget', async () => {
     const { bridge } = renderSettings();
 

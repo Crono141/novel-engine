@@ -29,6 +29,7 @@ import { coverLines } from '@domain/readerCover';
 import { ContextBuilder } from './ContextBuilder';
 import { StreamManager } from './StreamManager';
 import { resolveThinkingBudget } from './thinkingBudget';
+import { modelForAgent } from '@domain/agentModels';
 
 /**
  * MultiCallOrchestrator — Breaks heavy pipeline agent work into
@@ -104,7 +105,9 @@ export class MultiCallOrchestrator {
     }
 
     // Load settings and agent metadata
-    const appSettings = await this.settings.load();
+    // The agent's own model, if the writer chose one for it.
+    const savedSettings = await this.settings.load();
+    const appSettings = { ...savedSettings, model: modelForAgent(savedSettings, agentName) };
     const agent = await this.agents.load(agentName);
     const manifest = await this.fs.getProjectManifest(bookSlug);
     const seriesBiblePath = await this.series.getSeriesBiblePath(bookSlug);

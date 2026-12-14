@@ -15,30 +15,35 @@ const DEFAULT_LLAMA_SERVER_URL = 'http://127.0.0.1:8080';
  * switched on) and only their models are listed; the others stay untouched —
  * so, for example, Ollama is never started unless the writer chose it.
  */
-export type ModelSection = 'primary' | 'secondary';
+export type ModelSection = 'primary' | 'secondary' | 'agents';
 export type ProviderActivation = Record<ModelSection, ProviderId[]>;
 
 /**
  * The saved activation, or — for settings written before it existed — the
  * providers behind the current choices: the primary's active provider, and
- * whichever provider lists the secondary model (the primary's if none does).
+ * whichever provider lists the secondary model (the primary's if none does);
+ * none for agent models.
  */
 export function resolveProviderActivation(
   settings: Pick<AppSettings, 'providerActivation' | 'activeProviderId' | 'secondaryModel' | 'providers'>,
 ): ProviderActivation {
   const saved = settings.providerActivation;
   if (saved && Array.isArray(saved.primary) && Array.isArray(saved.secondary)) {
-    return { primary: unique(saved.primary), secondary: unique(saved.secondary) };
+    return {
+      primary: unique(saved.primary),
+      secondary: unique(saved.secondary),
+      agents: unique(Array.isArray(saved.agents) ? saved.agents : []),
+    };
   }
   const primary = settings.activeProviderId || CLAUDE_CLI_PROVIDER_ID;
   const secondary = providerListing(settings.secondaryModel, settings.providers)
     ?? (isClaudeCliModel(settings.secondaryModel, settings.providers) ? CLAUDE_CLI_PROVIDER_ID : primary);
-  return { primary: [primary], secondary: [secondary] };
+  return { primary: [primary], secondary: [secondary], agents: [] };
 }
 
 /** Every provider active in any section — the ones the app may contact. */
 export function activeProviderIds(activation: ProviderActivation): ProviderId[] {
-  return unique([...activation.primary, ...activation.secondary]);
+  return unique([...activation.primary, ...activation.secondary, ...activation.agents]);
 }
 
 /** The activation with one provider switched on or off in one section. */

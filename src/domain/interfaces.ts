@@ -648,7 +648,7 @@ export interface IUsageService {
 /** Switches providers on and off per model section of the Writing settings (see ProviderActivator). */
 export interface IProviderActivator {
   setActive(
-    section: 'primary' | 'secondary',
+    section: 'primary' | 'secondary' | 'agents',
     providerId: ProviderId,
     active: boolean,
   ): Promise<{ activation: { primary: ProviderId[]; secondary: ProviderId[] }; status: ProviderStatus | null }>;
