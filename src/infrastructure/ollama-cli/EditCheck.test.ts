@@ -21,9 +21,7 @@ let check: EditCheck;
 
 async function edit(oldString: string, newString: string) {
   const call = { function: { name: 'Edit', arguments: { file_path: CHAPTER, old_string: oldString, new_string: newString } } };
-  const result = await executor.execute(call);
-  check.noteToolResult('Edit', result);
-  return result;
+  return executor.execute(call);
 }
 
 beforeEach(async () => {
@@ -31,7 +29,7 @@ beforeEach(async () => {
   await fs.mkdir(path.join(dir, 'chapters/01-start'), { recursive: true });
   await fs.writeFile(path.join(dir, CHAPTER), ORIGINAL, 'utf-8');
   executor = new ToolExecutor(dir);
-  check = new EditCheck(() => executor.changes());
+  check = new EditCheck(() => executor.record());
 });
 
 afterEach(async () => {
@@ -39,77 +37,63 @@ afterEach(async () => {
 });
 
 describe('EditCheck', () => {
-  it('stays out of a reply that neither edits nor says it changed anything', async () => {
-    check.noteText('Here are three ideas for the scene. Which do you like? If you approve, I will apply them.');
+  it('stays out of a reply whose edits all landed, or that made none', async () => {
+    check.noteText('Here is what I would change in the train scene. Applying the overhaul now…');
+    expect(await check.next()).toBeNull(); // words alone are never a job list
+
+    await edit('"Not yet," I said.', '"Not yet," I whispered.');
+    check.noteText('Done.');
     expect(await check.next()).toBeNull();
   });
 
-  it('sends the agent back when it says it is applying edits but nothing changed (the "Applying now…" failure)', async () => {
-    check.noteText('Applying now...<tool_call|>The "Hana" section is now fully integrated into Kaori\'s lived experience.');
-    const message = await check.next();
-    expect(message).toContain('No book file has changed during this reply');
-    expect(message).toContain('make it now with the Edit tool');
-    expect(message).toContain('Changes you only suggested for the author to approve do not count');
-    expect(check.checking).toBe(true);
-  });
-
-  it('shows exactly what changed, so a missing edit is plain to see', async () => {
-    check.noteText('Making the edits.');
+  it('sends the agent back for exactly the edits that failed, and nothing else', async () => {
     await edit('"Not yet," I said.', '"Not yet," I whispered.');
+    await edit('Hana said gently.', 'Hana said quietly.');
+    check.noteText('All the changes are in.');
+
     const message = await check.next();
-    expect(message).toContain(`### \`${CHAPTER}\``);
-    expect(message).toContain('-"Not yet," I said.');
-    expect(message).toContain('+"Not yet," I whispered.');
-    // Untouched paragraphs far from the change are not repeated.
-    expect(message).not.toContain('Like they had always');
+    expect(message).toContain('One change you tried in this reply did not change the file');
+    expect(message).toContain('replacing "Hana said gently."');
+    expect(message).toContain("the text it replaces wasn't found in the file");
+    expect(message).not.toContain('whispered'); // the edit that landed isn't mentioned
+    expect(message).toContain('Make no other changes');
   });
 
-  it('lists edits that failed', async () => {
-    check.noteText('Done.');
-    const failed = await edit('This sentence is not in the chapter at all, anywhere.', 'New text.');
-    expect(failed.isError).toBe(true);
-    const message = await check.next();
-    expect(message).toContain('1 edit failed and changed nothing');
-    expect(message).toContain('No book file has changed');
+  it('a failed edit retried successfully in the same reply needs no check', async () => {
+    await edit('Hana said gently.', 'Hana said quietly.');
+    await edit('Hana said.', 'Hana said quietly.');
+    check.noteText('Fixed.');
+    expect(await check.next()).toBeNull();
   });
 
-  it('checks again after the agent fixes something, and stops once it confirms', async () => {
-    check.noteText('I have updated the chapter.');
+  it('stops once the retry lands, or when the agent makes no new attempt', async () => {
+    await edit('Hana said gently.', 'Hana said quietly.');
     expect(await check.next()).not.toBeNull();
-
-    // Round 2: the agent makes the missing edit, then says so.
-    await edit('"Not yet," I said.', '"Not yet," I whispered.');
-    check.noteText('The missing edit is in now.');
-    const second = await check.next();
-    expect(second).toContain('+"Not yet," I whispered.');
-
-    // It confirms without editing: done.
+    await edit('Hana said.', 'Hana said quietly.');
     check.noteText('All the changes are in the chapter now.');
     expect(await check.next()).toBeNull();
+
+    executor = new ToolExecutor(dir);
+    check = new EditCheck(() => executor.record());
+    await edit('No such line.', 'Anything.');
+    expect(await check.next()).not.toBeNull();
+    check.noteText("I couldn't find that line.");
+    expect(await check.next()).toBeNull(); // same failure, no new try: it has stopped
   });
 
-  it('goes back again when the agent answers a check with another call that never ran', async () => {
-    check.noteText('Applying now…');
-    expect(await check.next()).not.toBeNull();
-    check.noteText('Applying the missing edit now...<tool_call|>');
-    expect(await check.next()).not.toBeNull();
+  it('goes back when a tool call came out as text and never ran', async () => {
+    check.noteText('Applying it now. <|tool_call>call:Edit{file_path:<|"|>chapters/01-start/draft.md<|"|>}<tool_call|>');
+    const message = await check.next();
+    expect(message).toContain('tool call written out as text');
   });
 
   it(`gives up after ${MAX_EDIT_CHECK_ROUNDS} checks, so a confused model cannot loop forever`, async () => {
     for (let i = 0; i < MAX_EDIT_CHECK_ROUNDS; i++) {
-      check.noteText('Applying the edits now.');
+      await edit(`Missing line ${i}.`, 'Anything.');
       expect(await check.next()).not.toBeNull();
     }
-    check.noteText('Applying the edits now.');
+    await edit('Missing line again.', 'Anything.');
     expect(await check.next()).toBeNull();
-  });
-
-  it('describes a new file by size instead of repeating it', async () => {
-    const call = { function: { name: 'Write', arguments: { file_path: 'chapters/02-next/draft.md', content: 'One two three four.' } } };
-    check.noteToolResult('Write', await executor.execute(call));
-    check.noteText('Chapter 2 is written.');
-    const message = await check.next();
-    expect(message).toContain('(New file, 4 words.)');
   });
 });
 
@@ -127,6 +111,17 @@ describe('ToolExecutor in prose files', () => {
       function: { name: 'Edit', arguments: { file_path: CHAPTER, old_string: '"Not yet," I said.', new_string: 'It cost $5 and $10.' } },
     });
     expect(await fs.readFile(path.join(dir, CHAPTER), 'utf-8')).toContain('It cost $5 and $10.');
+  });
+
+  it('records what each change did, and what changed nothing', async () => {
+    await edit('"Not yet," I said.', '"Not yet," I whispered.');
+    await edit('Hana said gently.', 'Hana said quietly.');
+    await executor.execute({ function: { name: 'Write', arguments: { file_path: 'source/notes.md', content: 'three short words' } } });
+    expect(executor.record()).toEqual([
+      { kind: 'edit', path: CHAPTER, before: '"Not yet," I said.', after: '"Not yet," I whispered.' },
+      { kind: 'failed', path: CHAPTER, tool: 'Edit', before: 'Hana said gently.', after: 'Hana said quietly.', reason: "the text it replaces wasn't found in the file" },
+      { kind: 'write', path: 'source/notes.md', created: true, words: 3 },
+    ]);
   });
 
   it('remembers each file as it was before the reply first changed it', async () => {

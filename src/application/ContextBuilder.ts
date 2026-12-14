@@ -20,6 +20,7 @@ import {
 import type { ReadGuidance } from '@domain/constants';
 import { TokenEstimator } from './context/TokenEstimator';
 import { summaryForAgent } from '@domain/compaction';
+import { CHANGE_RECORD_HEADING } from '@domain/changeRecord';
 
 /**
  * ContextBuilder — Builds a lean system prompt with a file manifest
@@ -42,7 +43,10 @@ import { summaryForAgent } from '@domain/compaction';
 export const EARLIER_READS_RULE =
   '**Files from earlier replies are gone.** A file you read in an earlier reply is not in front of you now — only this conversation is — and the author may have changed it since. '
   + 'Before you quote a line, point to a passage, or suggest new wording for specific text, Read that file in this reply. A passage the author attached to their message counts as read. '
-  + 'Never quote or paraphrase the text from memory; if you cannot check it, say so.';
+  + 'Never quote or paraphrase the text from memory; if you cannot check it, say so.'
+  + `\n\n**What you changed is on record.** A reply of yours that changed the book (or tried to) ends with "${CHANGE_RECORD_HEADING}", written by the app from the files themselves. `
+  + 'That record, not a plan or an "applying now" in your own words, is what was done: changes listed there are made, so do not make them again; lines marked "Not made" did not happen. '
+  + 'Never write such a record yourself.';
 
 /**
  * The same rule, repeated beside the author's newest message (models follow
@@ -52,7 +56,8 @@ export const EARLIER_READS_RULE =
 export const EARLIER_READS_REMINDER =
   '(Note from the app, not the author: you have not read any files in this reply yet. Files you read in earlier replies are no longer in front of you, and the author may have changed them since. '
   + 'If your answer quotes, points to, or suggests new wording for specific lines, Read the file first and quote it exactly — do not work from memory. '
-  + 'Reading is not a go-ahead to change anything: if the author is asking for ideas or has not approved a change yet, suggest it and wait; Edit or Write only when the author has asked you to make the change.)';
+  + 'Reading is not a go-ahead to change anything: if the author is asking for ideas or has not approved a change yet, suggest it and wait; Edit or Write only when the author has asked you to make the change. '
+  + `Answer this message. Plans from earlier in the conversation may already be done (see "${CHANGE_RECORD_HEADING}" under your replies) or dropped by the author — do not go back to them unless the author asks.)`;
 
 function withEarlierReadsReminder(
   history: { role: MessageRole; content: string }[],

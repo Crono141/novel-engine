@@ -18,6 +18,7 @@ import { OLLAMA_TOOLS, WRITE_TOOLS } from './tools';
 import type { OllamaToolCall } from './tools';
 import { Agent as UndiciAgent } from 'undici';
 import { separateTextAcrossTools } from './textAcrossTools';
+import { formatChangeRecord } from '@domain/changeRecord';
 
 /**
  * Custom undici dispatcher with no body timeout.
@@ -377,7 +378,17 @@ export class OllamaCodeClient implements IModelProvider {
       ? path.join(this.booksDir, bookSlug)
       : (params.workingDir ?? this.booksDir);
     const toolExecutor = new ToolExecutor(bookDir, [this.booksDir]);
-    const editCheck = params.verifyEdits ? new EditCheck(() => toolExecutor.changes()) : null;
+    const editCheck = params.verifyEdits ? new EditCheck(() => toolExecutor.record()) : null;
+    // The author's turns end with the reply's change record: what it changed in
+    // the book and what didn't land. It is saved with the reply, so later turns
+    // (and the author) can see what was already done.
+    let recordEmitted = false;
+    const emitChangeRecord = (): void => {
+      if (!editCheck || recordEmitted) return;
+      recordEmitted = true;
+      const record = formatChangeRecord(toolExecutor.record());
+      if (record) wrappedOnEvent({ type: 'textDelta', text: `\n\n---\n\n${record}` });
+    };
     const repeatGuard = new RepeatGuard();
     let stopForRepeats = false;
     // Text written in answer to an edit check is held until that request ends,
@@ -611,7 +622,6 @@ export class OllamaCodeClient implements IModelProvider {
           const result: ToolResult = verdict === 'run'
             ? await toolExecutor.execute(toolCall)
             : { toolName, filePath: eventFilePath, isWrite: false, content: repeatedCallMessage(toolName), isError: true };
-          editCheck?.noteToolResult(toolName, result);
 
           // Track file touches for write operations
           if (result.isWrite && result.filePath) {
@@ -674,6 +684,7 @@ export class OllamaCodeClient implements IModelProvider {
         `filesTouched=${JSON.stringify(tracker.getFileTouches())}`,
       );
 
+      emitChangeRecord();
       if (!doneEmitted) {
         const thinkingTokens = Math.ceil(totalThinkingText.length / CHARS_PER_TOKEN);
         wrappedOnEvent({
@@ -691,6 +702,7 @@ export class OllamaCodeClient implements IModelProvider {
       flushBatch();
 
       if (err instanceof Error && err.name === 'AbortError') {
+        emitChangeRecord();
         // User-initiated abort — close gracefully
         wrappedOnEvent({ type: 'blockEnd', blockType: 'text' });
         if (!doneEmitted) {
@@ -703,6 +715,7 @@ export class OllamaCodeClient implements IModelProvider {
           });
         }
       } else {
+        emitChangeRecord();
         const message = err instanceof Error ? err.message : String(err);
         // Check for timeout errors (undici HeadersTimeoutError / BodyTimeoutError)
         const causeCode = (err as { cause?: { code?: string } })?.cause?.code;

@@ -6,6 +6,7 @@ import type { StreamEvent } from '@domain/types';
 import { LlamaServerClient, isDroppedConnection, thinkingRequestFields } from './LlamaServerClient';
 import { rawStreamResponse, sseBody } from '../../test/fixtures/ollama-responses';
 import { cleanupTempDirs, makeTempDir } from '../../test/tempDir';
+import { CHANGE_RECORD_HEADING } from '@domain/changeRecord';
 
 const BASE_URL = 'http://llama.test:8080';
 
@@ -607,12 +608,17 @@ describe('end-of-reply edit check (verifyEdits)', () => {
     return rawStreamResponse([sseBody([toolCallDelta(0, 'Edit', args), finishChunk()])]);
   };
 
-  it('sends the agent back when it says it applied an edit that never ran, and the edit lands', async () => {
+  const failingEdit = (oldString: string) => () => {
+    const args = JSON.stringify({ file_path: CHAPTER, old_string: oldString, new_string: 'New.' });
+    return rawStreamResponse([sseBody([toolCallDelta(0, 'Edit', args), finishChunk()])]);
+  };
+  const shownText = () => events.filter((e) => e.type === 'textDelta').map((e) => (e as { text: string }).text).join('');
+
+  it('sends the agent back when a tool call came out as text, and the edit lands; the reply ends with its change record', async () => {
     stubFetch([
       text('Applying now...<tool_call|>The section is now fully integrated.'),
       editCall,
       text('The missing edit is in now.'),
-      text('All the changes are in the chapter now.'),
     ]);
 
     await send({ verifyEdits: true });
@@ -620,21 +626,32 @@ describe('end-of-reply edit check (verifyEdits)', () => {
     expect(await readFile(path.join(booksDir, 'my-book', CHAPTER), 'utf-8')).toBe('"Not yet," I whispered.\n');
     // The check went to the model as the latest message, not to the author.
     const second = chatBody(1).messages as Json[];
-    expect(String(second.at(-1)?.content)).toContain('No book file has changed during this reply');
-    const fourth = chatBody(3).messages as Json[];
-    expect(String(fourth.at(-1)?.content)).toContain('+"Not yet," I whispered.');
-    // The leaked marker never reaches the author.
-    const shown = events.filter((e) => e.type === 'textDelta').map((e) => (e as { text: string }).text).join('');
+    expect(String(second.at(-1)?.content)).toContain('tool call written out as text');
+    const shown = shownText();
     expect(shown).not.toContain('<tool_call|>');
-    expect(shown).toContain('All the changes are in the chapter now.');
+    expect(shown).toContain(`${CHANGE_RECORD_HEADING} (recorded by Novel Engine)`);
+    expect(shown).toContain('- `chapters/01-start/draft.md`: ""Not yet," I said." → ""Not yet," I whispered."');
     expect(events.at(-1)).toMatchObject({ type: 'done', filesTouched: { [CHAPTER]: 1 } });
   });
 
-  it('shows the same confirmation only once when the agent repeats it after another check', async () => {
-    stubFetch([text('Applying the edit now.'), editCall, text('All the changes are in the chapter now.'), text('All the changes are in the chapter now.')]);
+  it('never turns words into edits: "applying the overhaul now" with no edit is just a reply', async () => {
+    stubFetch([text("Here is the plan for Chapter 2. Applying the structural overhaul now…")]);
     await send({ verifyEdits: true });
-    const shown = events.filter((e) => e.type === 'textDelta').map((e) => (e as { text: string }).text).join('');
-    expect(shown.split('All the changes are in the chapter now.')).toHaveLength(2);
+    expect(fetchCalls.filter((c) => c.url.endsWith('/v1/chat/completions'))).toHaveLength(1);
+    expect(shownText()).not.toContain(CHANGE_RECORD_HEADING);
+  });
+
+  it('retries a failed edit, then records what still did not land; the same confirmation shows once', async () => {
+    const confirm = 'All the changes are in the chapter now.';
+    stubFetch([failingEdit('Missing A.'), text('Trying.'), failingEdit('Missing B.'), text(confirm), text(confirm)]);
+    await send({ verifyEdits: true });
+    const firstCheck = (chatBody(2).messages as Json[]).at(-1);
+    expect(String(firstCheck?.content)).toContain('replacing "Missing A."');
+    const shown = shownText();
+    expect(shown.split(confirm)).toHaveLength(2);
+    expect(shown).toContain('- No file was changed.');
+    expect(shown).toContain('**Not made** — `chapters/01-start/draft.md`: replacing "Missing A."');
+    expect(shown).toContain('**Not made** — `chapters/01-start/draft.md`: replacing "Missing B."');
   });
 
   it('stops a model that keeps making the same failing call instead of letting it spin', async () => {
@@ -657,9 +674,10 @@ describe('end-of-reply edit check (verifyEdits)', () => {
     expect(fetchCalls.filter((c) => c.url.endsWith('/v1/chat/completions'))).toHaveLength(1);
   });
 
-  it('is off unless asked for (pipeline steps, summaries, titles)', async () => {
-    stubFetch([text('Applying now...')]);
+  it('is off unless asked for (pipeline steps, summaries, titles), and so is the record', async () => {
+    stubFetch([failingEdit('Missing A.'), text('Applying now...<tool_call|>')]);
     await send();
-    expect(fetchCalls.filter((c) => c.url.endsWith('/v1/chat/completions'))).toHaveLength(1);
+    expect(fetchCalls.filter((c) => c.url.endsWith('/v1/chat/completions'))).toHaveLength(2);
+    expect(shownText()).not.toContain(CHANGE_RECORD_HEADING);
   });
 });

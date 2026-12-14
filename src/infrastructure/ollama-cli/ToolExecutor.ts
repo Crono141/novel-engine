@@ -7,6 +7,7 @@ import { WebSearcher } from './WebSearcher';
 import { BOOK_ARCHIVE_DIR, looseNameKey } from '@domain/bookPaths';
 import { closestPassage, findEditTarget, trimReplacementLikeOld } from './editMatch';
 import { latexSymbolsToUnicode } from '@domain/latexSymbols';
+import { failureReason, type RecordedChange } from '@domain/changeRecord';
 
 /**
  * Result of executing a single tool call.
@@ -61,6 +62,14 @@ export class ToolExecutor {
     return out;
   }
 
+  /** Every change this reply made or tried, in order — the reply's change record. */
+  private readonly log: RecordedChange[] = [];
+
+  /** What this executor's reply changed in the book's files, and what it tried that changed nothing. */
+  record(): RecordedChange[] {
+    return [...this.log];
+  }
+
   private async rememberOriginal(target: { absPath: string; path: string }): Promise<void> {
     if (this.originals.has(target.absPath)) return;
     this.originals.set(target.absPath, { path: target.path, before: await readIfExists(target.absPath) });
@@ -113,6 +122,16 @@ export class ToolExecutor {
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      if (WRITE_TOOLS.has(name)) {
+        const before = typeof args.old_string === 'string' ? args.old_string : undefined;
+        this.log.push({
+          kind: 'failed',
+          path: String(args.file_path ?? args.path ?? '(unknown file)'),
+          tool: name,
+          ...(before !== undefined ? { before } : {}),
+          reason: failureReason(message),
+        });
+      }
       return {
         toolName: name,
         filePath: (args.file_path ?? args.path ?? args.query) as string | undefined,
@@ -180,7 +199,9 @@ export class ToolExecutor {
     // Ensure parent directory exists
     await fs.mkdir(path.dirname(absPath), { recursive: true });
     await this.rememberOriginal(target);
+    const existedBefore = (await readIfExists(absPath)) !== null;
     await fs.writeFile(absPath, content, 'utf-8');
+    this.log.push({ kind: 'write', path: filePath, created: !existedBefore, words: content.split(/\s+/).filter(Boolean).length });
 
     return {
       toolName: 'Write',
@@ -207,33 +228,25 @@ export class ToolExecutor {
     // passage almost but not exactly). A failed edit changes nothing, so it
     // is not reported as a write.
     const match = findEditTarget(existing, oldString);
+    const failed = (content: string): ToolResult => {
+      this.log.push({ kind: 'failed', path: filePath, tool: 'Edit', before: oldString, after: newString, reason: failureReason(content) });
+      return { toolName: 'Edit', filePath, isWrite: false, content, isError: true };
+    };
     if (match.kind === 'none') {
       const near = closestPassage(existing, oldString);
-      return {
-        toolName: 'Edit',
-        filePath,
-        isWrite: false,
-        content: near
-          ? `Edit failed: old_string not found in ${filePath}. The closest passage in the file is:\n\n${near}\n\n` +
-            'Copy old_string exactly from the file text above (or Read the file again), then retry the Edit.'
-          : `Edit failed: old_string not found in ${filePath}. Read the file again and copy old_string exactly from it.`,
-        isError: true,
-      };
+      return failed(near
+        ? `Edit failed: old_string not found in ${filePath}. The closest passage in the file is:\n\n${near}\n\n` +
+          'Copy old_string exactly from the file text above (or Read the file again), then retry the Edit.'
+        : `Edit failed: old_string not found in ${filePath}. Read the file again and copy old_string exactly from it.`);
     }
     if (match.kind === 'multiple') {
-      return {
-        toolName: 'Edit',
-        filePath,
-        isWrite: false,
-        content: `Edit failed: old_string appears multiple times in ${filePath}. Provide more context to make it unique.`,
-        isError: true,
-      };
+      return failed(`Edit failed: old_string appears multiple times in ${filePath}. Provide more context to make it unique.`);
     }
-
     const replacement = match.kind === 'loose' ? trimReplacementLikeOld(oldString, newString) : newString;
     const updated = existing.slice(0, match.start) + replacement + existing.slice(match.end);
     await this.rememberOriginal(target);
     await fs.writeFile(absPath, updated, 'utf-8');
+    this.log.push({ kind: 'edit', path: filePath, before: existing.slice(match.start, match.end), after: replacement });
 
     const looseNote = match.kind === 'loose'
       ? 'Note: old_string did not match the file exactly (quotes, dashes or spacing differed); the closest exact passage was replaced.'
@@ -270,6 +283,7 @@ export class ToolExecutor {
   private async executeBash(args: Record<string, unknown>): Promise<ToolResult> {
     const command = this.requireString(args, 'command', ['cmd', 'script']);
     const result = await this.getBashEmulator().run(command);
+    if (result.isWrite) this.log.push({ kind: 'other', path: result.filePath ?? '(shell command)', tool: 'Bash' });
     return {
       toolName: 'Bash',
       filePath: result.filePath,
