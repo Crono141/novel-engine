@@ -17,6 +17,7 @@ import { randomPreparingStatus, randomWaitingStatus } from '@domain/statusMessag
 import { readerCoverNote } from '@domain/readerCover';
 import { StreamManager } from './StreamManager';
 import { resolveThinkingBudget } from './thinkingBudget';
+import { HOT_TAKE_SYNTHESIS_OPENING } from '@domain/hotTakeDiscussion';
 
 /**
  * HotTakeService — Handles Ghostlight "hot take" conversations.
@@ -341,7 +342,7 @@ ${batches.length > 1 ? `Do NOT give your final hot take yet — this is batch ${
       .map((f) => `- \`${f}\``)
       .join('\n');
 
-    const synthPrompt = `Now deliver your hot take.
+    const synthPrompt = `${HOT_TAKE_SYNTHESIS_OPENING}
 
 Read your batch notes (use the Read tool on each file):
 ${scratchFileList}

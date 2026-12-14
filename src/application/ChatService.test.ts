@@ -28,6 +28,7 @@ import {
   makeScriptedProvider,
   makeUsageRecorder,
 } from '../test/fakes';
+import { HOT_TAKE_SYNTHESIS_OPENING } from '@domain/hotTakeDiscussion';
 
 const MODEL = DEFAULT_SETTINGS.model;
 
@@ -357,6 +358,79 @@ describe('sendMessage — happy path', () => {
     expect(diagnostics?.filesAvailable).toContain('source/pitch.md');
     expect(h.chat.getLastDiagnostics('unknown')).toBeNull();
     expect(h.chat.getLastDiagnostics()).not.toBeNull(); // most-recent fallback
+  });
+});
+
+describe('hot-take conversations', () => {
+  const START = 'Read the full manuscript and give me your honest reaction.';
+  const files = {
+    'about.json': JSON.stringify({ title: 'T', genre: 'Literary Erotica', comp_titles: ['Some Comp'] }),
+    'chapters/01-one/draft.md': 'Chapter one text.',
+  };
+
+  async function hotTakeDelivered(): Promise<string> {
+    const conversationId = await newConversation('hot-take', 'Ghostlight');
+    await send(conversationId, { agentName: 'Ghostlight', message: START });
+    // What the read leaves behind (HotTakeService is faked here).
+    h.db.saveMessage({ conversationId, role: 'user', content: 'Read the manuscript chapters as a first-time reader.\n\n- chapters/01-one/draft.md', thinking: '' });
+    h.db.saveMessage({ conversationId, role: 'assistant', content: 'Batch notes written.', thinking: '' });
+    h.db.saveMessage({ conversationId, role: 'user', content: `${HOT_TAKE_SYNTHESIS_OPENING}\n\nRead your batch notes…`, thinking: '' });
+    h.db.saveMessage({ conversationId, role: 'assistant', content: 'THE HOT TAKE: chapter 1 lost me.', thinking: '' });
+    return conversationId;
+  }
+
+  it('the first message runs the read; a reply discusses the hot take with Ghostlight instead of reading again', async () => {
+    h = makeHarness({ fsFiles: files });
+    const conversationId = await hotTakeDelivered();
+    expect(h.hotTake.handleMessage).toHaveBeenCalledTimes(1);
+    expect(h.provider.calls).toHaveLength(0);
+
+    await send(conversationId, { agentName: 'Ghostlight', message: "It isn't meant to be satire. Does that change chapter 1?" });
+
+    expect(h.hotTake.handleMessage).toHaveBeenCalledTimes(1);
+    const call = h.provider.calls[0];
+    expect(call.systemPrompt).toContain('[raw:HOT-TAKE-DISCUSSION.md]');
+    expect(call.systemPrompt).toContain('**Comparable titles:** Some Comp');
+    expect(call.verifyEdits).toBe(false);
+    // The read's working steps are left out: the opening request, the hot take, the reply.
+    expect(call.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
+    expect(call.messages[0].content).toBe(START);
+    expect(call.messages[1].content).toBe('THE HOT TAKE: chapter 1 lost me.');
+    expect(call.messages[2].content).toContain("It isn't meant to be satire.");
+  });
+
+  it('a discussion that changes a chapter has the change put back, and says so', async () => {
+    h = makeHarness({ fsFiles: files });
+    const conversationId = await hotTakeDelivered();
+    h.provider.setImpl(async (params) => {
+      await h.fs.writeFile('test-book', 'chapters/01-one/draft.md', 'REWRITTEN');
+      params.onEvent({ type: 'toolUse', tool: { toolName: 'Write', toolId: 't1', filePath: 'chapters/01-one/draft.md', status: 'complete' } });
+      params.onEvent({ type: 'textDelta', text: 'I tightened it.' });
+      params.onEvent({ type: 'done', inputTokens: 0, outputTokens: 0, thinkingTokens: 0, filesTouched: { 'chapters/01-one/draft.md': 1 } });
+    });
+    events = [];
+
+    await send(conversationId, { agentName: 'Ghostlight', message: 'Fix chapter 1 for me.' });
+
+    expect(h.fs.files.get('test-book/chapters/01-one/draft.md')).toBe('Chapter one text.');
+    // Said in the reply, or (if the change landed as the reply ended) as a warning.
+    const said = [
+      ...h.db.getMessages(conversationId).map((m) => m.content),
+      ...events.flatMap((e) => (e.type === 'warning' ? [e.message] : [])),
+    ].join('\n');
+    expect(said).toContain('which a hot-take discussion must not touch. The earlier version has been put back.');
+  });
+
+  it('a read that stopped before the hot take is read again on the next message', async () => {
+    h = makeHarness({ fsFiles: files });
+    const conversationId = await newConversation('hot-take', 'Ghostlight');
+    await send(conversationId, { agentName: 'Ghostlight', message: START });
+    h.db.saveMessage({ conversationId, role: 'user', content: 'Read the manuscript chapters as a first-time reader.', thinking: '' });
+
+    await send(conversationId, { agentName: 'Ghostlight', message: 'Try again?' });
+
+    expect(h.hotTake.handleMessage).toHaveBeenCalledTimes(2);
+    expect(h.provider.calls).toHaveLength(0);
   });
 });
 

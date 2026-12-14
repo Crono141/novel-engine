@@ -14,6 +14,7 @@ import {
   type FakeFileSystem,
   type ScriptedProvider,
 } from '../test/fakes';
+import { hotTakeDiscussion, isHotTakeStepPrompt } from '@domain/hotTakeDiscussion';
 
 const APP_SETTINGS = {
   model: DEFAULT_SETTINGS.model,
@@ -173,8 +174,11 @@ describe('multi-call sipping mode (non-Claude providers)', () => {
     expect(fs.files.has('book/source/.scratch/hot-take-batch-1.md')).toBe(false);
 
     // Batch prompt + synthesis prompt + two assistant replies persisted
-    const roles = db.getMessages(conversationId).map((m) => m.role);
-    expect(roles).toEqual(['user', 'assistant', 'user', 'assistant']);
+    const saved = db.getMessages(conversationId);
+    expect(saved.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+    // The read's own prompts are recognised, so replies discuss the hot take instead of reading again.
+    expect(saved.filter((m) => m.role === 'user').every(isHotTakeStepPrompt)).toBe(true);
+    expect(hotTakeDiscussion(saved)?.map((m) => m.content)).toEqual(['THE HOT TAKE']);
   });
 
   it('splits large manuscripts into multiple batches that thread prior trackers', async () => {
@@ -191,6 +195,7 @@ describe('multi-call sipping mode (non-Claude providers)', () => {
     expect(provider.calls[1].messages[0].content).toContain('hot-take-batch-2.md'); // writes own
     expect(provider.calls[2].messages[0].content).toContain('- `source/.scratch/hot-take-batch-1.md`');
     expect(provider.calls[2].messages[0].content).toContain('- `source/.scratch/hot-take-batch-2.md`');
+    expect(provider.calls.every((c) => isHotTakeStepPrompt({ role: 'user', content: c.messages[0].content }))).toBe(true);
   });
 
   it('a failed batch stops the flow, preserves scratch notes, and reports the error', async () => {

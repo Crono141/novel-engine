@@ -45,6 +45,9 @@ import {
   STORY_PLANNING_INSTRUCTIONS_FILE,
   STORY_PLANNING_MAX_TURNS,
   STORY_PLANNING_PROTECTED_DIRS,
+  HOT_TAKE_DISCUSSION_FILE,
+  HOT_TAKE_PROTECTED_DIRS,
+  HOT_TAKE_PROTECTED_FILES,
   STORY_PLANNING_PROTECTED_FILES,
   STORY_PLANNING_READ_GUIDANCE,
   STORY_PLANNING_UNKNOWN_WINDOW_TOKENS,
@@ -60,6 +63,8 @@ import { StreamManager } from './StreamManager';
 import { resolveThinkingBudget } from './thinkingBudget';
 import { announcesFileChange, claimsFileChange, hasLeakedToolCall, NO_FILES_CHANGED_NOTE } from '@domain/fileChangeClaims';
 import { modelForAgent } from '@domain/agentModels';
+import { hotTakeDiscussion } from '@domain/hotTakeDiscussion';
+import { readerCoverNote } from '@domain/readerCover';
 
 /**
  * ChatService — Central orchestrator for the send→stream→save message flow.
@@ -264,6 +269,9 @@ export class ChatService implements IChatService {
     // Wrapped in try/catch so errors are always forwarded as events
     // Set once the managed stream starts; an error after that ends the turn through it.
     let startedStream: ReturnType<StreamManager['startStream']> | undefined;
+    // A reply in a hot-take chat that already has its hot take: a discussion
+    // of it with Ghostlight (these messages), not another read.
+    let hotTakeTalk: Message[] | null = null;
     try {
       // Step 5: Retrieve conversation to check purpose
       const conversation = this.db.getConversation(conversationId);
@@ -278,8 +286,11 @@ export class ChatService implements IChatService {
         return { changedFiles: [] };
       }
 
-      // Hot Take branch — Ghostlight reads full manuscript in agent mode, no files written
-      if (conversation?.purpose === 'hot-take') {
+      // Hot Take branch — the first message runs the read (Ghostlight reads
+      // the manuscript and gives the hot take, no files written); replies after
+      // the hot take are a conversation about it (below, as a normal chat).
+      if (conversation?.purpose === 'hot-take') hotTakeTalk = hotTakeDiscussion(this.db.getMessages(conversationId));
+      if (conversation?.purpose === 'hot-take' && !hotTakeTalk) {
         await this.hotTake.handleMessage({
           conversationId, bookSlug, appSettings: effectiveAppSettings, agent, onEvent, sessionId,
           thinkingBudgetOverride: params.thinkingBudgetOverride,
@@ -326,7 +337,7 @@ export class ChatService implements IChatService {
       // Step 6: Get conversation messages from DB. A message sent with a
       // selected passage reaches the agent with that passage before it (in
       // later turns too, so "this section" keeps its meaning).
-      const messages = this.db.getMessages(conversationId).map((m) =>
+      const messages = (hotTakeTalk ?? this.db.getMessages(conversationId)).map((m) =>
         m.role === 'user' && m.attachment ? { ...m, content: `${attachmentForAgent(m.attachment)}\n\n${m.content}` } : m,
       );
 
@@ -346,6 +357,10 @@ export class ChatService implements IChatService {
         );
       } else if (conversation?.agentName === 'Verity' && conversation?.title === 'Revision Verification') {
         purposeInstructions = await this.agents.loadRaw('REVISION-VERIFICATION.md');
+      } else if (hotTakeTalk) {
+        purposeInstructions = await this.agents.loadRaw(HOT_TAKE_DISCUSSION_FILE);
+        const cover = readerCoverNote(await this.fs.readFile(bookSlug, 'about.json').catch(() => ''));
+        if (cover) purposeInstructions += `\n\n${cover}`;
       }
 
       // Step 7b: Determine thinking budget (needed for both context and CLI call)
@@ -371,7 +386,11 @@ export class ChatService implements IChatService {
 
       // Step 7c2: Story planning — inline "the book so far" within the model's
       // context budget, and snapshot the files this session must not change.
-      let storyPlanningGuard: ProtectedFileGuard | null = null;
+      // Turns that must leave the book's files alone (planning, hot-take
+      // discussions) are guarded: a protected file the agent changes is put back.
+      let fileGuard: ProtectedFileGuard | null = null;
+      let guardedSession = 'a planning session';
+      let guardedArea = 'your written chapters';
       if (isStoryPlanning) {
         const budgetTokens = this.storyPlanningDigestBudget({
           contextWindow: planningContextWindow,
@@ -393,9 +412,15 @@ export class ChatService implements IChatService {
           `${digest.chaptersExcerpted.length} excerpted`,
         );
         purposeInstructions = `${purposeInstructions ?? ''}\n\n---\n\n${digest.text}`;
-        storyPlanningGuard = await ProtectedFileGuard.capture(
+        fileGuard = await ProtectedFileGuard.capture(
           this.fs, bookSlug, STORY_PLANNING_PROTECTED_FILES, STORY_PLANNING_PROTECTED_DIRS,
         );
+      }
+
+      if (hotTakeTalk) {
+        guardedSession = 'a hot-take discussion';
+        guardedArea = "your book's files";
+        fileGuard = await ProtectedFileGuard.capture(this.fs, bookSlug, HOT_TAKE_PROTECTED_FILES, HOT_TAKE_PROTECTED_DIRS);
       }
 
       // Step 7d: Resolve series bible path (if book is part of a series)
@@ -519,7 +544,7 @@ export class ChatService implements IChatService {
       let turnEnded = false;
       const reportGuard = (report: GuardReport): void => {
         if (!hasGuardFindings(report)) return;
-        const notice = describeGuardReport(report, agentName);
+        const notice = describeGuardReport(report, agentName, { session: guardedSession, area: guardedArea });
         console.warn(`[ChatService] Story planning guard: ${notice}`);
         if (turnEnded) {
           onEvent({ type: 'warning', message: notice });
@@ -531,10 +556,10 @@ export class ChatService implements IChatService {
         if (touched.length > 0) stream.onEvent({ type: 'filesChanged', paths: touched });
       };
       const finishGuard = async (touchedPaths: string[]): Promise<void> => {
-        if (!storyPlanningGuard) return;
+        if (!fileGuard) return;
         await Promise.all(guardPending);
-        reportGuard(await storyPlanningGuard.enforce(touchedPaths));
-        reportGuard(await storyPlanningGuard.sweepDeleted());
+        reportGuard(await fileGuard.enforce(touchedPaths));
+        reportGuard(await fileGuard.sweepDeleted());
       };
 
       // Step 8c–9: Start managed stream and call the agent
@@ -548,7 +573,7 @@ export class ChatService implements IChatService {
         onEvent,
       }, {
         onDone: async (doneEvent) => {
-          if (storyPlanningGuard) {
+          if (fileGuard) {
             // Planning sessions never produce chapter files, so the chapter
             // validator (which moves stray files INTO chapters/) is skipped.
             await finishGuard(Object.keys(doneEvent.filesTouched));
@@ -634,7 +659,7 @@ export class ChatService implements IChatService {
         // (e.g. context window overflow mid-stream, connection drop after
         // the model finished generating but before the done event).
         onError: async (errorResponseBuffer: string) => {
-          if (storyPlanningGuard) {
+          if (fileGuard) {
             await finishGuard(stream.getChangedFiles());
             return;
           }
@@ -651,7 +676,7 @@ export class ChatService implements IChatService {
 
       onEvent({ type: 'status', message: randomWaitingStatus() });
 
-      const guard = storyPlanningGuard;
+      const guard = fileGuard;
       const providerOnEvent = guard
         ? (event: StreamEvent): void => {
             if (event.type === 'done' || event.type === 'error') turnEnded = true;
@@ -686,7 +711,8 @@ export class ChatService implements IChatService {
         sessionId,
         conversationId,
         // The author's own turn: an edit the reply meant to make must not be lost.
-        verifyEdits: true,
+        // (A hot-take discussion makes no edits, so its suggestions aren't chased.)
+        verifyEdits: !hotTakeTalk,
         onEvent: providerOnEvent,
       });
 
