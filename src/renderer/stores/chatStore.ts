@@ -98,6 +98,9 @@ function clearRecoveryPoll(): void {
   }
 }
 
+/** Tools that change a file — what the "N files written" note under a reply counts. */
+const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+
 type ChatState = {
   activeConversation: Conversation | null;
   conversations: Conversation[];
@@ -523,8 +526,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
     },
 
     onToolUse: (tool) => {
-      if (tool.status === 'complete' && tool.filePath) {
-        useChatStore.setState((s) => ({ toolActivity: [...s.toolActivity, tool.filePath!] }));
+      // Only files the reply changed ("N files written"), each once — reads don't count.
+      if (tool.status === 'complete' && tool.filePath && WRITE_TOOLS.has(tool.toolName)) {
+        useChatStore.setState((s) => (s.toolActivity.includes(tool.filePath!) ? {} : { toolActivity: [...s.toolActivity, tool.filePath!] }));
       }
     },
     onProgressStage: (stage) => useChatStore.setState({ progressStage: stage }),

@@ -350,6 +350,10 @@ describe('chatStore', () => {
         callId: 'call-1',
       });
       expect(useChatStore.getState().toolActivity).toEqual(['chapters/01-one/draft.md']);
+      // Reads, and the same file again, don't add to "files written".
+      emit({ type: 'toolUse', tool: { toolName: 'Read', toolId: 't2', filePath: 'chapters/02-two/draft.md', status: 'complete' }, callId: 'call-1' });
+      emit({ type: 'toolUse', tool: { toolName: 'Edit', toolId: 't3', filePath: 'chapters/01-one/draft.md', status: 'complete' }, callId: 'call-1' });
+      expect(useChatStore.getState().toolActivity).toEqual(['chapters/01-one/draft.md']);
 
       emit({
         type: 'done',
