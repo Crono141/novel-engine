@@ -34,4 +34,11 @@ describe('latexSymbolsToUnicode', () => {
     const text = 'Chapter Seven — the burger. No math here.';
     expect(conv(text)).toBe(text);
   });
+
+  it('converts a long flow written as one span of \\text{} and arrows', () => {
+    const flow = '$\\text{Rina\'s Return (The Scent)} \\rightarrow \\text{Hiro\'s Presence (The Hunger)} \\rightarrow \\text{The Library Discovery (The Release)} \\rightarrow \\text{The lapping of the "Nameless Warmth" as Kaori walks home.}$';
+    expect(conv(`The chapter now flows like this:\n${flow}`)).toBe(
+      'The chapter now flows like this:\nRina\'s Return (The Scent) → Hiro\'s Presence (The Hunger) → The Library Discovery (The Release) → The lapping of the "Nameless Warmth" as Kaori walks home.',
+    );
+  });
 });

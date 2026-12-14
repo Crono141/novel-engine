@@ -434,6 +434,108 @@ describe('hot-take conversations', () => {
   });
 });
 
+describe('Hot Take from the chat with Verity (reviewHotTake)', () => {
+  const files = {
+    'about.json': JSON.stringify({ title: 'T', genre: 'Literary Erotica' }),
+    'chapters/01-one/draft.md': 'Chapter one text.',
+  };
+
+  /** The faked read: progress, then what HotTakeService leaves in its conversation. */
+  function readDelivers(hotTake: string | null) {
+    vi.mocked(h.hotTake.handleMessage).mockImplementation(async (p: { conversationId: string; onEvent: (e: StreamEvent) => void }) => {
+      p.onEvent({ type: 'multiCallProgress', step: 1, totalSteps: 2, label: 'Reading manuscript' });
+      p.onEvent({ type: 'textDelta', text: 'batch notes' });
+      p.onEvent({ type: 'toolUse', tool: { toolName: 'Read', toolId: 'r1', filePath: 'chapters/01-one/draft.md', status: 'complete' } });
+      p.onEvent({ type: 'toolUse', tool: { toolName: 'Write', toolId: 'w1', filePath: 'source/.scratch/hot-take-batch-1.md', status: 'complete' } });
+      h.db.saveMessage({ conversationId: p.conversationId, role: 'user', content: 'Read the manuscript chapters as a first-time reader.', thinking: '' });
+      h.db.saveMessage({ conversationId: p.conversationId, role: 'assistant', content: 'Notes written.', thinking: '' });
+      if (hotTake === null) {
+        p.onEvent({ type: 'error', message: 'model went away' });
+        return;
+      }
+      h.db.saveMessage({ conversationId: p.conversationId, role: 'user', content: `${HOT_TAKE_SYNTHESIS_OPENING}\n…`, thinking: '' });
+      h.db.saveMessage({ conversationId: p.conversationId, role: 'assistant', content: hotTake, thinking: '' });
+      p.onEvent({ type: 'done', inputTokens: 1, outputTokens: 1, thinkingTokens: 0, filesTouched: {} });
+    });
+  }
+
+  it('Ghostlight reads in its own hot-take chat; Verity then reviews the hot take here, changing nothing', async () => {
+    h = makeHarness({ fsFiles: files });
+    const verityChat = await newConversation('pipeline', 'Verity', 'first-draft');
+    readDelivers('THE HOT TAKE: chapter 3 lost me.');
+    events = [];
+
+    const { hotTakeConversationId } = await h.chat.reviewHotTake({ bookSlug: 'test-book', conversationId: verityChat, onEvent: (e) => events.push(e) });
+
+    // The read ran as a hot take of its own, kept in the chat list.
+    const read = h.db.getConversation(hotTakeConversationId);
+    expect(read).toMatchObject({ purpose: 'hot-take', agentName: 'Ghostlight' });
+    // This chat showed the read's progress, not its text, and ended once (after the review).
+    expect(events.some((e) => e.type === 'multiCallProgress')).toBe(true);
+    expect(events.some((e) => e.type === 'textDelta' && e.text === 'batch notes')).toBe(false);
+    // Its reads show; its private scratch notes don't.
+    const tools = events.flatMap((e) => (e.type === 'toolUse' ? [e.tool.toolName] : []));
+    expect(tools).toEqual(['Read']);
+    expect(events.filter((e) => e.type === 'done')).toHaveLength(1);
+
+    // Verity got the hot take, with the request to review and hold.
+    expect(h.provider.calls).toHaveLength(1);
+    const call = h.provider.calls[0];
+    expect(call.systemPrompt).toContain('Verity');
+    expect(call.verifyEdits).toBe(false);
+    const sent = call.messages[call.messages.length - 1].content;
+    expect(sent).toContain('> THE HOT TAKE: chapter 3 lost me.');
+    expect(sent).toContain('Hold for author comments.');
+    expect(h.db.getMessages(verityChat).map((m) => m.role)).toEqual(['user', 'assistant']);
+  });
+
+  it("a review that tries to change a chapter has it put back", async () => {
+    h = makeHarness({ fsFiles: files });
+    const verityChat = await newConversation('pipeline', 'Verity', 'first-draft');
+    readDelivers('THE HOT TAKE');
+    h.provider.setImpl(async (params) => {
+      await h.fs.writeFile('test-book', 'chapters/01-one/draft.md', 'REWRITTEN');
+      params.onEvent({ type: 'toolUse', tool: { toolName: 'Edit', toolId: 'e1', filePath: 'chapters/01-one/draft.md', status: 'complete' } });
+      params.onEvent({ type: 'done', inputTokens: 0, outputTokens: 0, thinkingTokens: 0, filesTouched: { 'chapters/01-one/draft.md': 1 } });
+    });
+
+    await h.chat.reviewHotTake({ bookSlug: 'test-book', conversationId: verityChat, onEvent: (e) => events.push(e) });
+
+    expect(h.fs.files.get('test-book/chapters/01-one/draft.md')).toBe('Chapter one text.');
+  });
+
+  it("says so when the read doesn't deliver a hot take, and sends Verity nothing", async () => {
+    h = makeHarness({ fsFiles: files });
+    const verityChat = await newConversation('pipeline', 'Verity', 'first-draft');
+    readDelivers(null);
+    events = [];
+
+    await h.chat.reviewHotTake({ bookSlug: 'test-book', conversationId: verityChat, onEvent: (e) => events.push(e) });
+
+    expect(h.provider.calls).toHaveLength(0);
+    expect(events.filter((e) => e.type === 'error')).toEqual([
+      expect.objectContaining({ message: expect.stringContaining("Ghostlight's read didn't finish (model went away)") }),
+    ]);
+    expect(h.db.getMessages(verityChat)).toHaveLength(0);
+  });
+
+  it('stopping the chat during the read stops it, and Verity is not asked', async () => {
+    h = makeHarness({ fsFiles: files });
+    const verityChat = await newConversation('pipeline', 'Verity', 'first-draft');
+    vi.mocked(h.hotTake.handleMessage).mockImplementation(async (p: { conversationId: string }) => {
+      h.chat.abortStream(verityChat);
+      h.db.saveMessage({ conversationId: p.conversationId, role: 'assistant', content: 'THE HOT TAKE', thinking: '' });
+    });
+    events = [];
+
+    await h.chat.reviewHotTake({ bookSlug: 'test-book', conversationId: verityChat, onEvent: (e) => events.push(e) });
+
+    expect(h.provider.abortStream).toHaveBeenCalled();
+    expect(h.provider.calls).toHaveLength(0);
+    expect(events.filter((e) => e.type === 'done')).toHaveLength(1);
+  });
+});
+
 describe('sendMessage — guards and routing', () => {
   it("emits an error and saves nothing when the chosen model's provider is unavailable", async () => {
     h.provider.setImpl(async () => undefined);

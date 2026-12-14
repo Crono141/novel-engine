@@ -9,6 +9,8 @@
  * Conservative by design: a math span is converted only if everything in it
  * is a known command, spaces or simple characters (so `$5 and $10` and real
  * equations are left alone), and code (fenced blocks, `inline`) never changes.
+ * Spans can be long: models write whole "A → B → C" flows as one span of
+ * `\text{…} \rightarrow \text{…}`.
  */
 
 const SYMBOLS: Record<string, string> = {
@@ -70,9 +72,9 @@ export function latexSymbolsToUnicode(markdown: string): string {
       return part
         // Degrees right after a number ("90$^\circ$") — the $ follows a digit, so handle it first.
         .replace(/\$\s*\^\s*\{?\s*\\circ\s*\}?\s*\$/g, '°')
-        .replace(/\$\$([^$]{1,80}?)\$\$/g, (whole, body: string) => convertMath(body) ?? whole)
-        .replace(/(?<![\\$\w])\$(?!\s)([^$\n]{1,80}?)(?<!\s)\$(?![\w$])/g, (whole, body: string) => convertMath(body) ?? whole)
-        .replace(/\\\((.{1,80}?)\\\)/g, (whole, body: string) => convertMath(body) ?? whole);
+        .replace(/\$\$([^$]{1,400}?)\$\$/g, (whole, body: string) => convertMath(body) ?? whole)
+        .replace(/(?<![\\$\w])\$(?!\s)([^$\n]{1,400}?)(?<!\s)\$(?![\w$])/g, (whole, body: string) => convertMath(body) ?? whole)
+        .replace(/\\\((.{1,400}?)\\\)/g, (whole, body: string) => convertMath(body) ?? whole);
     })
     .join('');
 }

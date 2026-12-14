@@ -668,6 +668,18 @@ export interface IChatService {
     onEvent: (event: StreamEvent) => void;
   }): Promise<{ changedFiles: string[] }>;
 
+  /**
+   * Hot Take from the writer's chat with Verity: Ghostlight reads the draft
+   * cold, then Verity reviews the hot take in that chat without changing
+   * anything, holding for the author's comments.
+   */
+  reviewHotTake(params: {
+    bookSlug: string;
+    conversationId: string;
+    callId?: string;
+    onEvent: (event: StreamEvent) => void;
+  }): Promise<{ hotTakeConversationId: string }>;
+
   createConversation(params: {
     bookSlug: string;
     agentName: AgentName;

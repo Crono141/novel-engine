@@ -146,4 +146,14 @@ describe('ChatInput', () => {
       'I have a story idea. Here it is:',
     );
   });
+
+  it("Verity's Hot Take runs straight away instead of filling the box", () => {
+    const { onSend } = renderInput({ agentName: 'Verity' });
+
+    fireEvent.click(screen.getByTitle('Quick actions'));
+    fireEvent.click(screen.getByText('Hot Take'));
+
+    expect(onSend).toHaveBeenCalledWith('__HOT_TAKE_REVIEW__');
+    expect(screen.getByPlaceholderText('Type a message...')).toHaveValue('');
+  });
 });

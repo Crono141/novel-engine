@@ -106,12 +106,18 @@ export function ChatInput({ onSend, disabled, onStop, lockedAgentName, agentName
     [handleSend, onStop]
   );
 
-  // When a quick action is selected, populate the textarea and focus it
+  // When a quick action is selected, populate the textarea and focus it.
+  // Actions that run something in the app (Hot Take: `__HOT_TAKE__`) have
+  // nothing to edit, so they run straight away.
   const handleQuickAction = useCallback((prompt: string) => {
+    if (/^__[A-Z_]+__$/.test(prompt)) {
+      if (!disabled) onSend(prompt);
+      return;
+    }
     setValue(prompt);
     // Focus the textarea so the user can edit or just hit Enter
     setTimeout(() => textareaRef.current?.focus(), 0);
-  }, []);
+  }, [disabled, onSend]);
 
   // Auto-resize textarea
   useEffect(() => {
