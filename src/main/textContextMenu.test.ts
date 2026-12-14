@@ -58,8 +58,8 @@ describe('textContextMenuItems', () => {
     ]);
   });
 
-  it('shows nothing when there is nothing to do', () => {
-    expect(textContextMenuItems(params({}))).toEqual([]);
-    expect(textContextMenuItems(params({ selectionText: '   ' }))).toEqual([]);
+  it('still shows a menu on read-only text with nothing selected (e.g. a held passage in Reader view): Copy, greyed out', () => {
+    expect(textContextMenuItems(params({}))).toEqual([{ kind: 'role', role: 'copy', enabled: false }]);
+    expect(textContextMenuItems(params({ selectionText: '   ' }))).toEqual([{ kind: 'role', role: 'copy', enabled: false }]);
   });
 });
