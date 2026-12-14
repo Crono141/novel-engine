@@ -26,7 +26,7 @@ describe('ProviderActivator', () => {
     await t.activator.startup();
     expect(t.probes[id('llama-server')]).toHaveBeenCalledTimes(1);
     expect(t.probes[id('ollama-cli')]).not.toHaveBeenCalled();
-    expect(t.stored().providerActivation).toEqual({ primary: ['llama-server'], secondary: ['llama-server'] });
+    expect(t.stored().providerActivation).toEqual({ primary: ['llama-server'], secondary: ['llama-server'], agents: [] });
     expect(t.registry.updateProviderConfig).toHaveBeenCalledWith('llama-server', expect.objectContaining({ enabled: true, defaultModel: 'g' }));
   });
 
@@ -46,6 +46,16 @@ describe('ProviderActivator', () => {
     const t = setup({ providerActivation: { primary: [id('ollama-cli')], secondary: [id('ollama-cli')] } });
     await t.activator.setActive('secondary', id('ollama-cli'), false);
     expect(t.stopOllama).not.toHaveBeenCalled();
+  });
+
+  it('a provider switched on only for agent models is contacted, and let go when switched off there', async () => {
+    const t = setup({ providerActivation: { primary: [id('llama-server')], secondary: [id('llama-server')], agents: [] } });
+    await t.activator.setActive('agents', id('ollama-cli'), true);
+    expect(t.probes[id('ollama-cli')]).toHaveBeenCalledTimes(1);
+    expect(t.stored().providerActivation?.agents).toEqual(['ollama-cli']);
+
+    await t.activator.setActive('agents', id('ollama-cli'), false);
+    expect(t.stopOllama).toHaveBeenCalledTimes(1);
   });
 
   it("leaves a custom provider's own Enabled switch alone", async () => {

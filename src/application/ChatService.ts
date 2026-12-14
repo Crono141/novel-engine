@@ -59,6 +59,7 @@ import { MultiCallOrchestrator } from './MultiCallOrchestrator';
 import { StreamManager } from './StreamManager';
 import { resolveThinkingBudget } from './thinkingBudget';
 import { announcesFileChange, claimsFileChange, hasLeakedToolCall, NO_FILES_CHANGED_NOTE } from '@domain/fileChangeClaims';
+import { modelForAgent } from '@domain/agentModels';
 
 /**
  * ChatService — Central orchestrator for the send→stream→save message flow.
@@ -168,13 +169,13 @@ export class ChatService implements IChatService {
   }): Promise<{ changedFiles: string[] }> {
     const { agentName, message, conversationId, bookSlug, onEvent } = params;
 
-    // Step 1–2: exactly the model the writer chose (never a silent
-    // substitute), and its provider must be up.
+    // Step 1–2: exactly the model the writer chose for this agent (never a
+    // silent substitute), and its provider must be up.
     const appSettings = await this.settings.load();
     let effectiveModel: string;
     let chosenProvider: IModelProvider | null;
     try {
-      const chosen = await this.providers.requireModel(appSettings.model);
+      const chosen = await this.providers.requireModel(modelForAgent(appSettings, agentName));
       effectiveModel = chosen.model;
       chosenProvider = this.providers.getProvider(chosen.providerId);
     } catch (err) {
@@ -1149,6 +1150,7 @@ export class ChatService implements IChatService {
 
     const appSettings = await this.settings.load();
     const agent = await this.agents.load('Lumen');
+    const lumenModel = modelForAgent(appSettings, 'Lumen');
 
     // Use the pre-created conversationId if provided, otherwise create a new conversation
     let conversationId = params.conversationId;
@@ -1215,7 +1217,7 @@ export class ChatService implements IChatService {
       id: sessionId,
       conversationId,
       agentName: 'Lumen',
-      model: appSettings.model,
+      model: lumenModel,
       bookSlug,
       startedAt: new Date().toISOString(),
       endedAt: null,
@@ -1230,7 +1232,7 @@ export class ChatService implements IChatService {
       const stream = this.streamManager.startStream({
         conversationId,
         agentName: 'Lumen',
-        model: appSettings.model,
+        model: lumenModel,
         bookSlug,
         sessionId,
         callId: callId ?? '',
@@ -1240,7 +1242,7 @@ export class ChatService implements IChatService {
       onEvent({ type: 'status', message: randomWaitingStatus() });
 
       await this.providers.sendMessage({
-        model: appSettings.model,
+        model: lumenModel,
         systemPrompt: agent.systemPrompt,
         messages: [{ role: 'user', content: userMessage }],
         maxTokens: appSettings.maxTokens,

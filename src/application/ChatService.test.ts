@@ -303,6 +303,28 @@ describe('sendMessage — happy path', () => {
     expect(h.provider.calls[1].maxTurns).toBe(99);
   });
 
+  it("sends an agent's calls to the model chosen for it, and the other agents' to the primary", async () => {
+    h = makeHarness({ registryModels: [MODEL, 'ghost-model'] });
+    await h.settings.update({ agentModels: { Ghostlight: 'ghost-model' } });
+
+    const ghostChat = await newConversation('pipeline', 'Ghostlight');
+    h.provider.scriptNext([{ type: 'done', inputTokens: 0, outputTokens: 0, thinkingTokens: 0, filesTouched: {} }]);
+    await send(ghostChat, { agentName: 'Ghostlight', message: 'Thoughts on chapter 1?' });
+    // The pipeline Ghostlight's first message goes through its multi-step read — on its own model too.
+    expect(h.provider.calls.length).toBeGreaterThan(0);
+    expect(h.provider.calls.every((c) => c.model === 'ghost-model')).toBe(true);
+
+    const hotTake = await newConversation('hot-take', 'Ghostlight');
+    await send(hotTake, { agentName: 'Ghostlight', message: 'Go.' });
+    expect(vi.mocked(h.hotTake.handleMessage).mock.calls[0][0].appSettings.model).toBe('ghost-model');
+
+    const before = h.provider.calls.length;
+    const sparkChat = await newConversation();
+    h.provider.scriptNext([{ type: 'done', inputTokens: 0, outputTokens: 0, thinkingTokens: 0, filesTouched: {} }]);
+    await send(sparkChat);
+    expect(h.provider.calls[before].model).toBe(MODEL);
+  });
+
   it('sends nothing, and says why, when the chosen model is unavailable (never a substitute)', async () => {
     h = makeHarness({ registryModels: ['other-model'] });
     const conversationId = await newConversation();

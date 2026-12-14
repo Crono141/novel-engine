@@ -423,7 +423,12 @@ export type AppSettings = {
    * these are contacted and listed. Absent in settings from before it
    * existed — see resolveProviderActivation.
    */
-  providerActivation?: { primary: ProviderId[]; secondary: ProviderId[] };
+  providerActivation?: { primary: ProviderId[]; secondary: ProviderId[]; agents?: ProviderId[] };
+  /**
+   * A model for one agent instead of the primary model (e.g. a different
+   * model for Ghostlight's first reads). Agents not listed use the primary.
+   */
+  agentModels?: Partial<Record<CreativeAgentName, string>>;
   // Guided tour completion tracking
   completedTours: TourId[];             // which tours the user has finished
   // Saved prompt library

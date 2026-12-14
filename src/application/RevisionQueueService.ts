@@ -29,6 +29,7 @@ import {
 } from '@domain/constants';
 import { rewriteChapterRefs } from '@domain/chapterLayout';
 import { ContextBuilder } from './ContextBuilder';
+import { modelForAgent } from '@domain/agentModels';
 
 // ── Cache types ──────────────────────────────────────────────────────
 
@@ -644,9 +645,9 @@ export class RevisionQueueService implements IRevisionQueueService {
     // account may not have access to. The Wrangler's 'sonnet' tier designation is
     // a cost-efficiency preference, but forcing a model the CLI doesn't recognise
     // causes a silent exit-code-1 with no diagnostics. The user's settings.model
-    // is the only guaranteed-accessible model. See: loadPlan() for the same fix
-    // applied to the Wrangler call.
-    const model = appSettings.model;
+    // is the only guaranteed-accessible model (or the one chosen for Verity).
+    // See: loadPlan() for the same fix applied to the Wrangler call.
+    const model = modelForAgent(appSettings, 'Verity');
 
     const conversation = this.db.createConversation({
       id: nanoid(),
