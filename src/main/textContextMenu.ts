@@ -9,7 +9,7 @@
  * there.
  */
 
-import { Menu, type MenuItemConstructorOptions, type WebContents } from 'electron';
+import { BrowserWindow, Menu, type MenuItemConstructorOptions, type WebContents } from 'electron';
 
 /** The parts of Electron's ContextMenuParams the menu depends on. */
 export interface TextContextParams {
@@ -36,7 +36,7 @@ export type TextMenuItem =
 
 const MAX_SUGGESTIONS = 5;
 
-/** The menu for a right-click, or [] when there is nothing to offer. */
+/** The menu for a right-click: editing and spelling where text can be edited, Copy everywhere else. */
 export function textContextMenuItems(params: TextContextParams): TextMenuItem[] {
   const items: TextMenuItem[] = [];
   const word = params.misspelledWord.trim();
@@ -64,8 +64,10 @@ export function textContextMenuItems(params: TextContextParams): TextMenuItem[] 
       { kind: 'separator' },
       { kind: 'role', role: 'selectAll', enabled: f.canSelectAll },
     );
-  } else if (params.selectionText.trim()) {
-    items.push({ kind: 'role', role: 'copy', enabled: true });
+  } else {
+    // Read-only text (the chapter in Reader view, replies): Copy, greyed out
+    // when nothing is selected — a right-click always shows that the menu works.
+    items.push({ kind: 'role', role: 'copy', enabled: params.selectionText.trim().length > 0 });
   }
 
   return items;
@@ -105,6 +107,9 @@ export function installTextContextMenu(webContents: WebContents): void {
   webContents.on('context-menu', (_event, params) => {
     const items = textContextMenuItems(params);
     if (items.length === 0) return;
-    Menu.buildFromTemplate(toTemplate(items, webContents)).popup();
+    // Opened on this page's own window: left to default, Electron uses the
+    // focused window, and shows nothing if the desktop briefly reports none.
+    const window = BrowserWindow.fromWebContents(webContents) ?? undefined;
+    Menu.buildFromTemplate(toTemplate(items, webContents)).popup(window ? { window } : {});
   });
 }
