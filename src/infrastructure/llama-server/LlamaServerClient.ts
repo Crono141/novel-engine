@@ -14,6 +14,7 @@ import { compactToolHistory } from '../ollama-cli/contextCompactor';
 import { OLLAMA_TOOLS, WRITE_TOOLS } from '../ollama-cli/tools';
 import type { OllamaToolCall } from '../ollama-cli/tools';
 import { Agent as UndiciAgent } from 'undici';
+import { separateTextAcrossTools } from '../ollama-cli/textAcrossTools';
 
 /**
  * Custom undici dispatcher with no body timeout.
@@ -347,7 +348,10 @@ export class LlamaServerClient implements IModelProvider {
       }
     };
 
-    const wrappedOnEvent = (streamEvent: StreamEvent) => {
+    // Text resuming after a tool call starts a new paragraph instead of running on.
+    const separateText = separateTextAcrossTools();
+    const wrappedOnEvent = (event: StreamEvent) => {
+      const streamEvent = separateText(event);
       if (streamEvent.type === 'done') doneEmitted = true;
 
       eventBatch.push({

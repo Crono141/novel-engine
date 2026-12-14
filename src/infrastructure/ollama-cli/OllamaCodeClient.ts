@@ -17,6 +17,7 @@ import { OllamaCliRunner } from './OllamaCliRunner';
 import { OLLAMA_TOOLS, WRITE_TOOLS } from './tools';
 import type { OllamaToolCall } from './tools';
 import { Agent as UndiciAgent } from 'undici';
+import { separateTextAcrossTools } from './textAcrossTools';
 
 /**
  * Custom undici dispatcher with no body timeout.
@@ -330,7 +331,10 @@ export class OllamaCodeClient implements IModelProvider {
       }
     };
 
-    const wrappedOnEvent = (streamEvent: StreamEvent) => {
+    // Text resuming after a tool call starts a new paragraph instead of running on.
+    const separateText = separateTextAcrossTools();
+    const wrappedOnEvent = (event: StreamEvent) => {
+      const streamEvent = separateText(event);
       if (streamEvent.type === 'done') {
         doneEmitted = true;
       }
