@@ -20,7 +20,8 @@ import {
 import type { ReadGuidance } from '@domain/constants';
 import { TokenEstimator } from './context/TokenEstimator';
 import { summaryForAgent } from '@domain/compaction';
-import { CHANGE_RECORD_HEADING, splitChangeRecord, type PastToolCall } from '@domain/changeRecord';
+import { CHANGE_RECORD_HEADING, ownChangeListNote, splitChangeRecord, type PastToolCall } from '@domain/changeRecord';
+import { NO_FILES_CHANGED_NOTE } from '@domain/fileChangeClaims';
 
 /**
  * ContextBuilder — Builds a lean system prompt with a file manifest
@@ -75,7 +76,37 @@ const EARLIER_WORK_REMINDER_RECORD =
 /** How earlier work shows in the history: as the tool calls themselves (local models). */
 const EARLIER_WORK_REMINDER_TOOLS =
   ' What you changed in earlier replies is in your earlier Edit and Write calls and on the task list — a change exists only if its call succeeded; describing a change in a reply does not make it. '
+  + 'When the author has asked you to make changes (for example "yes, go ahead"), call Edit for each change first, then tell the author what you changed. '
   + 'Plans from earlier in the conversation may already be done or dropped by the author — do not go back to them unless the author asks.)';
+
+/** Stands in for an earlier reply that described changes it never made. */
+export const EMPTY_CLAIM_PLACEHOLDER =
+  '(Novel Engine: this reply described changes to the book, but no Edit or Write call ran, so nothing changed. Its description is left out.)';
+
+const NO_FILES_NOTE_START = `> **Novel Engine:** ${NO_FILES_CHANGED_NOTE.slice(0, 40)}`;
+
+/**
+ * Earlier replies that described changes without making them (the app noted
+ * "No files were changed", or the agent wrote its own change list and nothing
+ * changed) are replaced by a one-line placeholder: left in, their narration is
+ * a template the model copies — describing work instead of doing it.
+ */
+function withoutEmptyClaims(history: { role: MessageRole; content: string }[]): { role: MessageRole; content: string }[] {
+  const out: { role: MessageRole; content: string }[] = [];
+  for (let i = 0; i < history.length; i++) {
+    const message = history[i];
+    const next = history[i + 1];
+    const notedNoChange = next?.role === 'assistant' && next.content.startsWith(NO_FILES_NOTE_START);
+    const ownListNoChange = message.content.includes(ownChangeListNote(false));
+    if (message.role === 'assistant' && (notedNoChange || ownListNoChange)) {
+      out.push({ role: 'assistant', content: EMPTY_CLAIM_PLACEHOLDER });
+      if (notedNoChange) i++;
+      continue;
+    }
+    out.push(message);
+  }
+  return out;
+}
 
 /** An earlier reply with its change record turned into the tool calls it stands for. */
 function withToolCalls(message: { role: MessageRole; content: string }): { role: MessageRole; content: string; toolCalls?: PastToolCall[] } {
@@ -172,7 +203,7 @@ export class ContextBuilder {
     // 6. Conversation history: the summary (if compacted) + what fits
     const { history, dropped } = this.historyFor(messages, turnBudgetTokens, earlierSummary);
     const conversationMessages = withEarlierReadsReminder(
-      params.toolHistory ? history.map(withToolCalls) : history,
+      params.toolHistory ? withoutEmptyClaims(history).map(withToolCalls) : history,
       messages.length > 1 || !!earlierSummary,
       params.toolHistory ? EARLIER_WORK_REMINDER_TOOLS : EARLIER_WORK_REMINDER_RECORD,
     );

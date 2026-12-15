@@ -268,4 +268,22 @@ describe('earlier work and the task list (local models)', () => {
     });
     expect(result.systemPrompt).toContain('1. [x] Ch 1 verbs');
   });
+
+  it('replaces a reply that described changes it never made with a placeholder', () => {
+    const result = builder.build({
+      agentName: 'Verity', agentSystemPrompt: 'V', manifest: makeManifest(), toolHistory: true,
+      messages: [
+        makeMessage('user', 'Polish chapter 2.'),
+        makeMessage('assistant', 'Chapter 2 is polished! Before → After: …'),
+        makeMessage('assistant', '> **Novel Engine:** No files were changed in this turn. The reply above describes a change, but no Write or Edit call succeeded — ask the agent to make the change with its tools.'),
+        makeMessage('user', 'Yes, please proceed.'),
+      ],
+    });
+    expect(result.conversationMessages.map((m) => m.content.slice(0, 40))).toEqual([
+      'Polish chapter 2.',
+      '(Novel Engine: this reply described chan',
+      'Yes, please proceed.\n\n(Note from the app',
+    ]);
+    expect(result.conversationMessages[2].content).toContain('call Edit for each change first');
+  });
 });
