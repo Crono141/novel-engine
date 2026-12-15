@@ -46,6 +46,8 @@ import {
   STORY_PLANNING_MAX_TURNS,
   STORY_PLANNING_PROTECTED_DIRS,
   HOT_TAKE_DISCUSSION_FILE,
+  LLAMA_SERVER_PROVIDER_ID,
+  OLLAMA_CLI_PROVIDER_ID,
   HOT_TAKE_PROTECTED_DIRS,
   HOT_TAKE_PROTECTED_FILES,
   STORY_PLANNING_PROTECTED_FILES,
@@ -65,6 +67,8 @@ import { announcesFileChange, claimsFileChange, hasLeakedToolCall, NO_FILES_CHAN
 import { modelForAgent } from '@domain/agentModels';
 import { HOT_TAKE_START_MESSAGE, deliveredHotTake, hotTakeDiscussion, hotTakeHandoff } from '@domain/hotTakeDiscussion';
 import { readerCoverNote } from '@domain/readerCover';
+import { formatTaskListForAgent } from '@domain/chatTasks';
+import { chatTaskHost } from './chatTaskHost';
 
 /** What the writer's chat shows of a hot-take read running for it: progress, not Ghostlight's text. */
 const READ_PROGRESS_EVENTS = new Set<StreamEvent['type']>(['status', 'multiCallProgress', 'toolUse', 'toolDuration', 'progressStage', 'callStart', 'warning']);
@@ -446,6 +450,15 @@ export class ChatService implements IChatService {
         }
       }
 
+      // The author's own turns get the chat's task list (kept by the app). Local
+      // models also get the task tools, and see earlier replies' edits as the
+      // tool calls they were (not as change lists in their own words).
+      const authorTurn = !hotTakeTalk && !params.hotTakeReview;
+      const toolHistory = activeProvider.providerId === LLAMA_SERVER_PROVIDER_ID || activeProvider.providerId === OLLAMA_CLI_PROVIDER_ID;
+      const tasks = authorTurn ? this.db.getChatTasks(conversationId) : [];
+      const taskList = authorTurn && (toolHistory || tasks.length > 0) ? formatTaskListForAgent(tasks, toolHistory) : undefined;
+      const taskHost = authorTurn && toolHistory ? chatTaskHost(this.db, conversationId) : undefined;
+
       const authorProfileAbsPath = this.fs.getAuthorProfilePath();
       const contextWindow = isStoryPlanning ? planningContextWindow : modelContextWindow;
       // A compacted conversation: its summary stands in for the messages it
@@ -470,6 +483,8 @@ export class ChatService implements IChatService {
           maxContextTokens: contextWindow,
           authorEditsSection,
           readGuidance: isStoryPlanning ? STORY_PLANNING_READ_GUIDANCE : undefined,
+          toolHistory,
+          taskList,
         });
       };
       let summary = afterSummary(this.db.getConversationSummary(conversationId)).summary;
@@ -722,6 +737,7 @@ export class ChatService implements IChatService {
         // The author's own turn: an edit the reply meant to make must not be lost.
         // (Hot-take discussions and reviews make no edits, so their suggestions aren't chased.)
         verifyEdits: !hotTakeTalk && !params.hotTakeReview,
+        taskHost,
         onEvent: providerOnEvent,
       });
 

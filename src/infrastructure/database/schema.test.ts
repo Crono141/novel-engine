@@ -27,6 +27,7 @@ describe('initializeSchema', () => {
     initializeSchema(db);
     expect(names('table').sort()).toEqual([
       'book_tags',
+      'chat_tasks',
       'conversation_files',
       'conversation_summaries',
       'conversation_tags',
@@ -45,6 +46,7 @@ describe('initializeSchema', () => {
     initializeSchema(db);
     expect(names('index').sort()).toEqual([
       'idx_book_tags_name',
+      'idx_chat_tasks_conversation',
       'idx_conversation_files_book',
       'idx_conversation_summaries_conversation',
       'idx_conversations_book_slug',

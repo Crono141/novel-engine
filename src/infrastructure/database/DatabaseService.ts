@@ -26,6 +26,7 @@ import type {
   WordCountSnapshot,
 } from '@domain/types';
 import { initializeSchema } from './schema';
+import type { ChatTask, ChatTaskEdit } from '@domain/chatTasks';
 
 /** Prefix for version rows set aside because another file moved onto their path. */
 const SUPERSEDED_PREFIX = '~superseded-';
@@ -603,6 +604,56 @@ export class DatabaseService implements IDatabaseService {
     };
   }
 
+  // === Chat task lists ===
+
+  getChatTasks(conversationId: string): ChatTask[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, conversation_id, position, text, status, created_by, note, evidence, created_at, updated_at
+         FROM chat_tasks WHERE conversation_id = ? ORDER BY position, rowid`,
+      )
+      .all(conversationId) as ChatTaskRow[];
+    return rows.map(toChatTask);
+  }
+
+  addChatTasks(conversationId: string, texts: string[], createdBy: ChatTask['createdBy']): ChatTask[] {
+    const cleaned = texts.map((t) => t.trim()).filter(Boolean);
+    if (cleaned.length === 0) return [];
+    const last = this.db.prepare('SELECT MAX(position) AS p FROM chat_tasks WHERE conversation_id = ?').get(conversationId) as { p: number | null };
+    let position = (last.p ?? 0) + 1;
+    const insert = this.db.prepare(
+      `INSERT INTO chat_tasks (id, conversation_id, position, text, status, created_by) VALUES (?, ?, ?, ?, 'open', ?)`,
+    );
+    const ids: string[] = [];
+    this.db.transaction(() => {
+      for (const text of cleaned) {
+        const id = nanoid();
+        insert.run(id, conversationId, position++, text, createdBy);
+        ids.push(id);
+      }
+    })();
+    const added = new Set(ids);
+    return this.getChatTasks(conversationId).filter((t) => added.has(t.id));
+  }
+
+  updateChatTask(id: string, change: ChatTaskEdit & { evidence?: string[] }): ChatTask | null {
+    const sets: string[] = [];
+    const values: unknown[] = [];
+    if (change.text !== undefined && change.text.trim()) { sets.push('text = ?'); values.push(change.text.trim()); }
+    if (change.status !== undefined) { sets.push('status = ?'); values.push(change.status); }
+    if (change.note !== undefined) { sets.push('note = ?'); values.push(change.note); }
+    if (change.evidence !== undefined) { sets.push('evidence = ?'); values.push(JSON.stringify(change.evidence)); }
+    if (sets.length > 0) {
+      this.db.prepare(`UPDATE chat_tasks SET ${sets.join(', ')}, updated_at = datetime('now') WHERE id = ?`).run(...values, id);
+    }
+    const row = this.db
+      .prepare(
+        `SELECT id, conversation_id, position, text, status, created_by, note, evidence, created_at, updated_at FROM chat_tasks WHERE id = ?`,
+      )
+      .get(id) as ChatTaskRow | undefined;
+    return row ? toChatTask(row) : null;
+  }
+
   // === Usage ===
 
   recordUsage(record: Omit<UsageRecord, 'timestamp'>): void {
@@ -1140,5 +1191,40 @@ function mapStreamSessionRow(row: StreamSessionRow): StreamSessionRecord {
     finalStage: row.final_stage as ProgressStage,
     filesTouched,
     interrupted: row.interrupted === 1,
+  };
+}
+
+type ChatTaskRow = {
+  id: string;
+  conversation_id: string;
+  position: number;
+  text: string;
+  status: ChatTask['status'];
+  created_by: ChatTask['createdBy'];
+  note: string | null;
+  evidence: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+function toChatTask(row: ChatTaskRow): ChatTask {
+  let evidence: string[] = [];
+  try {
+    const parsed: unknown = row.evidence ? JSON.parse(row.evidence) : [];
+    if (Array.isArray(parsed)) evidence = parsed.filter((e): e is string => typeof e === 'string');
+  } catch {
+    // Unreadable evidence counts as none.
+  }
+  return {
+    id: row.id,
+    conversationId: row.conversation_id,
+    position: row.position,
+    text: row.text,
+    status: row.status,
+    createdBy: row.created_by,
+    note: row.note,
+    evidence,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   };
 }

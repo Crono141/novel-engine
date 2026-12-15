@@ -1,13 +1,14 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import type { OllamaToolCall } from './tools';
-import { WRITE_TOOLS } from './tools';
+import { OLLAMA_TOOLS, TASK_TOOLS, WRITE_TOOLS, type OllamaToolDefinition } from './tools';
 import { BashEmulator } from './BashEmulator';
 import { WebSearcher } from './WebSearcher';
 import { BOOK_ARCHIVE_DIR, looseNameKey } from '@domain/bookPaths';
 import { closestPassage, findEditTarget, trimReplacementLikeOld } from './editMatch';
 import { latexSymbolsToUnicode } from '@domain/latexSymbols';
-import { failureReason, type RecordedChange } from '@domain/changeRecord';
+import { evidenceLine, failureReason, type RecordedChange } from '@domain/changeRecord';
+import { AGENT_TASK_STATUSES, taskListLines, type ChatTaskHost, type ChatTaskStatus } from '@domain/chatTasks';
 
 /**
  * Result of executing a single tool call.
@@ -44,7 +45,17 @@ export class ToolExecutor {
      * directory, so Pitch Room agents can scaffold new book folders).
      */
     private readonly additionalRoots: string[] = [],
+    /** The chat's task list, on the author's own turns (adds TaskAdd / TaskUpdate). */
+    private readonly taskHost?: ChatTaskHost,
   ) {}
+
+  /** The tools this reply offers the model. */
+  toolDefinitions(): OllamaToolDefinition[] {
+    return this.taskHost ? [...OLLAMA_TOOLS, ...TASK_TOOLS] : OLLAMA_TOOLS;
+  }
+
+  /** Where in the change log the next "done" starts collecting what landed. */
+  private evidenceFrom = 0;
 
   /** A file this executor changed: its text before the first change (null if it did not exist). */
   private readonly originals = new Map<string, { path: string; before: string | null }>();
@@ -112,14 +123,21 @@ export class ToolExecutor {
           return await this.executeBash(args);
         case 'WebSearch':
           return await this.executeWebSearch(args);
+        case 'TaskAdd':
+          if (this.taskHost) return this.executeTaskAdd(this.taskHost, args);
+          break;
+        case 'TaskUpdate':
+          if (this.taskHost) return this.executeTaskUpdate(this.taskHost, args);
+          break;
         default:
-          return {
-            toolName: name,
-            isWrite: false,
-            content: `Unknown tool: ${name}`,
-            isError: true,
-          };
+          break;
       }
+      return {
+        toolName: name,
+        isWrite: false,
+        content: `Unknown tool: ${name}`,
+        isError: true,
+      };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (WRITE_TOOLS.has(name)) {
@@ -289,6 +307,61 @@ export class ToolExecutor {
       filePath: result.filePath,
       isWrite: result.isWrite,
       content: result.output || '(no output)',
+      isError: false,
+    };
+  }
+
+  private executeTaskAdd(host: ChatTaskHost, args: Record<string, unknown>): ToolResult {
+    const raw = args.items ?? args.tasks ?? args.item ?? args.text;
+    const items = (Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split('\n') : [])
+      .map((i) => String(i).replace(/^\s*(?:[-*]|\d+[.)])\s*/, '').trim())
+      .filter(Boolean);
+    if (items.length === 0) {
+      return { toolName: 'TaskAdd', isWrite: false, content: 'Nothing added: give the new entries as "items", a list of short lines.', isError: true };
+    }
+    host.add(items);
+    return { toolName: 'TaskAdd', isWrite: false, content: `Added ${items.length}. The task list now:\n${taskListLines(host.list())}`, isError: false };
+  }
+
+  private executeTaskUpdate(host: ChatTaskHost, args: Record<string, unknown>): ToolResult {
+    const number = Number(args.task ?? args.number ?? args.id);
+    const status = String(args.status ?? '').trim().toLowerCase().replace(/[ _]/g, '-');
+    if (!Number.isInteger(number) || number < 1) {
+      return { toolName: 'TaskUpdate', isWrite: false, content: 'Give the entry\'s number on the list as "task".', isError: true };
+    }
+    if (!AGENT_TASK_STATUSES.includes(status as ChatTaskStatus)) {
+      return {
+        toolName: 'TaskUpdate',
+        isWrite: false,
+        content: status === 'dropped'
+          ? 'Only the author can drop an entry. If you think it should go, say so in your reply.'
+          : 'status must be "open", "in-progress" or "done".',
+        isError: true,
+      };
+    }
+    const current = host.list()[number - 1];
+    if (!current) {
+      return { toolName: 'TaskUpdate', isWrite: false, content: `There is no entry ${number}. The task list:\n${taskListLines(host.list())}`, isError: true };
+    }
+    if (current.status === 'dropped') {
+      return { toolName: 'TaskUpdate', isWrite: false, content: `Entry ${number} was dropped by the author — leave it.`, isError: true };
+    }
+    const note = typeof args.note === 'string' && args.note.trim() ? args.note.trim() : undefined;
+    if (status !== 'done') {
+      host.update(number, { status: status as ChatTaskStatus, ...(note ? { note } : {}) });
+      return { toolName: 'TaskUpdate', isWrite: false, content: `Entry ${number} is now ${status}.`, isError: false };
+    }
+    // Done: attach what landed since the reply began, or since the last entry was marked done.
+    const landed = this.log.slice(this.evidenceFrom).flatMap((c) => (c.kind === 'failed' ? [] : [evidenceLine(c)]));
+    this.evidenceFrom = this.log.length;
+    host.update(number, { status: 'done', evidence: landed, ...(note ? { note } : {}) });
+    return {
+      toolName: 'TaskUpdate',
+      isWrite: false,
+      content: landed.length > 0
+        ? `Entry ${number} is done. Landed: ${landed.join('; ')}`
+        : `Entry ${number} is marked done, but no edit has landed since the last entry was marked done, so it shows "no change recorded". `
+          + 'If this entry needed a change, make it now with Edit, then mark it done again.',
       isError: false,
     };
   }

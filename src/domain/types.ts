@@ -1,4 +1,5 @@
 import type { MessageAttachment, SelectedPassage } from './selectedPassage';
+import type { PastToolCall } from './changeRecord';
 // === Agent ===
 
 export type AgentName = 'Spark' | 'Verity' | 'Ghostlight' | 'Lumen' | 'Sable' | 'Forge' | 'Quill' | 'Wrangler' | 'Helper';
@@ -765,7 +766,7 @@ export type SendMessageParams = {
 
 export type AssembledContext = {
   systemPrompt: string;                                    // agent prompt + manifest + guidance
-  conversationMessages: { role: MessageRole; content: string }[];
+  conversationMessages: { role: MessageRole; content: string; toolCalls?: PastToolCall[] }[];
   diagnostics: ContextDiagnostics;
 };
 

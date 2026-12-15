@@ -1,0 +1,57 @@
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import type { ChatTask } from '@domain/chatTasks';
+import { ChatTaskList } from './ChatTaskList';
+import { useChatStore } from '../../stores/chatStore';
+import { renderApp } from '../../../test/renderWithState';
+import { resetStoresBeforeEach } from '../../../test/resetStores';
+
+resetStoresBeforeEach(useChatStore);
+
+const task = (id: string, text: string, status: ChatTask['status'], extra: Partial<ChatTask> = {}): ChatTask => ({
+  id, conversationId: 'chat-1', position: 1, text, status, createdBy: 'agent', note: null, evidence: [], createdAt: '', updatedAt: '', ...extra,
+});
+
+function renderList(tasks: ChatTask[]) {
+  return renderApp(<ChatTaskList conversationId="chat-1" />, {
+    bridge: { tasks: { list: vi.fn(async () => tasks), add: vi.fn(async () => []), update: vi.fn(async () => null) } },
+  });
+}
+
+describe('ChatTaskList', () => {
+  it('shows the entries, what landed, and a done with no change recorded', async () => {
+    renderList([
+      task('a', 'Ch 1 tense', 'done', { evidence: ['01: "goes" → "went"'] }),
+      task('b', 'Ch 1 verbs', 'done'),
+      task('c', 'Ch 2 train', 'in-progress'),
+      task('d', 'Ch 2 wording', 'dropped', { createdBy: 'author' }),
+    ]);
+    expect(await screen.findByText('1 to do · 2 done', { exact: false })).toBeInTheDocument();
+    expect(screen.getByText('Landed: 01: "goes" → "went"')).toBeInTheDocument();
+    expect(screen.getByText('Marked done, but no change was recorded')).toBeInTheDocument();
+    expect(screen.getByText('working')).toBeInTheDocument();
+    expect(screen.getByText('Ch 2 wording').className).toContain('line-through');
+  });
+
+  it('lets the author tick, cross out, restore, reword and add entries', async () => {
+    const { bridge } = renderList([task('a', 'Ch 1 tense', 'open'), task('d', 'Old idea', 'dropped')]);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Mark done: Ch 1 tense' }));
+    await waitFor(() => expect(bridge.tasks.update).toHaveBeenCalledWith('a', { status: 'done' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cross out: Ch 1 tense' }));
+    await waitFor(() => expect(bridge.tasks.update).toHaveBeenCalledWith('a', { status: 'dropped' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Restore: Old idea' }));
+    await waitFor(() => expect(bridge.tasks.update).toHaveBeenCalledWith('d', { status: 'open' }));
+
+    fireEvent.click(screen.getByText('Ch 1 tense'));
+    const box = screen.getByRole('textbox', { name: 'Edit task' });
+    fireEvent.change(box, { target: { value: 'Ch 1: every tense slip' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(bridge.tasks.update).toHaveBeenCalledWith('a', { text: 'Ch 1: every tense slip' }));
+
+    const add = screen.getByRole('textbox', { name: 'Add a task' });
+    fireEvent.change(add, { target: { value: 'Keep "lower belly" in Ch 1' } });
+    fireEvent.keyDown(add, { key: 'Enter' });
+    await waitFor(() => expect(bridge.tasks.add).toHaveBeenCalledWith('chat-1', 'Keep "lower belly" in Ch 1'));
+  });
+});

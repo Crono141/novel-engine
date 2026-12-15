@@ -20,7 +20,7 @@ import {
 import type { ReadGuidance } from '@domain/constants';
 import { TokenEstimator } from './context/TokenEstimator';
 import { summaryForAgent } from '@domain/compaction';
-import { CHANGE_RECORD_HEADING } from '@domain/changeRecord';
+import { CHANGE_RECORD_HEADING, splitChangeRecord, type PastToolCall } from '@domain/changeRecord';
 
 /**
  * ContextBuilder — Builds a lean system prompt with a file manifest
@@ -43,10 +43,19 @@ import { CHANGE_RECORD_HEADING } from '@domain/changeRecord';
 export const EARLIER_READS_RULE =
   '**Files from earlier replies are gone.** A file you read in an earlier reply is not in front of you now — only this conversation is — and the author may have changed it since. '
   + 'Before you quote a line, point to a passage, or suggest new wording for specific text, Read that file in this reply. A passage the author attached to their message counts as read. '
-  + 'Never quote or paraphrase the text from memory; if you cannot check it, say so.'
-  + `\n\n**What you changed is on record.** A reply of yours that changed the book (or tried to) ends with "${CHANGE_RECORD_HEADING}", written by the app from the files themselves. `
+  + 'Never quote or paraphrase the text from memory; if you cannot check it, say so.';
+
+/** What was done, for providers whose history shows the app's change records under the replies. */
+export const EARLIER_WORK_RULE_RECORD =
+  `**What you changed is on record.** A reply of yours that changed the book (or tried to) ends with "${CHANGE_RECORD_HEADING}", written by the app from the files themselves. `
   + 'That record, not a plan or an "applying now" in your own words, is what was done: changes listed there are made, so do not make them again; lines marked "Not made" did not happen. '
   + 'Never write such a record yourself.';
+
+/** What was done, for providers whose history shows earlier replies' tool calls (local models). */
+export const EARLIER_WORK_RULE_TOOLS =
+  '**What you changed is in your tool calls.** The book changes only through Edit and Write calls that succeed — earlier replies show the calls they made and their results. '
+  + 'Saying you made, applied or committed a change does not make it; if you mean to change something, call the tool. Do not redo a change an earlier call already made, '
+  + 'and do not write lists of the changes you made in your replies.';
 
 /**
  * The same rule, repeated beside the author's newest message (models follow
@@ -57,15 +66,32 @@ export const EARLIER_READS_REMINDER =
   '(Note from the app, not the author: you have not read any files in this reply yet. Files you read in earlier replies are no longer in front of you, and the author may have changed them since. '
   + 'If your answer quotes, points to, or suggests new wording for specific lines, Read the file first and quote it exactly — do not work from memory. '
   + 'Reading is not a go-ahead to change anything: if the author is asking for ideas or has not approved a change yet, suggest it and wait; Edit or Write only when the author has asked you to make the change. '
-  + `Answer this message. Plans from earlier in the conversation may already be done (see "${CHANGE_RECORD_HEADING}" under your replies) or dropped by the author — do not go back to them unless the author asks.)`;
+  + 'Answer this message.';
 
-function withEarlierReadsReminder(
-  history: { role: MessageRole; content: string }[],
+/** How earlier work shows in the history: the app's change records under the replies (providers without tool history). */
+const EARLIER_WORK_REMINDER_RECORD =
+  ` Plans from earlier in the conversation may already be done (see "${CHANGE_RECORD_HEADING}" under your replies) or dropped by the author — do not go back to them unless the author asks.)`;
+
+/** How earlier work shows in the history: as the tool calls themselves (local models). */
+const EARLIER_WORK_REMINDER_TOOLS =
+  ' What you changed in earlier replies is in your earlier Edit and Write calls and on the task list — a change exists only if its call succeeded; describing a change in a reply does not make it. '
+  + 'Plans from earlier in the conversation may already be done or dropped by the author — do not go back to them unless the author asks.)';
+
+/** An earlier reply with its change record turned into the tool calls it stands for. */
+function withToolCalls(message: { role: MessageRole; content: string }): { role: MessageRole; content: string; toolCalls?: PastToolCall[] } {
+  if (message.role !== 'assistant') return message;
+  const { text, toolCalls } = splitChangeRecord(message.content);
+  return toolCalls.length > 0 ? { role: message.role, content: text, toolCalls } : { role: message.role, content: text };
+}
+
+function withEarlierReadsReminder<M extends { role: MessageRole; content: string }>(
+  history: M[],
   hasEarlierReplies: boolean,
-): { role: MessageRole; content: string }[] {
+  earlierWork: string = EARLIER_WORK_REMINDER_RECORD,
+): M[] {
   const last = history[history.length - 1];
   if (!hasEarlierReplies || !last || last.role !== 'user') return history;
-  return [...history.slice(0, -1), { ...last, content: `${last.content}\n\n${EARLIER_READS_REMINDER}` }];
+  return [...history.slice(0, -1), { ...last, content: `${last.content}\n\n${EARLIER_READS_REMINDER}${earlierWork}` }];
 }
 
 export class ContextBuilder {
@@ -89,11 +115,19 @@ export class ContextBuilder {
     authorEditsSection?: string;
     /** Replaces the agent's default read guidance (e.g. Spark in a planning session). */
     readGuidance?: ReadGuidance;
+    /**
+     * The provider is sent earlier replies' edits as tool calls (local models):
+     * each reply's change record becomes the tool calls it stands for, and no
+     * change list stays in the reply's words.
+     */
+    toolHistory?: boolean;
+    /** The chat's task list, as the app keeps it (see @domain/chatTasks). */
+    taskList?: string;
   }): AssembledContext {
     const { agentName, agentSystemPrompt, manifest, messages, purposeInstructions, thinkingBudget, authorProfilePath, seriesBiblePath, maxContextTokens, authorEditsSection, readGuidance, earlierSummary } = params;
 
     // 1. Build file manifest section
-    const manifestSection = this.buildManifestSection(manifest, agentName);
+    const manifestSection = this.buildManifestSection(manifest, agentName, params.toolHistory ? EARLIER_WORK_RULE_TOOLS : EARLIER_WORK_RULE_RECORD);
 
     // 2. Build read guidance section (only for creative agents)
     // Replace bare 'author-profile.md' with absolute path so the agent can find it
@@ -119,6 +153,7 @@ export class ContextBuilder {
       sections.push(`### Series Context\nThis book is part of a series. The shared series bible is at: \`${seriesBiblePath}\`\nRead it for cross-volume character details, world rules, and timeline.`);
     }
     if (purposeInstructions) sections.push(purposeInstructions);
+    if (params.taskList) sections.push(params.taskList);
 
     const systemPrompt = sections.join('\n\n');
 
@@ -136,7 +171,11 @@ export class ContextBuilder {
 
     // 6. Conversation history: the summary (if compacted) + what fits
     const { history, dropped } = this.historyFor(messages, turnBudgetTokens, earlierSummary);
-    const conversationMessages = withEarlierReadsReminder(history, messages.length > 1 || !!earlierSummary);
+    const conversationMessages = withEarlierReadsReminder(
+      params.toolHistory ? history.map(withToolCalls) : history,
+      messages.length > 1 || !!earlierSummary,
+      params.toolHistory ? EARLIER_WORK_REMINDER_TOOLS : EARLIER_WORK_REMINDER_RECORD,
+    );
 
     // 7. Build diagnostics
     const addedContent = [manifestSection, guidanceSection ?? '', writeInstructions].join('\n');
@@ -159,7 +198,7 @@ export class ContextBuilder {
    * Build the file manifest section.
    * Lists all files with word counts so the agent knows what's available to Read.
    */
-  private buildManifestSection(manifest: ProjectManifest, agentName: AgentName): string {
+  private buildManifestSection(manifest: ProjectManifest, agentName: AgentName, earlierWorkRule: string): string {
     const lines: string[] = [];
     lines.push('## Active Book');
     lines.push('');
@@ -176,6 +215,8 @@ export class ContextBuilder {
     lines.push('The following files exist in this book\'s directory. Use the **Read** tool to load any files you need for this task. Do not guess at file contents — read them.');
     lines.push('');
     lines.push(EARLIER_READS_RULE);
+    lines.push('');
+    lines.push(earlierWorkRule);
     lines.push('');
 
     if (manifest.files.length === 0) {

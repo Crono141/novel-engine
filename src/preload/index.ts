@@ -69,6 +69,7 @@ import type { ChapterStructureResult } from '@domain/interfaces';
 import type { ChapterSection } from '@domain/chapterLayout';
 import type { ConversationSummary } from '@domain/compaction';
 import type { BookTag, ChatListEntry, ChatMetaPatch } from '@domain/chatLibrary';
+import type { ChatTask, ChatTaskEdit } from '@domain/chatTasks';
 
 const api = {
   // Settings
@@ -291,6 +292,12 @@ const api = {
   },
 
   // Chat library (find, tag and manage a book's chats)
+  // A chat's task list (kept by the app; the author can edit it)
+  tasks: {
+    list: (conversationId: string): Promise<ChatTask[]> => ipcRenderer.invoke('tasks:list', conversationId),
+    add: (conversationId: string, text: string): Promise<ChatTask[]> => ipcRenderer.invoke('tasks:add', conversationId, text),
+    update: (id: string, edit: ChatTaskEdit): Promise<ChatTask | null> => ipcRenderer.invoke('tasks:update', id, edit),
+  },
   chats: {
     list: (bookSlug: string): Promise<ChatListEntry[]> => ipcRenderer.invoke('chats:list', bookSlug),
     search: (bookSlug: string, query: string): Promise<string[]> => ipcRenderer.invoke('chats:search', bookSlug, query),

@@ -14,11 +14,12 @@ import { compactToolHistory } from './contextCompactor';
 import { contextWindowFrom, kvBytesPerToken, memoryCeilingTokens, requestedContext } from './contextSizing';
 import { systemMemory, type MemoryReaders } from './systemMemory';
 import { OllamaCliRunner } from './OllamaCliRunner';
-import { OLLAMA_TOOLS, WRITE_TOOLS } from './tools';
+import { OLLAMA_TOOLS, WRITE_TOOLS, type OllamaToolDefinition } from './tools';
 import type { OllamaToolCall } from './tools';
 import { Agent as UndiciAgent } from 'undici';
 import { separateTextAcrossTools } from './textAcrossTools';
-import { formatChangeRecord } from '@domain/changeRecord';
+import { formatChangeRecord, ownChangeListNote, writesOwnChangeList, type PastToolCall } from '@domain/changeRecord';
+import type { ChatTaskHost } from '@domain/chatTasks';
 
 /**
  * Custom undici dispatcher with no body timeout.
@@ -276,7 +277,7 @@ export class OllamaCodeClient implements IModelProvider {
   async sendMessage(params: {
     model: string;
     systemPrompt: string;
-    messages: { role: MessageRole; content: string }[];
+    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[] }[];
     maxTokens: number;
     thinkingBudget?: number;
     maxTurns?: number;
@@ -286,6 +287,8 @@ export class OllamaCodeClient implements IModelProvider {
     conversationId?: string;
     /** Check at the end that the edits the reply meant to make were saved (main chat turns). */
     verifyEdits?: boolean;
+    /** The chat's task list for the agent's task tools (the author's own turns, local-model providers). */
+    taskHost?: ChatTaskHost;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void> {
     const { model, systemPrompt, messages, bookSlug } = params;
@@ -377,7 +380,7 @@ export class OllamaCodeClient implements IModelProvider {
     const bookDir = bookSlug
       ? path.join(this.booksDir, bookSlug)
       : (params.workingDir ?? this.booksDir);
-    const toolExecutor = new ToolExecutor(bookDir, [this.booksDir]);
+    const toolExecutor = new ToolExecutor(bookDir, [this.booksDir], params.taskHost);
     const editCheck = params.verifyEdits ? new EditCheck(() => toolExecutor.record()) : null;
     // The author's turns end with the reply's change record: what it changed in
     // the book and what didn't land. It is saved with the reply, so later turns
@@ -387,6 +390,7 @@ export class OllamaCodeClient implements IModelProvider {
       if (!editCheck || recordEmitted) return;
       recordEmitted = true;
       const record = formatChangeRecord(toolExecutor.record());
+      if (writesOwnChangeList(totalText)) wrappedOnEvent({ type: 'textDelta', text: `\n\n${ownChangeListNote(record !== null)}` });
       if (record) wrappedOnEvent({ type: 'textDelta', text: `\n\n---\n\n${record}` });
     };
     const repeatGuard = new RepeatGuard();
@@ -493,6 +497,7 @@ export class OllamaCodeClient implements IModelProvider {
           apiMessages,
           thinkingEnabled,
           toolsEnabled,
+          tools: toolExecutor.toolDefinitions(),
           contextWindow: numCtx,
           controller,
           tracker,
@@ -762,6 +767,7 @@ export class OllamaCodeClient implements IModelProvider {
     apiMessages: OllamaMessage[];
     thinkingEnabled: boolean;
     toolsEnabled: boolean;
+    tools: OllamaToolDefinition[];
     contextWindow?: number;
     controller: AbortController;
     tracker: StreamSessionTracker;
@@ -785,7 +791,7 @@ export class OllamaCodeClient implements IModelProvider {
           messages: apiMessages,
           stream: true,
           think,
-          ...(tools ? { tools: OLLAMA_TOOLS } : {}),
+          ...(tools ? { tools: params.tools } : {}),
           ...(contextWindow ? { options: { num_ctx: contextWindow } } : {}),
         }),
         signal: controller.signal,
@@ -1169,7 +1175,7 @@ export class OllamaCodeClient implements IModelProvider {
    */
   private buildChatMessages(
     systemPrompt: string,
-    messages: { role: MessageRole; content: string }[],
+    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[] }[],
   ): OllamaMessage[] {
     const apiMessages: OllamaMessage[] = [];
 
@@ -1178,6 +1184,16 @@ export class OllamaCodeClient implements IModelProvider {
     }
 
     for (const msg of messages) {
+      // An earlier reply's edits, as the tool calls they were (rebuilt from its
+      // change record), so the model sees that work is done through tools.
+      if (msg.role === 'assistant' && msg.toolCalls?.length) {
+        apiMessages.push({
+          role: 'assistant',
+          content: '',
+          tool_calls: msg.toolCalls.map((call) => ({ function: { name: call.name, arguments: call.arguments } })),
+        });
+        for (const call of msg.toolCalls) apiMessages.push({ role: 'tool', content: call.result });
+      }
       apiMessages.push({
         role: msg.role === 'user' ? 'user' : 'assistant',
         content: msg.content,

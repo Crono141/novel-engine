@@ -11,11 +11,12 @@ import { EditCheck } from '../ollama-cli/EditCheck';
 import { stripLeakedToolCallMarkers } from '@domain/fileChangeClaims';
 import { RepeatGuard, repeatedCallMessage } from '../ollama-cli/repeatGuard';
 import { compactToolHistory } from '../ollama-cli/contextCompactor';
-import { OLLAMA_TOOLS, WRITE_TOOLS } from '../ollama-cli/tools';
+import { OLLAMA_TOOLS, WRITE_TOOLS, type OllamaToolDefinition } from '../ollama-cli/tools';
 import type { OllamaToolCall } from '../ollama-cli/tools';
 import { Agent as UndiciAgent } from 'undici';
 import { separateTextAcrossTools } from '../ollama-cli/textAcrossTools';
-import { formatChangeRecord } from '@domain/changeRecord';
+import { formatChangeRecord, ownChangeListNote, writesOwnChangeList, type PastToolCall } from '@domain/changeRecord';
+import type { ChatTaskHost } from '@domain/chatTasks';
 
 /**
  * Custom undici dispatcher with no body timeout.
@@ -294,7 +295,7 @@ export class LlamaServerClient implements IModelProvider {
   async sendMessage(params: {
     model: string;
     systemPrompt: string;
-    messages: { role: MessageRole; content: string }[];
+    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[] }[];
     maxTokens: number;
     thinkingBudget?: number;
     maxTurns?: number;
@@ -304,6 +305,8 @@ export class LlamaServerClient implements IModelProvider {
     conversationId?: string;
     /** Check at the end that the edits the reply meant to make were saved (main chat turns). */
     verifyEdits?: boolean;
+    /** The chat's task list for the agent's task tools (the author's own turns, local-model providers). */
+    taskHost?: ChatTaskHost;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void> {
     const { model, systemPrompt, messages, bookSlug } = params;
@@ -380,7 +383,7 @@ export class LlamaServerClient implements IModelProvider {
     const bookDir = bookSlug
       ? path.join(this.booksDir, bookSlug)
       : (params.workingDir ?? this.booksDir);
-    const toolExecutor = new ToolExecutor(bookDir, [this.booksDir]);
+    const toolExecutor = new ToolExecutor(bookDir, [this.booksDir], params.taskHost);
     const editCheck = params.verifyEdits ? new EditCheck(() => toolExecutor.record()) : null;
     // The author's turns end with the reply's change record: what it changed in
     // the book and what didn't land. It is saved with the reply, so later turns
@@ -390,6 +393,7 @@ export class LlamaServerClient implements IModelProvider {
       if (!editCheck || recordEmitted) return;
       recordEmitted = true;
       const record = formatChangeRecord(toolExecutor.record());
+      if (writesOwnChangeList(totalText)) wrappedOnEvent({ type: 'textDelta', text: `\n\n${ownChangeListNote(record !== null)}` });
       if (record) wrappedOnEvent({ type: 'textDelta', text: `\n\n---\n\n${record}` });
     };
     const repeatGuard = new RepeatGuard();
@@ -480,6 +484,7 @@ export class LlamaServerClient implements IModelProvider {
             }
           : wrappedOnEvent;
         const turnResult = await this.streamTurnWithRetry({
+          tools: toolExecutor.toolDefinitions(),
           model,
           apiMessages,
           maxTokens: params.maxTokens,
@@ -765,11 +770,12 @@ export class LlamaServerClient implements IModelProvider {
     tracker: StreamSessionTracker;
     wrappedOnEvent: (event: StreamEvent) => void;
     turn: number;
+    tools: OllamaToolDefinition[];
   }): Promise<TurnResult> {
     const { model, apiMessages, maxTokens, thinkingBudget, controller, tracker, wrappedOnEvent, turn } = params;
 
     // Convert tool definitions to OpenAI format
-    const tools = OLLAMA_TOOLS.map((t) => ({
+    const tools = params.tools.map((t) => ({
       type: 'function' as const,
       function: {
         name: t.function.name,
@@ -1122,7 +1128,7 @@ export class LlamaServerClient implements IModelProvider {
    */
   private buildChatMessages(
     systemPrompt: string,
-    messages: { role: MessageRole; content: string }[],
+    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[] }[],
   ): OpenAIMessage[] {
     const apiMessages: OpenAIMessage[] = [];
 
@@ -1131,6 +1137,17 @@ export class LlamaServerClient implements IModelProvider {
     }
 
     for (const msg of messages) {
+      // An earlier reply's edits, as the tool calls they were (rebuilt from its
+      // change record), so the model sees that work is done through tools.
+      if (msg.role === 'assistant' && msg.toolCalls?.length) {
+        const calls = msg.toolCalls.map((call) => ({
+          id: `call_${nanoid(8)}`,
+          type: 'function' as const,
+          function: { name: call.name, arguments: JSON.stringify(call.arguments) },
+        }));
+        apiMessages.push({ role: 'assistant', content: null, tool_calls: calls });
+        msg.toolCalls.forEach((call, i) => apiMessages.push({ role: 'tool', tool_call_id: calls[i].id, content: call.result }));
+      }
       apiMessages.push({
         role: msg.role === 'user' ? 'user' : 'assistant',
         content: msg.content,

@@ -674,6 +674,37 @@ describe('end-of-reply edit check (verifyEdits)', () => {
     expect(fetchCalls.filter((c) => c.url.endsWith('/v1/chat/completions'))).toHaveLength(1);
   });
 
+  it('says so when the agent writes its own change list', async () => {
+    stubFetch([text('All done!\n\n**Changes made in this reply** (recorded by Novel Engine)\n- ch1: polished')]);
+    await send({ verifyEdits: true });
+    expect(shownText()).toContain('written by the agent itself, not recorded by the app. No file was changed in this reply.');
+  });
+
+  it("sends earlier replies' edits as tool calls, and offers the task tools only with a task list", async () => {
+    stubFetch([text('Chapter 2 next.'), text('ok')]);
+    await send({
+      messages: [
+        { role: 'user', content: 'Polish chapter 1.' },
+        { role: 'assistant', content: 'Tightened.', toolCalls: [{ name: 'Edit', arguments: { file_path: CHAPTER, old_string: 'a', new_string: 'b' }, result: 'Successfully edited' }] },
+        { role: 'user', content: 'Now chapter 2.' },
+      ],
+      taskHost: { list: () => [], add: () => [], update: () => null },
+    });
+    const messages = chatBody(0).messages as Json[];
+    expect(messages.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'tool', 'assistant', 'user']);
+    const call = (messages[2].tool_calls as Json[])[0] as { function: { name: string; arguments: string }; id: string };
+    expect(call.function.name).toBe('Edit');
+    expect(JSON.parse(call.function.arguments)).toEqual({ file_path: CHAPTER, old_string: 'a', new_string: 'b' });
+    expect(messages[3]).toMatchObject({ role: 'tool', tool_call_id: call.id, content: 'Successfully edited' });
+    expect(messages[4]).toMatchObject({ role: 'assistant', content: 'Tightened.' });
+    const offered = (chatBody(0).tools as { function: { name: string } }[]).map((t) => t.function.name);
+    expect(offered).toContain('TaskUpdate');
+
+    await send();
+    const plain = (chatBody(1).tools as { function: { name: string } }[]).map((t) => t.function.name);
+    expect(plain).not.toContain('TaskUpdate');
+  });
+
   it('is off unless asked for (pipeline steps, summaries, titles), and so is the record', async () => {
     stubFetch([failingEdit('Missing A.'), text('Applying now...<tool_call|>')]);
     await send();
