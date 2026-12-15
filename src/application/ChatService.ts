@@ -182,6 +182,8 @@ export class ChatService implements IChatService {
     callId?: string;
     /** A passage the writer had selected in the chapter beside the chat. */
     selection?: SelectedPassage;
+    /** Auto Draft's own request: already-approved drafting — no task list or task rules this turn. */
+    autoDraft?: boolean;
     /** Verity reviewing a hot take brought into the chat: talk only, no file changes. */
     hotTakeReview?: boolean;
     onEvent: (event: StreamEvent) => void;
@@ -454,7 +456,7 @@ export class ChatService implements IChatService {
       // The author's own turns get the chat's task list (kept by the app). Local
       // models also get the task tools, and see earlier replies' edits as the
       // tool calls they were (not as change lists in their own words).
-      const authorTurn = !hotTakeTalk && !params.hotTakeReview;
+      const authorTurn = !hotTakeTalk && !params.hotTakeReview && !params.autoDraft;
       const toolHistory = activeProvider.providerId === LLAMA_SERVER_PROVIDER_ID || activeProvider.providerId === OLLAMA_CLI_PROVIDER_ID;
       const tasks = authorTurn ? this.db.getChatTasks(conversationId) : [];
       const taskList = authorTurn && (toolHistory || tasks.length > 0) ? formatTaskListForAgent(tasks, toolHistory) : undefined;

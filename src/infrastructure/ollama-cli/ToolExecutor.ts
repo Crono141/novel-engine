@@ -57,16 +57,17 @@ export class ToolExecutor {
     } = {},
   ) {}
 
-  /** The reply put a plan on the task list: it waits for the author's go-ahead before changing anything. */
-  private planListed = false;
+  /** The entry each change-log entry was made for (the entry in progress at the time), by log index. */
+  private readonly madeFor: (string | null)[] = [];
+  /** The entry most recently marked in progress in this reply. */
+  private working: string | null = null;
 
   /** The tools this reply offers the model. */
   toolDefinitions(): OllamaToolDefinition[] {
     return this.taskHost ? [...OLLAMA_TOOLS, ...TASK_TOOLS] : OLLAMA_TOOLS;
   }
 
-  /** Where in the change log the next "done" starts collecting what landed. */
-  private evidenceFrom = 0;
+
 
   /** A file this executor changed: its text before the first change (null if it did not exist). */
   private readonly originals = new Map<string, { path: string; before: string | null }>();
@@ -125,9 +126,9 @@ export class ToolExecutor {
         case 'Read':
           return await this.executeRead(args);
         case 'Write':
-          return this.heldForGoAhead('Write') ?? await this.executeWrite(args);
+          return this.needsTaskInProgress('Write') ?? await this.forEntry(() => this.executeWrite(args));
         case 'Edit':
-          return this.heldForGoAhead('Edit') ?? await this.executeEdit(args);
+          return this.needsTaskInProgress('Edit') ?? await this.forEntry(() => this.executeEdit(args));
         case 'LS':
           return await this.executeLS(args);
         case 'Bash':
@@ -338,14 +339,29 @@ export class ToolExecutor {
     };
   }
 
-  /** After TaskAdd in this reply, edits wait for the author's go-ahead (the plan is theirs to approve first). */
-  private heldForGoAhead(toolName: string): ToolResult | null {
-    if (!this.planListed) return null;
+  /**
+   * On the author's turns, every change belongs to a task: an Edit or Write
+   * runs only while an entry on the list is in progress. So the work shows on
+   * the list as it happens, and each change is credited to its entry.
+   */
+  /** Run a change and note which entry it was made for (the one being worked on). */
+  private async forEntry(run: () => Promise<ToolResult>): Promise<ToolResult> {
+    const before = this.log.length;
+    const result = await run();
+    const inProgress = this.taskHost?.list().filter((t) => t.status === 'in-progress') ?? [];
+    const owner = inProgress.find((t) => t.id === this.working)?.id ?? inProgress[inProgress.length - 1]?.id ?? null;
+    for (let i = before; i < this.log.length; i++) this.madeFor[i] = owner;
+    return result;
+  }
+
+  private needsTaskInProgress(toolName: string): ToolResult | null {
+    if (!this.taskHost) return null;
+    if (this.taskHost.list().some((t) => t.status === 'in-progress')) return null;
     return {
       toolName,
       isWrite: false,
-      content: 'Not changed: you put the plan on the task list in this reply, so the author reviews it first. '
-        + 'Make no changes now — tell the author the list is ready and wait for their go-ahead.',
+      content: 'Not changed: no entry on the task list is in progress. Every change belongs to a task — '
+        + 'add it with TaskAdd if it isn\'t on the list (break a bigger request into one entry per change), mark it with TaskUpdate status "in-progress", then make the change.',
       isError: true,
     };
   }
@@ -359,7 +375,6 @@ export class ToolExecutor {
       return { toolName: 'TaskAdd', isWrite: false, content: 'Nothing added: give the new entries as "items", a list of short lines.', isError: true };
     }
     host.add(items);
-    this.planListed = true;
     return { toolName: 'TaskAdd', isWrite: false, content: `Added ${items.length}. The task list now:\n${taskListLines(host.list())}`, isError: false };
   }
 
@@ -387,21 +402,27 @@ export class ToolExecutor {
       return { toolName: 'TaskUpdate', isWrite: false, content: `Entry ${number} was dropped by the author — leave it.`, isError: true };
     }
     const note = typeof args.note === 'string' && args.note.trim() ? args.note.trim() : undefined;
+    // The list as it stands now — the author may have crossed out or reworded entries while this reply runs.
+    const listNow = (): string => `\n\nThe task list now:\n${taskListLines(host.list())}\n(Entries marked [-] were crossed out by the author: skip them.)`;
     if (status !== 'done') {
+      if (status === 'in-progress') this.working = current.id;
       host.update(number, { status: status as ChatTaskStatus, ...(note ? { note } : {}) });
-      return { toolName: 'TaskUpdate', isWrite: false, content: `Entry ${number} is now ${status}.`, isError: false };
+      return { toolName: 'TaskUpdate', isWrite: false, content: `Entry ${number} is now ${status}.${listNow()}`, isError: false };
     }
-    // Done: attach what landed since the reply began, or since the last entry was marked done.
-    const landed = this.log.slice(this.evidenceFrom).flatMap((c) => (c.kind === 'failed' ? [] : [evidenceLine(c)]));
-    this.evidenceFrom = this.log.length;
+    // Done: the changes that landed while this entry was being worked on.
+    const landed: string[] = [];
+    this.log.forEach((change, i) => {
+      if (change.kind !== 'failed' && this.madeFor[i] === current.id) landed.push(evidenceLine(change));
+    });
+    if (this.working === current.id) this.working = null;
     host.update(number, { status: 'done', evidence: landed, ...(note ? { note } : {}) });
     return {
       toolName: 'TaskUpdate',
       isWrite: false,
-      content: landed.length > 0
+      content: (landed.length > 0
         ? `Entry ${number} is done. Landed: ${landed.join('; ')}`
-        : `Entry ${number} is marked done, but no edit has landed since the last entry was marked done, so it shows "no change recorded". `
-          + 'If this entry needed a change, make it now with Edit, then mark it done again.',
+        : `Entry ${number} is marked done, but no change has landed for it, so it shows "no change recorded". `
+          + 'If this entry needed a change, mark it in progress, make the change with Edit, then mark it done again.') + listNow(),
       isError: false,
     };
   }

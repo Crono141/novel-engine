@@ -674,6 +674,13 @@ describe('end-of-reply edit check (verifyEdits)', () => {
     expect(fetchCalls.filter((c) => c.url.endsWith('/v1/chat/completions'))).toHaveLength(1);
   });
 
+  it('asks once for an answer when a reply comes back empty', async () => {
+    stubFetch([text(''), text('Here is the plan.')]);
+    await send({ verifyEdits: true });
+    expect(String((chatBody(1).messages as Json[]).at(-1)?.content)).toContain('your reply came through empty');
+    expect(shownText()).toContain('Here is the plan.');
+  });
+
   it('says so when the agent writes its own change list', async () => {
     stubFetch([text('All done!\n\n**Changes made in this reply** (recorded by Novel Engine)\n- ch1: polished')]);
     await send({ verifyEdits: true });

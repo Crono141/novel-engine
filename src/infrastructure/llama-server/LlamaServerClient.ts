@@ -391,6 +391,7 @@ export class LlamaServerClient implements IModelProvider {
     // the book and what didn't land. It is saved with the reply, so later turns
     // (and the author) can see what was already done.
     let recordEmitted = false;
+    let emptyNudged = false;
     const emitChangeRecord = (): void => {
       if (!editCheck || recordEmitted) return;
       recordEmitted = true;
@@ -517,6 +518,14 @@ export class LlamaServerClient implements IModelProvider {
         );
 
         if (turnResult.toolCalls.length === 0) {
+          // The model stopped without a word (it happens after a big read): ask once for the answer.
+          if (editCheck && !emptyNudged && !turnResult.contentText.trim() && !totalText.trim()) {
+            emptyNudged = true;
+            console.warn(`[LlamaServerClient] Empty reply after turn ${turn + 1} — asking the model to answer`);
+            wrappedOnEvent({ type: 'status', message: 'No answer came through — asking again…' });
+            apiMessages.push({ role: 'user', content: EMPTY_REPLY_NUDGE });
+            continue;
+          }
           // Before finishing, make sure what the reply meant to change was saved.
           const check = editCheck ? await editCheck.next() : null;
           if (check) {
@@ -1210,3 +1219,8 @@ interface OpenAIChatChunk {
     total_tokens?: number;
   };
 }
+
+/** Sent once when a reply ends with no text and no tool call (the author would see nothing). */
+const EMPTY_REPLY_NUDGE =
+  '(Note from Novel Engine, not the author: your reply came through empty — the author sees nothing. Answer the author\'s last message now, '
+  + 'following your instructions; if it asks you to make changes, put the steps on the task list and start.)';

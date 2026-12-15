@@ -59,19 +59,37 @@ describe('task tools', () => {
     expect(result.content).toContain('1. [ ] Ch 1: goes → went\n2. [ ] Ch 1: turned → snapped');
   });
 
-  it('a done entry carries the edits that landed since the last one was marked done', async () => {
+  it('every change needs an entry in progress; done entries carry the changes made for them', async () => {
+    const refused = await call('Edit', { file_path: CHAPTER, old_string: 'goes gray', new_string: 'went gray' });
+    expect(refused.isError).toBe(true);
+    expect(refused.content).toContain('no entry on the task list is in progress');
+    expect(await fs.readFile(path.join(dir, CHAPTER), 'utf-8')).toContain('goes gray');
+
     await call('TaskAdd', { items: ['tense', 'verbs'] });
-    executor = new ToolExecutor(dir, [], host); // the author's go-ahead: a new reply
     await call('TaskUpdate', { task: 1, status: 'in-progress' });
     await call('Edit', { file_path: CHAPTER, old_string: 'goes gray', new_string: 'went gray' });
+    await call('TaskUpdate', { task: 2, status: 'in-progress' });
+    await call('Edit', { file_path: CHAPTER, old_string: 'Heads turned', new_string: 'Heads snapped' });
     const first = await call('TaskUpdate', { task: 1, status: 'done' });
     expect(first.content).toContain('Entry 1 is done. Landed: 01-start: "goes gray" → "went gray"');
-    expect(host.tasks[0].evidence).toEqual(['01-start: "goes gray" → "went gray"']);
+    expect(first.content).toContain('The task list now:');
+    await call('TaskUpdate', { task: 2, status: 'done' });
+    expect(host.tasks.map((t) => t.evidence)).toEqual([['01-start: "goes gray" → "went gray"'], ['01-start: "Heads turned" → "Heads snapped"']]);
+  });
 
-    // Nothing landed since: "done" is recorded as done without a change, and the agent is told so.
-    const second = await call('TaskUpdate', { task: 2, status: 'done' });
-    expect(second.content).toContain('no edit has landed since the last entry was marked done');
-    expect(host.tasks[1]).toMatchObject({ status: 'done', evidence: [] });
+  it('a done with nothing made for it says so', async () => {
+    await call('TaskAdd', { items: ['tense'] });
+    const result = await call('TaskUpdate', { task: 1, status: 'done' });
+    expect(result.content).toContain('no change has landed for it');
+    expect(host.tasks[0]).toMatchObject({ status: 'done', evidence: [] });
+  });
+
+  it("shows the author's mid-reply changes to the list when an entry changes state", async () => {
+    await call('TaskAdd', { items: ['one', 'two'] });
+    host.tasks[1].status = 'dropped'; // the author crosses out entry 2 while the reply runs
+    const result = await call('TaskUpdate', { task: 1, status: 'in-progress' });
+    expect(result.content).toContain('2. [-] two');
+    expect(result.content).toContain('crossed out by the author: skip them');
   });
 
   it("refuses to drop (the author's call), unknown entries, and dropped ones", async () => {
@@ -87,18 +105,16 @@ describe('task tools', () => {
     expect((await call('TaskAdd', { items: ['x'] })).content).toBe('Unknown tool: TaskAdd');
   });
 
-  it('a reply that listed the plan makes no edits: they wait for the go-ahead', async () => {
-    await call('TaskAdd', { items: ['Ch 1: goes → went'] });
-    const edit = await call('Edit', { file_path: CHAPTER, old_string: 'goes gray', new_string: 'went gray' });
-    expect(edit.isError).toBe(true);
-    expect(edit.content).toContain('wait for their go-ahead');
-    expect(await fs.readFile(path.join(dir, CHAPTER), 'utf-8')).toContain('goes gray');
-    expect(executor.record()).toEqual([]);
-  });
 });
 
 describe('whole-chapter rewrites on the author\'s turns', () => {
+  const startTask = async () => {
+    await call('TaskAdd', { items: ['work'] });
+    await call('TaskUpdate', { task: host.tasks.length, status: 'in-progress' });
+  };
+
   it('are refused for an existing chapter, pointing to Edit, and recorded as not made', async () => {
+    await startTask();
     const result = await call('Write', { file_path: CHAPTER, content: 'All new.' });
     expect(result.isError).toBe(true);
     expect(result.content).toContain('Change an existing chapter with Edit');
@@ -110,6 +126,7 @@ describe('whole-chapter rewrites on the author\'s turns', () => {
 
   it('are allowed when the author asked for a rewrite, for a new chapter, and outside the author\'s turns', async () => {
     executor = new ToolExecutor(dir, [], host, { allowChapterRewrite: true });
+    await startTask();
     expect((await call('Write', { file_path: CHAPTER, content: 'Rewritten.' })).isError).toBe(false);
     executor = new ToolExecutor(dir, [], host);
     expect((await call('Write', { file_path: 'chapters/02-next/draft.md', content: 'New chapter.' })).isError).toBe(false);
@@ -120,7 +137,9 @@ describe('whole-chapter rewrites on the author\'s turns', () => {
   it("reads a rewrite request in the author's words", () => {
     expect(asksForRewrite('Rewrite chapter 3 from the bathroom on.')).toBe(true);
     expect(asksForRewrite('Can you redraft the ending?')).toBe(true);
-    expect(asksForRewrite('Start over on the train scene.')).toBe(true);
+    expect(asksForRewrite('Rewrite the whole chapter, it isn\'t working.')).toBe(true);
+    expect(asksForRewrite('Write chapter 2 from scratch.')).toBe(true);
     expect(asksForRewrite('We need to apply some spit and polish to the manuscript.')).toBe(false);
+    expect(asksForRewrite('Rewrite the awkward sentences in chapter 2.')).toBe(false);
   });
 });

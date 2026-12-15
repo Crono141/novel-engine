@@ -378,6 +378,7 @@ export const useAutoDraftStore = create<AutoDraftState>((set, get) => ({
             conversationId,
             bookSlug,
             callId,
+            autoDraft: true,
           });
         } catch {
           // send() rejected — will be caught by the error detection below

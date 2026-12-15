@@ -284,6 +284,6 @@ describe('earlier work and the task list (local models)', () => {
       '(Novel Engine: this reply described chan',
       'Yes, please proceed.\n\n(Note from the app',
     ]);
-    expect(result.conversationMessages[2].content).toContain('call Edit for each change first');
+    expect(result.conversationMessages[2].content).toContain('put the steps on the task list with TaskAdd, then work through them one at a time');
   });
 });
