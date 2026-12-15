@@ -361,6 +361,34 @@ describe('sendMessage — happy path', () => {
   });
 });
 
+describe("Verity's book reference", () => {
+  it('Verity gets the current outline, bible and plan in her instructions; other agents don\'t', async () => {
+    h = makeHarness({
+      fsFiles: {
+        'source/scene-outline.md': 'OUTLINE: Ch 1 Infection, Ch 2 Onset',
+        'source/story-bible.md': 'BIBLE: Kaori Takahashi, Hana',
+        'source/story-plan.md': 'PLAN: the fever runs two days',
+      },
+    });
+    const verity = await newConversation('pipeline', 'Verity', 'first-draft');
+    await send(verity, { agentName: 'Verity', message: 'Polish chapter 2.' });
+    const prompt = h.provider.calls[0].systemPrompt;
+    expect(prompt).toContain('## Book reference (current, kept by Novel Engine)');
+    for (const text of ['OUTLINE: Ch 1 Infection', 'BIBLE: Kaori Takahashi', 'PLAN: the fever runs two days']) expect(prompt).toContain(text);
+
+    // Changed on disk: the next turn has the new text.
+    await h.fs.writeFile('test-book', 'source/story-bible.md', 'BIBLE: Kaori Takahashi, Hana, Hiro');
+    h.provider.scriptNext([{ type: 'done', inputTokens: 0, outputTokens: 0, thinkingTokens: 0, filesTouched: {} }]);
+    await send(verity, { agentName: 'Verity', message: 'And chapter 3.' });
+    expect(h.provider.calls[1].systemPrompt).toContain('BIBLE: Kaori Takahashi, Hana, Hiro');
+
+    h.provider.scriptNext([{ type: 'done', inputTokens: 0, outputTokens: 0, thinkingTokens: 0, filesTouched: {} }]);
+    const spark = await newConversation();
+    await send(spark);
+    expect(h.provider.calls[2].systemPrompt).not.toContain('## Book reference');
+  });
+});
+
 describe('task lists on the author\'s turns', () => {
   it('local models get the list and the task tools; Auto Draft\'s own requests get neither', async () => {
     h = makeHarness({ providerId: LLAMA_SERVER_PROVIDER_ID });

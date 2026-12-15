@@ -70,6 +70,10 @@ import { HOT_TAKE_START_MESSAGE, deliveredHotTake, hotTakeDiscussion, hotTakeHan
 import { readerCoverNote } from '@domain/readerCover';
 import { asksForRewrite, formatTaskListForAgent } from '@domain/chatTasks';
 import { chatTaskHost } from './chatTaskHost';
+import { BOOK_REFERENCE_FILES, buildBookReference } from '@domain/bookReference';
+
+/** The most of Verity's instructions the book reference may take (it is also held to 15% of the model's window). */
+const BOOK_REFERENCE_MAX_TOKENS = 30_000;
 
 
 /** What the writer's chat shows of a hot-take read running for it: progress, not Ghostlight's text. */
@@ -463,6 +467,18 @@ export class ChatService implements IChatService {
       const taskList = authorTurn && (toolHistory || tasks.length > 0) ? formatTaskListForAgent(tasks, toolHistory) : undefined;
       const taskHost = authorTurn && toolHistory ? chatTaskHost(this.db, conversationId) : undefined;
 
+      // Verity writes from the outline, the bible and the plan: they go into her
+      // instructions every turn, as they are on disk now.
+      const bookReference = agentName === 'Verity'
+        ? buildBookReference(
+            await Promise.all(BOOK_REFERENCE_FILES.map(async (f) => ({
+              ...f,
+              content: await this.fs.readFile(bookSlug, f.path).catch(() => null),
+            }))),
+            Math.min(BOOK_REFERENCE_MAX_TOKENS, Math.floor(modelContextWindow * 0.15)),
+          ) ?? undefined
+        : undefined;
+
       const authorProfileAbsPath = this.fs.getAuthorProfilePath();
       const contextWindow = isStoryPlanning ? planningContextWindow : modelContextWindow;
       // A compacted conversation: its summary stands in for the messages it
@@ -489,6 +505,7 @@ export class ChatService implements IChatService {
           readGuidance: isStoryPlanning ? STORY_PLANNING_READ_GUIDANCE : undefined,
           toolHistory,
           taskList,
+          bookReference,
         });
       };
       let summary = afterSummary(this.db.getConversationSummary(conversationId)).summary;
