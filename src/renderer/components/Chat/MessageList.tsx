@@ -76,12 +76,38 @@ export function MessageList({
     }
   }, [activeConversationId]);
 
-  // Scroll to bottom when messages change (new message added)
+  // Scroll to bottom when messages change (new message added). A message the
+  // writer just sent always brings them to the bottom, wherever they had
+  // scrolled to — they want to see their message and the reply to it.
+  const lastMessageIdRef = useRef<string | null>(null);
   useEffect(() => {
+    const last = messages[messages.length - 1];
+    const sentNow = !!last && last.role === 'user' && last.id !== lastMessageIdRef.current
+      && lastMessageIdRef.current !== null;
+    lastMessageIdRef.current = last?.id ?? null;
+    if (sentNow) {
+      isAtBottomRef.current = true;
+      const container = containerRef.current;
+      if (container) container.scrollTop = container.scrollHeight;
+      return;
+    }
     if (isAtBottomRef.current && bottomRef.current) {
       bottomRef.current.scrollIntoView({ behavior: 'smooth' });
     }
   }, [messages]);
+
+  // Stay at the bottom when the list gets shorter — a long message in the box
+  // below grows it and squeezes the list. Without this the last lines slide out
+  // of view and the list stops following the conversation.
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (isAtBottomRef.current) container.scrollTop = container.scrollHeight;
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
 
   // Scroll when streaming starts — only if the user is already at the bottom.
   // Skipping this when the user has scrolled up prevents yanking them away
