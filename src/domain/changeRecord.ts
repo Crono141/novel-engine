@@ -20,6 +20,9 @@ export type RecordedChange =
   /** A change that was tried and changed nothing. */
   | { kind: 'failed'; path: string; tool: string; before?: string; after?: string; reason: string };
 
+/** Why a whole-chapter Write was refused (not a failure to retry: the agent should use Edit). */
+export const REWRITE_REFUSED_REASON = 'a whole-chapter rewrite was not asked for — changes go through Edit';
+
 /** How the record starts in a saved reply. */
 export const CHANGE_RECORD_HEADING = '**Changes made in this reply**';
 

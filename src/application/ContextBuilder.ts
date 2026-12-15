@@ -76,7 +76,8 @@ const EARLIER_WORK_REMINDER_RECORD =
 /** How earlier work shows in the history: as the tool calls themselves (local models). */
 const EARLIER_WORK_REMINDER_TOOLS =
   ' What you changed in earlier replies is in your earlier Edit and Write calls and on the task list — a change exists only if its call succeeded; describing a change in a reply does not make it. '
-  + 'When the author has asked you to make changes (for example "yes, go ahead"), call Edit for each change first, then tell the author what you changed. '
+  + 'When the author has asked you to make changes (for example "yes, go ahead"), call Edit for each change first, then tell the author what you changed — '
+  + 'except a broad request (several changes or chapters, like a polish): list it on the task list with TaskAdd and wait for the go-ahead. '
   + 'Plans from earlier in the conversation may already be done or dropped by the author — do not go back to them unless the author asks.)';
 
 /** Stands in for an earlier reply that described changes it never made. */

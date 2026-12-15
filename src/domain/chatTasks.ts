@@ -66,10 +66,14 @@ export function formatTaskListForAgent(tasks: ChatTask[], canUseTools: boolean):
   );
   if (canUseTools) {
     lines.push(
-      'When you and the author agree on changes to make, add them with TaskAdd (one entry per change). '
-        + 'When you start one, mark it with TaskUpdate status "in-progress"; make the change with Edit or Write; then mark it "done". '
+      'A request that covers more than one change or more than one chapter (a polish, a pass, a set of fixes) is planned before anything changes: '
+        + 'add the plan with TaskAdd — one entry per concrete change, naming the chapter and quoting the text to change — then tell the author the list is ready and stop. '
+        + 'Make no edits in that reply: the author reads the list, rewords or crosses out entries, and gives the go-ahead. '
+        + 'A single small change the author asks for directly can be made straight away. '
+        + 'When the author says go, work through the entries they want, one at a time: TaskUpdate "in-progress", the Edit, then TaskUpdate "done". '
         + 'An entry counts as done only once its edit has landed — the app attaches what changed. Never mark something done that you did not just change, '
-        + 'and never redo an entry that is already done. Don\'t write task lists or change lists in your replies; the list is here.',
+        + 'and never redo an entry that is already done. Change an existing chapter with Edit, one call per change; never write a whole chapter back unless the author asks for a full rewrite. '
+        + 'Don\'t write task lists or change lists in your replies; the list is here.',
     );
   }
   return lines.join('\n');
@@ -97,4 +101,9 @@ export interface ChatTaskHost {
 export function taskListLines(tasks: ChatTask[]): string {
   if (tasks.length === 0) return '(The list is empty.)';
   return tasks.map((t, i) => `${i + 1}. ${MARK[t.status]} ${t.text}`).join('\n');
+}
+
+/** Whether the author's message asks for a full rewrite (so an existing chapter may be written back whole). */
+export function asksForRewrite(message: string): boolean {
+  return /\b(?:re-?write|re-?draft|from scratch|start (?:it )?over)\b/i.test(message);
 }

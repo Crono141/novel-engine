@@ -67,8 +67,9 @@ import { announcesFileChange, claimsFileChange, hasLeakedToolCall, NO_FILES_CHAN
 import { modelForAgent } from '@domain/agentModels';
 import { HOT_TAKE_START_MESSAGE, deliveredHotTake, hotTakeDiscussion, hotTakeHandoff } from '@domain/hotTakeDiscussion';
 import { readerCoverNote } from '@domain/readerCover';
-import { formatTaskListForAgent } from '@domain/chatTasks';
+import { asksForRewrite, formatTaskListForAgent } from '@domain/chatTasks';
 import { chatTaskHost } from './chatTaskHost';
+
 
 /** What the writer's chat shows of a hot-take read running for it: progress, not Ghostlight's text. */
 const READ_PROGRESS_EVENTS = new Set<StreamEvent['type']>(['status', 'multiCallProgress', 'toolUse', 'toolDuration', 'progressStage', 'callStart', 'warning']);
@@ -738,6 +739,8 @@ export class ChatService implements IChatService {
         // (Hot-take discussions and reviews make no edits, so their suggestions aren't chased.)
         verifyEdits: !hotTakeTalk && !params.hotTakeReview,
         taskHost,
+        // A polish goes through Edit; a whole chapter is written back only when the author asks for that.
+        allowChapterRewrite: asksForRewrite(message),
         onEvent: providerOnEvent,
       });
 

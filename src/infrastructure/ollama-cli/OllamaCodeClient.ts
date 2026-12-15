@@ -289,6 +289,8 @@ export class OllamaCodeClient implements IModelProvider {
     verifyEdits?: boolean;
     /** The chat's task list for the agent's task tools (the author's own turns, local-model providers). */
     taskHost?: ChatTaskHost;
+    /** The author asked for a full rewrite: an existing chapter may be written back whole. */
+    allowChapterRewrite?: boolean;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void> {
     const { model, systemPrompt, messages, bookSlug } = params;
@@ -380,7 +382,7 @@ export class OllamaCodeClient implements IModelProvider {
     const bookDir = bookSlug
       ? path.join(this.booksDir, bookSlug)
       : (params.workingDir ?? this.booksDir);
-    const toolExecutor = new ToolExecutor(bookDir, [this.booksDir], params.taskHost);
+    const toolExecutor = new ToolExecutor(bookDir, [this.booksDir], params.taskHost, { allowChapterRewrite: params.allowChapterRewrite });
     const editCheck = params.verifyEdits ? new EditCheck(() => toolExecutor.record()) : null;
     // The author's turns end with the reply's change record: what it changed in
     // the book and what didn't land. It is saved with the reply, so later turns

@@ -4,6 +4,9 @@ import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ChatTask, ChatTaskHost } from '@domain/chatTasks';
 import { ToolExecutor } from './ToolExecutor';
+import { EditCheck } from './EditCheck';
+import { REWRITE_REFUSED_REASON } from '@domain/changeRecord';
+import { asksForRewrite } from '@domain/chatTasks';
 import { OLLAMA_TOOLS } from './tools';
 
 const CHAPTER = 'chapters/01-start/draft.md';
@@ -58,6 +61,7 @@ describe('task tools', () => {
 
   it('a done entry carries the edits that landed since the last one was marked done', async () => {
     await call('TaskAdd', { items: ['tense', 'verbs'] });
+    executor = new ToolExecutor(dir, [], host); // the author's go-ahead: a new reply
     await call('TaskUpdate', { task: 1, status: 'in-progress' });
     await call('Edit', { file_path: CHAPTER, old_string: 'goes gray', new_string: 'went gray' });
     const first = await call('TaskUpdate', { task: 1, status: 'done' });
@@ -81,5 +85,42 @@ describe('task tools', () => {
   it('is an unknown tool without a task list', async () => {
     executor = new ToolExecutor(dir);
     expect((await call('TaskAdd', { items: ['x'] })).content).toBe('Unknown tool: TaskAdd');
+  });
+
+  it('a reply that listed the plan makes no edits: they wait for the go-ahead', async () => {
+    await call('TaskAdd', { items: ['Ch 1: goes → went'] });
+    const edit = await call('Edit', { file_path: CHAPTER, old_string: 'goes gray', new_string: 'went gray' });
+    expect(edit.isError).toBe(true);
+    expect(edit.content).toContain('wait for their go-ahead');
+    expect(await fs.readFile(path.join(dir, CHAPTER), 'utf-8')).toContain('goes gray');
+    expect(executor.record()).toEqual([]);
+  });
+});
+
+describe('whole-chapter rewrites on the author\'s turns', () => {
+  it('are refused for an existing chapter, pointing to Edit, and recorded as not made', async () => {
+    const result = await call('Write', { file_path: CHAPTER, content: 'All new.' });
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain('Change an existing chapter with Edit');
+    expect(await fs.readFile(path.join(dir, CHAPTER), 'utf-8')).toContain('goes gray');
+    expect(executor.record()).toEqual([{ kind: 'failed', path: CHAPTER, tool: 'Write', reason: REWRITE_REFUSED_REASON }]);
+    // Not something the end-of-reply check sends the agent back to retry.
+    expect(await new EditCheck(() => executor.record()).next()).toBeNull();
+  });
+
+  it('are allowed when the author asked for a rewrite, for a new chapter, and outside the author\'s turns', async () => {
+    executor = new ToolExecutor(dir, [], host, { allowChapterRewrite: true });
+    expect((await call('Write', { file_path: CHAPTER, content: 'Rewritten.' })).isError).toBe(false);
+    executor = new ToolExecutor(dir, [], host);
+    expect((await call('Write', { file_path: 'chapters/02-next/draft.md', content: 'New chapter.' })).isError).toBe(false);
+    executor = new ToolExecutor(dir);
+    expect((await call('Write', { file_path: CHAPTER, content: 'Pipeline step.' })).isError).toBe(false);
+  });
+
+  it("reads a rewrite request in the author's words", () => {
+    expect(asksForRewrite('Rewrite chapter 3 from the bathroom on.')).toBe(true);
+    expect(asksForRewrite('Can you redraft the ending?')).toBe(true);
+    expect(asksForRewrite('Start over on the train scene.')).toBe(true);
+    expect(asksForRewrite('We need to apply some spit and polish to the manuscript.')).toBe(false);
   });
 });

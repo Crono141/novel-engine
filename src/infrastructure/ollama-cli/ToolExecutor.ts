@@ -7,7 +7,7 @@ import { WebSearcher } from './WebSearcher';
 import { BOOK_ARCHIVE_DIR, looseNameKey } from '@domain/bookPaths';
 import { closestPassage, findEditTarget, trimReplacementLikeOld } from './editMatch';
 import { latexSymbolsToUnicode } from '@domain/latexSymbols';
-import { evidenceLine, failureReason, type RecordedChange } from '@domain/changeRecord';
+import { REWRITE_REFUSED_REASON, evidenceLine, failureReason, type RecordedChange } from '@domain/changeRecord';
 import { AGENT_TASK_STATUSES, taskListLines, type ChatTaskHost, type ChatTaskStatus } from '@domain/chatTasks';
 
 /**
@@ -47,7 +47,18 @@ export class ToolExecutor {
     private readonly additionalRoots: string[] = [],
     /** The chat's task list, on the author's own turns (adds TaskAdd / TaskUpdate). */
     private readonly taskHost?: ChatTaskHost,
+    private readonly options: {
+      /**
+       * On the author's turns (with a task list), writing an existing chapter
+       * back in full is refused — changes go through Edit — unless the author
+       * asked for a full rewrite.
+       */
+      allowChapterRewrite?: boolean;
+    } = {},
   ) {}
+
+  /** The reply put a plan on the task list: it waits for the author's go-ahead before changing anything. */
+  private planListed = false;
 
   /** The tools this reply offers the model. */
   toolDefinitions(): OllamaToolDefinition[] {
@@ -114,9 +125,9 @@ export class ToolExecutor {
         case 'Read':
           return await this.executeRead(args);
         case 'Write':
-          return await this.executeWrite(args);
+          return this.heldForGoAhead('Write') ?? await this.executeWrite(args);
         case 'Edit':
-          return await this.executeEdit(args);
+          return this.heldForGoAhead('Edit') ?? await this.executeEdit(args);
         case 'LS':
           return await this.executeLS(args);
         case 'Bash':
@@ -213,6 +224,22 @@ export class ToolExecutor {
     // Gemma writes symbols as LaTeX (`$\rightarrow$`), which would land in the prose.
     const latexNote = filePath.endsWith('.md') ? convertLatex(content) : null;
     if (latexNote) content = latexNote.text;
+
+    // A polish or a set of fixes goes through Edit: writing an existing chapter
+    // back in full can't be reviewed change by change, and a whole chapter in
+    // one call is where local models' tool calls come apart.
+    if (this.taskHost && !this.options.allowChapterRewrite && CHAPTER_DRAFT.test(filePath) && (await readIfExists(absPath)) !== null) {
+      this.log.push({ kind: 'failed', path: filePath, tool: 'Write', reason: REWRITE_REFUSED_REASON });
+      return {
+        toolName: 'Write',
+        filePath,
+        isWrite: false,
+        content: `Not written: ${filePath} already exists, and writing it would replace the whole chapter. `
+          + 'Change an existing chapter with Edit — one call per change, old_string copied exactly from the file. '
+          + 'A whole chapter is only written back when the author asks for a full rewrite.',
+        isError: true,
+      };
+    }
 
     // Ensure parent directory exists
     await fs.mkdir(path.dirname(absPath), { recursive: true });
@@ -311,6 +338,18 @@ export class ToolExecutor {
     };
   }
 
+  /** After TaskAdd in this reply, edits wait for the author's go-ahead (the plan is theirs to approve first). */
+  private heldForGoAhead(toolName: string): ToolResult | null {
+    if (!this.planListed) return null;
+    return {
+      toolName,
+      isWrite: false,
+      content: 'Not changed: you put the plan on the task list in this reply, so the author reviews it first. '
+        + 'Make no changes now — tell the author the list is ready and wait for their go-ahead.',
+      isError: true,
+    };
+  }
+
   private executeTaskAdd(host: ChatTaskHost, args: Record<string, unknown>): ToolResult {
     const raw = args.items ?? args.tasks ?? args.item ?? args.text;
     const items = (Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split('\n') : [])
@@ -320,6 +359,7 @@ export class ToolExecutor {
       return { toolName: 'TaskAdd', isWrite: false, content: 'Nothing added: give the new entries as "items", a list of short lines.', isError: true };
     }
     host.add(items);
+    this.planListed = true;
     return { toolName: 'TaskAdd', isWrite: false, content: `Added ${items.length}. The task list now:\n${taskListLines(host.list())}`, isError: false };
   }
 
@@ -578,3 +618,6 @@ function convertLatex(text: string): { text: string; note: string } | null {
     note: 'Note: LaTeX math in the text (such as $\\rightarrow$) was converted to plain characters. Book files are prose — write symbols as plain text or words, never LaTeX.',
   };
 }
+
+/** A chapter's draft (chapters/<folder>/draft.md). */
+const CHAPTER_DRAFT = /^chapters\/[^/]+\/draft\.md$/;

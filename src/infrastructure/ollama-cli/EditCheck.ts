@@ -1,5 +1,5 @@
 import { hasLeakedToolCall } from '@domain/fileChangeClaims';
-import { excerpt, unresolvedFailures, type RecordedChange } from '@domain/changeRecord';
+import { REWRITE_REFUSED_REASON, excerpt, unresolvedFailures, type RecordedChange } from '@domain/changeRecord';
 
 /** How many times one reply is checked (and the agent sent back to retry) at most. */
 export const MAX_EDIT_CHECK_ROUNDS = 3;
@@ -41,7 +41,8 @@ export class EditCheck {
    */
   async next(): Promise<string | null> {
     if (this.round >= MAX_EDIT_CHECK_ROUNDS) return null;
-    const failures = unresolvedFailures(this.record());
+    // A refused whole-chapter Write isn't retried here: the refusal already told the agent to use Edit.
+    const failures = unresolvedFailures(this.record()).filter((f) => f.reason !== REWRITE_REFUSED_REASON);
     const garbled = hasLeakedToolCall(this.lastText);
     if (failures.length === 0 && !garbled) return null;
     // After a check, the same failures and no new attempt: it has stopped trying.
