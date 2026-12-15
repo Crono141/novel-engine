@@ -24,6 +24,7 @@ import {
   MULTI_CALL_RETRY_EXTRA_TURNS,
   MULTI_CALL_SCRATCH_DIR,
   MULTI_CALL_TARGET_WORDS_PER_BATCH,
+  outputTokensFor,
 } from '@domain/constants';
 import { coverLines } from '@domain/readerCover';
 import { ContextBuilder } from './ContextBuilder';
@@ -539,7 +540,7 @@ export class MultiCallOrchestrator {
       model: appSettings.model,
       systemPrompt,
       messages: [{ role: 'user', content: prompt }],
-      maxTokens: appSettings.maxTokens,
+      maxTokens: outputTokensFor(agentName, appSettings.maxTokens),
       thinkingBudget,
       maxTurns: step.maxTurns,
       bookSlug,

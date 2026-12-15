@@ -7,7 +7,7 @@ import type {
   IFileSystemService,
 } from '@domain/interfaces';
 import type { StreamEvent } from '@domain/types';
-import { AGENT_REGISTRY } from '@domain/constants';
+import { AGENT_REGISTRY, outputTokensFor } from '@domain/constants';
 import { randomPreparingStatus, randomWaitingStatus } from '@domain/statusMessages';
 import { StreamManager } from './StreamManager';
 import { resolveThinkingBudget } from './thinkingBudget';
@@ -93,7 +93,7 @@ export class AdhocRevisionService implements IAdhocRevisionService {
       model: appSettings.model,
       systemPrompt,
       messages: conversationMessages,
-      maxTokens: appSettings.maxTokens,
+      maxTokens: outputTokensFor('Forge', appSettings.maxTokens),
       thinkingBudget,
       maxTurns: AGENT_REGISTRY.Forge.maxTurns,
       bookSlug,

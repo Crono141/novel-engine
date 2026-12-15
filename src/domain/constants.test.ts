@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   AGENT_MULTI_CALL_STEPS,
+  outputTokensFor,
   AGENT_QUICK_ACTIONS,
   AGENT_READ_GUIDANCE,
   AGENT_REGISTRY,
@@ -280,5 +281,20 @@ describe('AGENT_MULTI_CALL_STEPS', () => {
         expect(step.promptTemplate).toContain('{{CHAPTER_LIST}}');
       }
     }
+  });
+});
+
+describe('output caps and read-pass thinking', () => {
+  it("raises Forge's output cap to 16k, and leaves other agents on the app setting", () => {
+    expect(outputTokensFor('Forge', 8192)).toBe(16384);
+    expect(outputTokensFor('Forge', 32000)).toBe(32000);
+    expect(outputTokensFor('Verity', 8192)).toBe(8192);
+    expect(AGENT_RESPONSE_BUFFER.Forge).toBeGreaterThanOrEqual(16000);
+  });
+
+  it("lets Sable's read passes think (no thinking-off override)", () => {
+    const reads = (AGENT_MULTI_CALL_STEPS.Sable ?? []).filter((step) => step.id.startsWith('sable-read'));
+    expect(reads.map((step) => step.id)).toEqual(['sable-read-1', 'sable-read-2']);
+    for (const step of reads) expect(step.thinkingBudgetOverride).toBeUndefined();
   });
 });
