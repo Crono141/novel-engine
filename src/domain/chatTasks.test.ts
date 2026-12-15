@@ -41,3 +41,10 @@ describe('a long task list', () => {
     expect(text).toContain('20. [ ] entry 20');
   });
 });
+
+describe('what landed, in the agent\'s copy', () => {
+  it('lists the first three changes and counts the rest', () => {
+    const text = formatTaskListForAgent([task('Ch 1 polish', 'done', { evidence: ['a', 'b', 'c', 'd', 'e'] })], true);
+    expect(text).toContain('1. [x] Ch 1 polish — done; landed: a; b; c (+2 more)');
+  });
+});

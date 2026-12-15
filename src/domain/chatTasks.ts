@@ -35,6 +35,15 @@ export type ChatTaskEdit = { text?: string; status?: ChatTaskStatus; note?: stri
 /** How the list appears in the agent's instructions (the app's, not the agent's own words). */
 export const TASK_LIST_HEADING = '## Task list for this chat (kept by Novel Engine)';
 
+/** What landed for a done entry, kept short: the first few changes and a count of the rest. */
+function landedSummary(evidence: string[]): string {
+  const shown = evidence.slice(0, MAX_LANDED_SHOWN).join('; ');
+  return evidence.length > MAX_LANDED_SHOWN ? `${shown} (+${evidence.length - MAX_LANDED_SHOWN} more)` : shown;
+}
+
+/** Changes listed per done entry in the agent's instructions. */
+const MAX_LANDED_SHOWN = 3;
+
 /** Done entries shown in full in the agent's instructions; older ones are summed up. */
 const MAX_DONE_SHOWN = 12;
 
@@ -57,7 +66,7 @@ export function formatTaskListForAgent(tasks: ChatTask[], canUseTools: boolean):
       if (folded.has(i)) return;
       let line = `${i + 1}. ${MARK[task.status]} ${task.text}`;
       if (task.status === 'done') {
-        line += task.evidence.length > 0 ? ` — done; landed: ${task.evidence.join('; ')}` : ' — marked done, but no change was recorded';
+        line += task.evidence.length > 0 ? ` — done; landed: ${landedSummary(task.evidence)}` : ' — marked done, but no change was recorded';
       } else if (task.status === 'dropped') {
         line += ` — dropped${task.createdBy === 'author' || task.note ? ' by the author' : ''}${task.note ? ` (${task.note})` : ''}; do not do it`;
       } else if (task.status === 'in-progress') {

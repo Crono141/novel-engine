@@ -12,6 +12,15 @@ export function ChatTaskList({ conversationId }: { conversationId: string }): Re
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+  /** Done entries whose list of landed changes is open. */
+  const [shown, setShown] = useState<Set<string>>(new Set());
+  const toggleShown = (id: string): void =>
+    setShown((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   const isStreaming = useChatStore((s) => s.isStreaming);
   const seenCount = useRef(0);
 
@@ -117,9 +126,21 @@ export function ChatTaskList({ conversationId }: { conversationId: string }): Re
                     )}
                     {task.status === 'in-progress' && <span className="ml-1.5 rounded bg-blue-500/15 px-1 text-[10px] text-blue-500">working</span>}
                     {done && task.evidence.length > 0 && (
-                      <p className="mt-0.5 text-[11px] text-ne-ink-faint" title={task.evidence.join('\n')}>
-                        Landed: {task.evidence.join('; ')}
-                      </p>
+                      <div className="mt-0.5 text-[11px] text-ne-ink-faint">
+                        <button
+                          type="button"
+                          onClick={() => toggleShown(task.id)}
+                          aria-expanded={shown.has(task.id)}
+                          className="hover:text-ne-ink"
+                        >
+                          ✓ {task.evidence.length === 1 ? '1 change' : `${task.evidence.length} changes`} landed {shown.has(task.id) ? '▾' : '▸'}
+                        </button>
+                        {shown.has(task.id) && (
+                          <ul className="mt-0.5 max-h-40 space-y-0.5 overflow-y-auto border-l border-ne-line-soft pl-2">
+                            {task.evidence.map((line, n) => <li key={n}>{line}</li>)}
+                          </ul>
+                        )}
+                      </div>
                     )}
                     {done && task.evidence.length === 0 && task.createdBy === 'agent' && (
                       <p className="mt-0.5 text-[11px] text-amber-600 dark:text-amber-400">Marked done, but no change was recorded</p>
