@@ -142,4 +142,12 @@ describe('whole-chapter rewrites on the author\'s turns', () => {
     expect(asksForRewrite('We need to apply some spit and polish to the manuscript.')).toBe(false);
     expect(asksForRewrite('Rewrite the awkward sentences in chapter 2.')).toBe(false);
   });
+
+  it("records a garbled call's failure readably", async () => {
+    await call('TaskAdd', { items: ['work'] });
+    await call('TaskUpdate', { task: 1, status: 'in-progress' });
+    await call('Write', { file_path: `chapters/03/draft.md}<tool_call|><|channel>thought\n${'x'.repeat(300)}`, content: 'y' });
+    const [failure] = executor.record();
+    expect(failure).toMatchObject({ kind: 'failed', path: '(a garbled tool call)', tool: 'Write' });
+  });
 });

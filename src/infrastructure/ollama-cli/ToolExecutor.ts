@@ -156,7 +156,7 @@ export class ToolExecutor {
         const before = typeof args.old_string === 'string' ? args.old_string : undefined;
         this.log.push({
           kind: 'failed',
-          path: String(args.file_path ?? args.path ?? '(unknown file)'),
+          path: readablePath(args.file_path ?? args.path),
           tool: name,
           ...(before !== undefined ? { before } : {}),
           reason: failureReason(message),
@@ -642,3 +642,13 @@ function convertLatex(text: string): { text: string; note: string } | null {
 
 /** A chapter's draft (chapters/<folder>/draft.md). */
 const CHAPTER_DRAFT = /^chapters\/[^/]+\/draft\.md$/;
+
+/**
+ * A failed call's file path as the change record shows it: when a call comes
+ * apart, its whole content can end up in file_path, which isn't a name.
+ */
+function readablePath(raw: unknown): string {
+  const text = typeof raw === 'string' ? raw : '';
+  if (!text) return '(unknown file)';
+  return text.length > 150 || /[<>{}\n]/.test(text) ? '(a garbled tool call)' : text;
+}
