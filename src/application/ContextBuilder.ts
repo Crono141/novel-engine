@@ -156,6 +156,8 @@ export class ContextBuilder {
     toolHistory?: boolean;
     /** The chat's task list, as the app keeps it (see @domain/chatTasks). */
     taskList?: string;
+    /** Verity's book reference: the scene outline, story bible and story plan as they are now (see @domain/bookReference). */
+    bookReference?: string;
   }): AssembledContext {
     const { agentName, agentSystemPrompt, manifest, messages, purposeInstructions, thinkingBudget, authorProfilePath, seriesBiblePath, maxContextTokens, authorEditsSection, readGuidance, earlierSummary } = params;
 
@@ -181,6 +183,7 @@ export class ContextBuilder {
     const sections = [agentSystemPrompt, '---', manifestSection];
     if (guidanceSection) sections.push(guidanceSection);
     if (authorEditsSection) sections.push(authorEditsSection);
+    if (params.bookReference) sections.push(params.bookReference);
     sections.push(writeInstructions);
     if (seriesBiblePath) {
       sections.push(`### Series Context\nThis book is part of a series. The shared series bible is at: \`${seriesBiblePath}\`\nRead it for cross-volume character details, world rules, and timeline.`);
