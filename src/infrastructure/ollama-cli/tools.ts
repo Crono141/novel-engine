@@ -24,6 +24,7 @@ export type OllamaToolDefinition = {
         type: string;
         description: string;
         enum?: string[];
+        items?: { type: string };
       }>;
       required: string[];
     };
@@ -179,3 +180,46 @@ export const READ_TOOLS = new Set(['Read', 'LS']);
 
 /** Tool names that write/modify files (for progress stage and file tracking). */
 export const WRITE_TOOLS = new Set(['Write', 'Edit']);
+
+/**
+ * The chat's task list (kept by the app): offered only on the author's own
+ * chat turns, alongside the file tools. See @domain/chatTasks.
+ */
+export const TASK_TOOLS: OllamaToolDefinition[] = [
+  {
+    type: 'function',
+    function: {
+      name: 'TaskAdd',
+      description:
+        "Add entries to this chat's task list — one per change you and the author have agreed to make. "
+        + 'Short and specific, e.g. "Ch 2: replace \'It\'s inefficient\' with Kaori\'s physical reaction".',
+      parameters: {
+        type: 'object',
+        properties: {
+          items: { type: 'array', items: { type: 'string' }, description: 'The new entries, in order' },
+        },
+        required: ['items'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'TaskUpdate',
+      description:
+        'Change the state of one entry on the task list, by its number. Mark it "in-progress" when you start it and "done" '
+        + 'right after its edit has landed (the app attaches what changed). Dropping an entry is the author\'s decision.',
+      parameters: {
+        type: 'object',
+        properties: {
+          task: { type: 'number', description: 'The entry number on the list' },
+          status: { type: 'string', enum: ['open', 'in-progress', 'done'], description: 'The new state' },
+          note: { type: 'string', description: 'Optional: one short line for the author' },
+        },
+        required: ['task', 'status'],
+      },
+    },
+  },
+];
+
+export const TASK_TOOL_NAMES = new Set(TASK_TOOLS.map((t) => t.function.name));

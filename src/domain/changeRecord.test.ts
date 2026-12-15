@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHANGE_RECORD_HEADING, excerpt, failureReason, formatChangeRecord, unresolvedFailures, type RecordedChange } from './changeRecord';
+import { CHANGE_RECORD_HEADING, excerpt, failureReason, formatChangeRecord, ownChangeListNote, splitChangeRecord, unresolvedFailures, writesOwnChangeList, type RecordedChange } from './changeRecord';
 
 const CH2 = 'chapters/02-onset/draft.md';
 
@@ -33,6 +33,14 @@ describe('formatChangeRecord', () => {
     expect(unresolvedFailures(changes)).toEqual([]);
     expect(formatChangeRecord(changes)).not.toContain('Not made');
   });
+
+  it('a garbled call (more than the path in file_path) is made good by the retry that landed', () => {
+    const changes: RecordedChange[] = [
+      { kind: 'failed', path: `${CH2}, new_string: "I drifted to my seat"`, tool: 'Edit', before: 'I made my way to my seat', reason: 'no such file' },
+      { kind: 'edit', path: CH2, before: 'I made my way to my seat', after: 'I drifted to my seat' },
+    ];
+    expect(unresolvedFailures(changes)).toEqual([]);
+  });
 });
 
 describe('helpers', () => {
@@ -49,5 +57,55 @@ describe('helpers', () => {
     expect(failureReason('Edit failed: old_string not found in x.md. The closest passage…')).toBe("the text it replaces wasn't found in the file");
     expect(failureReason('Edit failed: old_string appears multiple times in x.md.')).toBe('the text it replaces appears more than once');
     expect(failureReason('Error executing Write: Missing required parameter: content')).toBe('Missing required parameter: content');
+  });
+});
+
+describe('splitChangeRecord', () => {
+  it("turns the app's record into the edits it made, and takes it out of the reply's words", () => {
+    const record = formatChangeRecord([
+      { kind: 'edit', path: CH2, before: 'heads turned', after: 'heads snapped' },
+      { kind: 'write', path: 'source/notes.md', created: true, words: 12 },
+      { kind: 'failed', path: CH2, tool: 'Edit', before: 'gone line', reason: "the text it replaces wasn't found in the file" },
+    ]);
+    const { text, toolCalls } = splitChangeRecord(`I tightened the verbs.\n\n---\n\n${record}`);
+    expect(text).toBe('I tightened the verbs.');
+    expect(toolCalls).toEqual([
+      { name: 'Edit', arguments: { file_path: CH2, old_string: 'heads turned', new_string: 'heads snapped' }, result: `Successfully edited ${CH2}` },
+      { name: 'Write', arguments: { file_path: 'source/notes.md', content: '(12 words — not repeated here)' }, result: 'Successfully wrote source/notes.md' },
+      { name: 'Edit', arguments: { file_path: CH2, old_string: 'gone line', new_string: '…' }, result: "Edit failed: the text it replaces wasn't found in the file" },
+    ]);
+  });
+
+  it('drops a change list the agent wrote itself, keeping the rest of its words', () => {
+    const reply = [
+      'Chapter 1 is polished.',
+      '',
+      '**Changes made in this reply** (recorded by Novel Engine)',
+      '- `chapters/01/draft.md`: "Pale skin that goes gray" $\\rightarrow$ "Pale skin that went gray"',
+      '',
+      '**Changes made in this reply:**',
+      '',
+      '// I have already completed the polish.',
+      'Shall I go on to Chapter 2?',
+    ].join('\n');
+    const { text, toolCalls } = splitChangeRecord(reply);
+    expect(toolCalls).toEqual([]);
+    expect(text).not.toContain('Changes made');
+    expect(text).not.toContain('Pale skin');
+    expect(text).toContain('Chapter 1 is polished.');
+    expect(text).toContain('Shall I go on to Chapter 2?');
+  });
+
+  it('leaves a reply without a change list alone', () => {
+    expect(splitChangeRecord('Just thoughts.')).toEqual({ text: 'Just thoughts.', toolCalls: [] });
+  });
+});
+
+describe('the agent writing its own change list', () => {
+  it('is noticed, and the note says whether anything changed', () => {
+    expect(writesOwnChangeList('Done!\n\n**Changes made in this reply:**\n- ch1')).toBe(true);
+    expect(writesOwnChangeList('Done!')).toBe(false);
+    expect(ownChangeListNote(false)).toContain('No file was changed in this reply.');
+    expect(ownChangeListNote(true)).toContain('What actually changed is listed below.');
   });
 });

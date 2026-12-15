@@ -13,6 +13,8 @@ import type {
   ResolvedModelSelection,
   StreamEvent,
 } from '@domain/types';
+import type { PastToolCall } from '@domain/changeRecord';
+import type { ChatTaskHost } from '@domain/chatTasks';
 
 /** Extra turns added to the budget on each resume attempt. */
 const AUTO_RESUME_EXTRA_TURNS = 10;
@@ -60,7 +62,7 @@ export class AutoTurnResumer implements IProviderRegistry {
   async sendMessage(params: {
     model: string;
     systemPrompt: string;
-    messages: { role: MessageRole; content: string }[];
+    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[] }[];
     maxTokens: number;
     thinkingBudget?: number;
     maxTurns?: number;
@@ -68,6 +70,8 @@ export class AutoTurnResumer implements IProviderRegistry {
     workingDir?: string;
     sessionId?: string;
     conversationId?: string;
+    verifyEdits?: boolean;
+    taskHost?: ChatTaskHost;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void> {
     const baseMaxTurns = params.maxTurns ?? 30;

@@ -12,6 +12,8 @@ import type {
   ResolvedModelSelection,
   StreamEvent,
 } from '@domain/types';
+import type { ChatTaskHost } from '@domain/chatTasks';
+import type { PastToolCall } from '@domain/changeRecord';
 
 /**
  * Central registry for all model providers.
@@ -355,7 +357,7 @@ export class ProviderRegistry implements IProviderRegistry {
   async sendMessage(params: {
     model: string;
     systemPrompt: string;
-    messages: { role: MessageRole; content: string }[];
+    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[] }[];
     maxTokens: number;
     thinkingBudget?: number;
     maxTurns?: number;
@@ -364,6 +366,8 @@ export class ProviderRegistry implements IProviderRegistry {
     sessionId?: string;
     conversationId?: string;
     verifyEdits?: boolean;
+    /** The chat's task list for the agent's task tools (the author's own turns, local-model providers). */
+    taskHost?: ChatTaskHost;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void> {
     const resolved = await this.requireModel(params.model);

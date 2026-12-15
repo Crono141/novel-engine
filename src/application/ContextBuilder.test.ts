@@ -226,3 +226,64 @@ describe('build — the room for conversation follows the model window', () => {
     expect(result.diagnostics.conversationTurnsSent + result.diagnostics.conversationTurnsDropped).toBe(40 + (result.diagnostics.conversationTurnsDropped > 0 ? 2 : 0));
   });
 });
+
+describe('earlier work and the task list (local models)', () => {
+  const record = [
+    'I tightened the verbs.',
+    '',
+    '---',
+    '',
+    '**Changes made in this reply** (recorded by Novel Engine)',
+    '- `chapters/01/draft.md`: "heads turned" → "heads snapped" (2 → 2 words)',
+  ].join('\n');
+  const messages = [
+    makeMessage('user', 'Polish chapter 1.'),
+    makeMessage('assistant', record),
+    makeMessage('user', 'Now chapter 2.'),
+  ];
+
+  it("sends earlier replies' edits as tool calls, with no change list left in their words", () => {
+    const result = builder.build({ agentName: 'Verity', agentSystemPrompt: 'V', manifest: makeManifest(), messages, toolHistory: true });
+    const reply = result.conversationMessages[1];
+    expect(reply.content).toBe('I tightened the verbs.');
+    expect(reply.toolCalls).toEqual([
+      { name: 'Edit', arguments: { file_path: 'chapters/01/draft.md', old_string: 'heads turned', new_string: 'heads snapped' }, result: 'Successfully edited chapters/01/draft.md' },
+    ]);
+    expect(result.systemPrompt).toContain('What you changed is in your tool calls');
+    expect(result.systemPrompt).not.toContain('Changes made in this reply');
+    expect(result.conversationMessages[2].content).toContain('describing a change in a reply does not make it');
+  });
+
+  it('keeps the record in the words for providers without tool history (Claude)', () => {
+    const result = builder.build({ agentName: 'Verity', agentSystemPrompt: 'V', manifest: makeManifest(), messages });
+    expect(result.conversationMessages[1].content).toContain('Changes made in this reply');
+    expect(result.conversationMessages[1].toolCalls).toBeUndefined();
+    expect(result.systemPrompt).toContain('What you changed is on record');
+  });
+
+  it('puts the task list in the instructions', () => {
+    const result = builder.build({
+      agentName: 'Verity', agentSystemPrompt: 'V', manifest: makeManifest(), messages, toolHistory: true,
+      taskList: '## Task list for this chat (kept by Novel Engine)\n\n1. [x] Ch 1 verbs',
+    });
+    expect(result.systemPrompt).toContain('1. [x] Ch 1 verbs');
+  });
+
+  it('replaces a reply that described changes it never made with a placeholder', () => {
+    const result = builder.build({
+      agentName: 'Verity', agentSystemPrompt: 'V', manifest: makeManifest(), toolHistory: true,
+      messages: [
+        makeMessage('user', 'Polish chapter 2.'),
+        makeMessage('assistant', 'Chapter 2 is polished! Before → After: …'),
+        makeMessage('assistant', '> **Novel Engine:** No files were changed in this turn. The reply above describes a change, but no Write or Edit call succeeded — ask the agent to make the change with its tools.'),
+        makeMessage('user', 'Yes, please proceed.'),
+      ],
+    });
+    expect(result.conversationMessages.map((m) => m.content.slice(0, 40))).toEqual([
+      'Polish chapter 2.',
+      '(Novel Engine: this reply described chan',
+      'Yes, please proceed.\n\n(Note from the app',
+    ]);
+    expect(result.conversationMessages[2].content).toContain('call Edit for each change first');
+  });
+});

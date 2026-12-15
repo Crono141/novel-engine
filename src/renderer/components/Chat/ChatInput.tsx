@@ -19,6 +19,8 @@ type ChatInputProps = {
   agentName?: CreativeAgentName | null;
   /** Replaces the agent's built-in quick actions (e.g. in a planning session). */
   quickActions?: QuickAction[];
+  /** Shown above the message box (the chat's task list). */
+  header?: React.ReactNode;
   /** Placeholder for the message box (ignored while read-only). */
   placeholder?: string;
   /** When true, the conversation belongs to a completed phase — shown read-only. */
@@ -78,7 +80,7 @@ function ThinkingChip({
   );
 }
 
-export function ChatInput({ onSend, disabled, onStop, lockedAgentName, agentName, quickActions, placeholder, readOnly = false, thinkingBudget, defaultThinkingBudget, onThinkingBudgetChange, compact = false }: ChatInputProps): React.ReactElement {
+export function ChatInput({ onSend, disabled, onStop, lockedAgentName, agentName, quickActions, header, placeholder, readOnly = false, thinkingBudget, defaultThinkingBudget, onThinkingBudgetChange, compact = false }: ChatInputProps): React.ReactElement {
   const [value, setValue] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -148,6 +150,7 @@ export function ChatInput({ onSend, disabled, onStop, lockedAgentName, agentName
       data-tour="chat-input"
       className={`border-t border-zinc-200 dark:border-zinc-800 ${compact ? 'px-4 py-3' : 'px-6 py-4'}`}
     >
+      {header}
       {!readOnly && compact && (
         <div className="mb-2 flex items-center gap-1.5">
           <ThinkingChip

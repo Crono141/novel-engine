@@ -8,6 +8,7 @@ import { useSettingsStore } from '../../stores/settingsStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { agentColor } from '../common/agentColors';
 import { ChatInput } from '../Chat/ChatInput';
+import { ChatTaskList } from '../Chat/ChatTaskList';
 import { MessageList } from '../Chat/MessageList';
 import { Icon } from '../common/Icon';
 import { usePhaseConversations } from './usePhaseConversations';
@@ -374,6 +375,11 @@ export function ChatPane({ phase }: { phase: PipelinePhase | null }): React.Reac
                 : null
             }
             quickActions={isPlanning ? STORY_PLANNING_QUICK_ACTIONS : undefined}
+            header={
+              !isReadOnly && activeConversation.purpose !== 'hot-take'
+                ? <ChatTaskList conversationId={activeConversation.id} />
+                : undefined
+            }
             placeholder={isPlanning ? "What's on your mind about the story?" : undefined}
             readOnly={isReadOnly}
             thinkingBudget={thinkingBudget}

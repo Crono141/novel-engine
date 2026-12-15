@@ -71,6 +71,7 @@ import type { ChatMetaPatch } from '@domain/chatLibrary';
 import type { ChapterSection } from '@domain/chapterLayout';
 import type { NotificationManager } from '../notifications';
 import { HOT_TAKE_START_MESSAGE } from '@domain/hotTakeDiscussion';
+import { isChatTaskStatus, type ChatTaskEdit } from '@domain/chatTasks';
 
 /**
  * Check whether a BrowserWindow's webContents is still alive and sendable.
@@ -581,6 +582,20 @@ export function registerIpcHandlers(services: {
 
   // ── Chat library ──
   handle('chats:list', (_, bookSlug: string) => services.chatLibrary.list(bookSlug));
+  // A chat's task list: the author adds, rewords, ticks, crosses out and restores entries (never deletes).
+  handle('tasks:list', (_, conversationId: string) => services.db.getChatTasks(conversationId));
+  handle('tasks:add', (_, conversationId: string, text: string) => services.db.addChatTasks(conversationId, [text], 'author'));
+  handle('tasks:update', (_, id: string, edit: ChatTaskEdit) => {
+    const change: ChatTaskEdit & { evidence?: string[] } = {};
+    if (typeof edit?.text === 'string') change.text = edit.text;
+    if (isChatTaskStatus(edit?.status)) {
+      change.status = edit.status;
+      // Reopened: what landed for an earlier "done" no longer stands for it.
+      if (edit.status === 'open' || edit.status === 'in-progress') change.evidence = [];
+    }
+    if (edit?.note === null || typeof edit?.note === 'string') change.note = edit.note;
+    return services.db.updateChatTask(id, change);
+  });
   handle('chats:search', (_, bookSlug: string, query: string) => services.chatLibrary.search(bookSlug, query));
   handle('chats:update', (_, conversationId: string, patch: ChatMetaPatch) => services.chatLibrary.update(conversationId, patch));
   handle('chats:delete', (_, conversationId: string) => services.chatLibrary.delete(conversationId));

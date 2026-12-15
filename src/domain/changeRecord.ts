@@ -43,11 +43,13 @@ export function unresolvedFailures(changes: RecordedChange[]): Extract<RecordedC
   return changes.flatMap((change, i) => {
     if (change.kind !== 'failed') return [];
     const later = changes.slice(i + 1);
+    // A garbled call can carry more than the path in file_path ("x.md, new_string: …").
+    const samePath = (path: string): boolean => path === change.path || change.path.startsWith(`${path},`) || change.path.startsWith(`${path} `);
     const madeGood = later.some((c) =>
-      (c.kind === 'edit' && c.path === change.path
+      (c.kind === 'edit' && samePath(c.path)
         && ((change.after !== undefined && squash(c.after) === squash(change.after))
           || (change.before !== undefined && squash(c.before) === squash(change.before))))
-      || (c.kind === 'write' && c.path === change.path));
+      || (c.kind === 'write' && samePath(c.path)));
     return madeGood ? [] : [change];
   });
 }
@@ -86,4 +88,82 @@ export function failureReason(resultText: string): string {
   if (/old_string not found/i.test(first)) return "the text it replaces wasn't found in the file";
   if (/appears multiple times/i.test(first)) return 'the text it replaces appears more than once';
   return excerpt(first.replace(/^Error executing \w+:\s*/, ''), 100) || 'it failed';
+}
+
+/** One landed change in a line short enough for a task list entry. */
+export function evidenceLine(change: Exclude<RecordedChange, { kind: 'failed' }>): string {
+  const file = change.path.replace(/^chapters\/([^/]+)\/draft\.md$/, '$1').replace(/^source\//, '');
+  if (change.kind === 'edit') return `${file}: "${excerpt(change.before, 60)}" → "${excerpt(change.after, 60)}"`;
+  if (change.kind === 'write') return `${file}: ${change.created ? 'created' : 'rewritten'}`;
+  return `${file}: changed`;
+}
+
+/** One tool call from an earlier reply, rebuilt for the history the model is sent. */
+export type PastToolCall = { name: string; arguments: Record<string, unknown>; result: string };
+
+/** A message as sent to a provider: an earlier reply can carry the tool calls it made. */
+export type HistoryMessage = { role: 'user' | 'assistant'; content: string; toolCalls?: PastToolCall[] };
+
+/** Whether reply text contains a change list the agent wrote itself (only the app writes the record). */
+export function writesOwnChangeList(text: string): boolean {
+  return /\*\*Changes made in this reply/i.test(text);
+}
+
+/** The note shown when an agent wrote its own change list. */
+export function ownChangeListNote(hasRecord: boolean): string {
+  return `> **Novel Engine:** The change list above was written by the agent itself, not recorded by the app. ${hasRecord ? 'What actually changed is listed below.' : 'No file was changed in this reply.'}`;
+}
+
+const RECORD_START = /^\*\*Changes made in this reply\b/i;
+const EDIT_LINE = /^- `([^`]+)`: "(.*)" → "(.*)" \(\d+ → \d+ words\)$/;
+const WRITE_LINE = /^- `([^`]+)`: (created|rewritten in full) \(([\d,]+) words\)$/;
+const NOT_MADE_LINE = /^- \*\*Not made\*\* — `([^`]+)`: replacing "(.*)" \((.*)\)$/;
+
+/**
+ * A saved reply as the model should see it later: its own words, and the
+ * edits it made as tool calls (rebuilt from the app's change record). Any
+ * change list is taken out of the words — the app's becomes tool calls, one
+ * the agent wrote itself is dropped — so the model never sees a change list
+ * in its own voice to copy.
+ */
+export function splitChangeRecord(content: string): { text: string; toolCalls: PastToolCall[] } {
+  if (!/Changes made in this reply/i.test(content)) return { text: content, toolCalls: [] };
+  const kept: string[] = [];
+  const toolCalls: PastToolCall[] = [];
+  let inRecord = false;
+  let appRecord = false;
+  for (const line of content.split('\n')) {
+    const bare = line.trim();
+    if (RECORD_START.test(bare)) {
+      inRecord = true;
+      appRecord = /\(recorded by Novel Engine\)\s*$/.test(bare);
+      // The rule above the app's record goes with it.
+      while (kept.length > 0 && (kept[kept.length - 1].trim() === '' || kept[kept.length - 1].trim() === '---')) kept.pop();
+      continue;
+    }
+    if (inRecord) {
+      if (bare.startsWith('- ')) {
+        if (!appRecord) continue;
+        const edit = EDIT_LINE.exec(bare);
+        const write = WRITE_LINE.exec(bare);
+        const notMade = NOT_MADE_LINE.exec(bare);
+        if (edit) {
+          toolCalls.push({ name: 'Edit', arguments: { file_path: edit[1], old_string: edit[2], new_string: edit[3] }, result: `Successfully edited ${edit[1]}` });
+        } else if (write) {
+          toolCalls.push({
+            name: 'Write',
+            arguments: { file_path: write[1], content: `(${write[3]} words — not repeated here)` },
+            result: `Successfully wrote ${write[1]}`,
+          });
+        } else if (notMade) {
+          toolCalls.push({ name: 'Edit', arguments: { file_path: notMade[1], old_string: notMade[2], new_string: '…' }, result: `Edit failed: ${notMade[3]}` });
+        }
+        continue;
+      }
+      if (bare === '') continue;
+      inRecord = false;
+    }
+    kept.push(line);
+  }
+  return { text: kept.join('\n').trimEnd(), toolCalls };
 }

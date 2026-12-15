@@ -127,6 +127,25 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_conversation_files_book ON conversation_files(book_slug, file_path);
     `,
   },
+  {
+    version: 9,
+    description: 'Chat task lists: one list per chat, kept by the app; entries are crossed out, never deleted',
+    sql: `
+      CREATE TABLE IF NOT EXISTS chat_tasks (
+        id              TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        position        INTEGER NOT NULL,
+        text            TEXT NOT NULL,
+        status          TEXT NOT NULL CHECK(status IN ('open', 'in-progress', 'done', 'dropped')),
+        created_by      TEXT NOT NULL CHECK(created_by IN ('agent', 'author')),
+        note            TEXT,
+        evidence        TEXT,
+        created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_chat_tasks_conversation ON chat_tasks(conversation_id, position);
+    `,
+  },
 ];
 
 /**

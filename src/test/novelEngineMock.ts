@@ -381,6 +381,11 @@ export function installNovelEngineMock(overrides: BridgeOverrides = {}): NovelEn
         subscribe('chat:filesChanged', callback),
       ),
     },
+    tasks: {
+      list: vi.fn(async () => []),
+      add: vi.fn(async () => []),
+      update: vi.fn(async () => null),
+    },
     chats: {
       list: vi.fn(async () => []),
       search: vi.fn(async () => []),

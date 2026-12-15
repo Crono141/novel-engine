@@ -92,6 +92,9 @@ import type {
   UsageSummary,
   WordCountSnapshot,
 } from './types';
+import type { ChatTask, ChatTaskEdit } from './chatTasks';
+import type { ChatTaskHost } from './chatTasks';
+import type { PastToolCall } from './changeRecord';
 
 export interface ISettingsService {
   load(): Promise<AppSettings>;
@@ -148,6 +151,12 @@ export interface IDatabaseService {
   saveConversationSummary(summary: Omit<ConversationSummary, 'id' | 'createdAt'>): ConversationSummary;
   /** The newest summary of a conversation's earlier messages, if it has been compacted. */
   getConversationSummary(conversationId: string): ConversationSummary | null;
+
+  // Chat task lists (one per chat; entries are crossed out, never deleted)
+  getChatTasks(conversationId: string): ChatTask[];
+  addChatTasks(conversationId: string, texts: string[], createdBy: ChatTask['createdBy']): ChatTask[];
+  /** Change one entry; returns it as it is now (null if there is no such entry). */
+  updateChatTask(id: string, change: ChatTaskEdit & { evidence?: string[] }): ChatTask | null;
 
   // Usage
   recordUsage(record: Omit<UsageRecord, 'timestamp'>): void;
@@ -329,7 +338,7 @@ export interface IClaudeClient {
   sendMessage(params: {
     model: string;
     systemPrompt: string;
-    messages: { role: MessageRole; content: string }[];
+    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[] }[];
     maxTokens: number;
     thinkingBudget?: number;
     maxTurns?: number;           // CLI --max-turns (default 30)
@@ -379,7 +388,7 @@ export interface IModelProvider {
   sendMessage(params: {
     model: string;
     systemPrompt: string;
-    messages: { role: MessageRole; content: string }[];
+    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[] }[];
     maxTokens: number;
     thinkingBudget?: number;
     maxTurns?: number;
@@ -393,6 +402,8 @@ export interface IModelProvider {
      * providers; others ignore it). Set for the author's own chat turns.
      */
     verifyEdits?: boolean;
+    /** The chat's task list for the agent's task tools (the author's own turns, local-model providers). */
+    taskHost?: ChatTaskHost;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void>;
 
@@ -464,7 +475,7 @@ export interface IProviderRegistry {
   sendMessage(params: {
     model: string;
     systemPrompt: string;
-    messages: { role: MessageRole; content: string }[];
+    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[] }[];
     maxTokens: number;
     thinkingBudget?: number;
     maxTurns?: number;
@@ -474,6 +485,8 @@ export interface IProviderRegistry {
     conversationId?: string;
     /** See IModelProvider.sendMessage. */
     verifyEdits?: boolean;
+    /** The chat's task list for the agent's task tools (the author's own turns, local-model providers). */
+    taskHost?: ChatTaskHost;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void>;
 
