@@ -27,7 +27,11 @@ describe('ChatTaskList', () => {
       task('d', 'Ch 2 wording', 'dropped', { createdBy: 'author' }),
     ]);
     expect(await screen.findByText('1 to do · 2 done', { exact: false })).toBeInTheDocument();
-    expect(screen.getByText('Landed: 01: "goes" → "went"')).toBeInTheDocument();
+    // What landed is one line until opened, then one change per line.
+    const landed = screen.getByRole('button', { name: /1 change landed/ });
+    expect(screen.queryByText('01: "goes" → "went"')).not.toBeInTheDocument();
+    fireEvent.click(landed);
+    expect(screen.getByText('01: "goes" → "went"').tagName).toBe('LI');
     expect(screen.getByText('Marked done, but no change was recorded')).toBeInTheDocument();
     expect(screen.getByText('working')).toBeInTheDocument();
     expect(screen.getByText('Ch 2 wording').className).toContain('line-through');

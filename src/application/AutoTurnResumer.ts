@@ -72,6 +72,8 @@ export class AutoTurnResumer implements IProviderRegistry {
     conversationId?: string;
     verifyEdits?: boolean;
     taskHost?: ChatTaskHost;
+    /** The author asked for a full rewrite: an existing chapter may be written back whole. */
+    allowChapterRewrite?: boolean;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void> {
     const baseMaxTurns = params.maxTurns ?? 30;

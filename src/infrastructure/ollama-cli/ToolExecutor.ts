@@ -7,7 +7,7 @@ import { WebSearcher } from './WebSearcher';
 import { BOOK_ARCHIVE_DIR, looseNameKey } from '@domain/bookPaths';
 import { closestPassage, findEditTarget, trimReplacementLikeOld } from './editMatch';
 import { latexSymbolsToUnicode } from '@domain/latexSymbols';
-import { evidenceLine, failureReason, type RecordedChange } from '@domain/changeRecord';
+import { REWRITE_REFUSED_REASON, evidenceLine, failureReason, type RecordedChange } from '@domain/changeRecord';
 import { AGENT_TASK_STATUSES, taskListLines, type ChatTaskHost, type ChatTaskStatus } from '@domain/chatTasks';
 
 /**
@@ -47,15 +47,27 @@ export class ToolExecutor {
     private readonly additionalRoots: string[] = [],
     /** The chat's task list, on the author's own turns (adds TaskAdd / TaskUpdate). */
     private readonly taskHost?: ChatTaskHost,
+    private readonly options: {
+      /**
+       * On the author's turns (with a task list), writing an existing chapter
+       * back in full is refused — changes go through Edit — unless the author
+       * asked for a full rewrite.
+       */
+      allowChapterRewrite?: boolean;
+    } = {},
   ) {}
+
+  /** The entry each change-log entry was made for (the entry in progress at the time), by log index. */
+  private readonly madeFor: (string | null)[] = [];
+  /** The entry most recently marked in progress in this reply. */
+  private working: string | null = null;
 
   /** The tools this reply offers the model. */
   toolDefinitions(): OllamaToolDefinition[] {
     return this.taskHost ? [...OLLAMA_TOOLS, ...TASK_TOOLS] : OLLAMA_TOOLS;
   }
 
-  /** Where in the change log the next "done" starts collecting what landed. */
-  private evidenceFrom = 0;
+
 
   /** A file this executor changed: its text before the first change (null if it did not exist). */
   private readonly originals = new Map<string, { path: string; before: string | null }>();
@@ -114,9 +126,9 @@ export class ToolExecutor {
         case 'Read':
           return await this.executeRead(args);
         case 'Write':
-          return await this.executeWrite(args);
+          return this.needsTaskInProgress('Write') ?? await this.forEntry(() => this.executeWrite(args));
         case 'Edit':
-          return await this.executeEdit(args);
+          return this.needsTaskInProgress('Edit') ?? await this.forEntry(() => this.executeEdit(args));
         case 'LS':
           return await this.executeLS(args);
         case 'Bash':
@@ -213,6 +225,22 @@ export class ToolExecutor {
     // Gemma writes symbols as LaTeX (`$\rightarrow$`), which would land in the prose.
     const latexNote = filePath.endsWith('.md') ? convertLatex(content) : null;
     if (latexNote) content = latexNote.text;
+
+    // A polish or a set of fixes goes through Edit: writing an existing chapter
+    // back in full can't be reviewed change by change, and a whole chapter in
+    // one call is where local models' tool calls come apart.
+    if (this.taskHost && !this.options.allowChapterRewrite && CHAPTER_DRAFT.test(filePath) && (await readIfExists(absPath)) !== null) {
+      this.log.push({ kind: 'failed', path: filePath, tool: 'Write', reason: REWRITE_REFUSED_REASON });
+      return {
+        toolName: 'Write',
+        filePath,
+        isWrite: false,
+        content: `Not written: ${filePath} already exists, and writing it would replace the whole chapter. `
+          + 'Change an existing chapter with Edit — one call per change, old_string copied exactly from the file. '
+          + 'A whole chapter is only written back when the author asks for a full rewrite.',
+        isError: true,
+      };
+    }
 
     // Ensure parent directory exists
     await fs.mkdir(path.dirname(absPath), { recursive: true });
@@ -311,6 +339,33 @@ export class ToolExecutor {
     };
   }
 
+  /**
+   * On the author's turns, every change belongs to a task: an Edit or Write
+   * runs only while an entry on the list is in progress. So the work shows on
+   * the list as it happens, and each change is credited to its entry.
+   */
+  /** Run a change and note which entry it was made for (the one being worked on). */
+  private async forEntry(run: () => Promise<ToolResult>): Promise<ToolResult> {
+    const before = this.log.length;
+    const result = await run();
+    const inProgress = this.taskHost?.list().filter((t) => t.status === 'in-progress') ?? [];
+    const owner = inProgress.find((t) => t.id === this.working)?.id ?? inProgress[inProgress.length - 1]?.id ?? null;
+    for (let i = before; i < this.log.length; i++) this.madeFor[i] = owner;
+    return result;
+  }
+
+  private needsTaskInProgress(toolName: string): ToolResult | null {
+    if (!this.taskHost) return null;
+    if (this.taskHost.list().some((t) => t.status === 'in-progress')) return null;
+    return {
+      toolName,
+      isWrite: false,
+      content: 'Not changed: no entry on the task list is in progress. Every change belongs to a task — '
+        + 'add it with TaskAdd if it isn\'t on the list (break a bigger request into one entry per change), mark it with TaskUpdate status "in-progress", then make the change.',
+      isError: true,
+    };
+  }
+
   private executeTaskAdd(host: ChatTaskHost, args: Record<string, unknown>): ToolResult {
     const raw = args.items ?? args.tasks ?? args.item ?? args.text;
     const items = (Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split('\n') : [])
@@ -347,21 +402,27 @@ export class ToolExecutor {
       return { toolName: 'TaskUpdate', isWrite: false, content: `Entry ${number} was dropped by the author — leave it.`, isError: true };
     }
     const note = typeof args.note === 'string' && args.note.trim() ? args.note.trim() : undefined;
+    // The list as it stands now — the author may have crossed out or reworded entries while this reply runs.
+    const listNow = (): string => `\n\nThe task list now:\n${taskListLines(host.list())}\n(Entries marked [-] were crossed out by the author: skip them.)`;
     if (status !== 'done') {
+      if (status === 'in-progress') this.working = current.id;
       host.update(number, { status: status as ChatTaskStatus, ...(note ? { note } : {}) });
-      return { toolName: 'TaskUpdate', isWrite: false, content: `Entry ${number} is now ${status}.`, isError: false };
+      return { toolName: 'TaskUpdate', isWrite: false, content: `Entry ${number} is now ${status}.${listNow()}`, isError: false };
     }
-    // Done: attach what landed since the reply began, or since the last entry was marked done.
-    const landed = this.log.slice(this.evidenceFrom).flatMap((c) => (c.kind === 'failed' ? [] : [evidenceLine(c)]));
-    this.evidenceFrom = this.log.length;
+    // Done: the changes that landed while this entry was being worked on.
+    const landed: string[] = [];
+    this.log.forEach((change, i) => {
+      if (change.kind !== 'failed' && this.madeFor[i] === current.id) landed.push(evidenceLine(change));
+    });
+    if (this.working === current.id) this.working = null;
     host.update(number, { status: 'done', evidence: landed, ...(note ? { note } : {}) });
     return {
       toolName: 'TaskUpdate',
       isWrite: false,
-      content: landed.length > 0
+      content: (landed.length > 0
         ? `Entry ${number} is done. Landed: ${landed.join('; ')}`
-        : `Entry ${number} is marked done, but no edit has landed since the last entry was marked done, so it shows "no change recorded". `
-          + 'If this entry needed a change, make it now with Edit, then mark it done again.',
+        : `Entry ${number} is marked done, but no change has landed for it, so it shows "no change recorded". `
+          + 'If this entry needed a change, mark it in progress, make the change with Edit, then mark it done again.') + listNow(),
       isError: false,
     };
   }
@@ -578,3 +639,6 @@ function convertLatex(text: string): { text: string; note: string } | null {
     note: 'Note: LaTeX math in the text (such as $\\rightarrow$) was converted to plain characters. Book files are prose — write symbols as plain text or words, never LaTeX.',
   };
 }
+
+/** A chapter's draft (chapters/<folder>/draft.md). */
+const CHAPTER_DRAFT = /^chapters\/[^/]+\/draft\.md$/;

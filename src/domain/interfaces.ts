@@ -404,6 +404,8 @@ export interface IModelProvider {
     verifyEdits?: boolean;
     /** The chat's task list for the agent's task tools (the author's own turns, local-model providers). */
     taskHost?: ChatTaskHost;
+    /** The author asked for a full rewrite: an existing chapter may be written back whole. */
+    allowChapterRewrite?: boolean;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void>;
 
@@ -487,6 +489,8 @@ export interface IProviderRegistry {
     verifyEdits?: boolean;
     /** The chat's task list for the agent's task tools (the author's own turns, local-model providers). */
     taskHost?: ChatTaskHost;
+    /** The author asked for a full rewrite: an existing chapter may be written back whole. */
+    allowChapterRewrite?: boolean;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void>;
 

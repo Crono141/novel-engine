@@ -20,9 +20,31 @@ describe('formatTaskListForAgent', () => {
     expect(text).toContain('4. [-] Ch 2 pussy protocol — dropped by the author (chapter 3 onward only); do not do it');
     expect(text).toContain('5. [ ] Ch 3 dream');
     expect(text).toContain('TaskAdd');
+    expect(text).toContain('leave the list and the files alone');
+    expect(text).toContain('first put the steps on the list with TaskAdd');
+    expect(text).toContain('Every change needs an entry in progress');
+    expect(text).toContain('never write a whole chapter back unless the author asks for a full rewrite');
   });
 
   it('leaves out the tool instructions where the agent has no task tools', () => {
     expect(formatTaskListForAgent([], false)).not.toContain('TaskAdd');
+  });
+});
+
+describe('a long task list', () => {
+  it('sums up older done entries so the list stays short', () => {
+    const tasks = Array.from({ length: 20 }, (_, i) => task(`entry ${i + 1}`, i < 18 ? 'done' : 'open'));
+    const text = formatTaskListForAgent(tasks, true);
+    expect(text).toContain('(6 earlier entries are done and not shown: 1, 2, 3, 4, 5, 6.)');
+    expect(text).not.toMatch(/^1\. \[x\]/m);
+    expect(text).toContain('7. [x] entry 7');
+    expect(text).toContain('20. [ ] entry 20');
+  });
+});
+
+describe('what landed, in the agent\'s copy', () => {
+  it('lists the first three changes and counts the rest', () => {
+    const text = formatTaskListForAgent([task('Ch 1 polish', 'done', { evidence: ['a', 'b', 'c', 'd', 'e'] })], true);
+    expect(text).toContain('1. [x] Ch 1 polish — done; landed: a; b; c (+2 more)');
   });
 });

@@ -67,8 +67,9 @@ import { announcesFileChange, claimsFileChange, hasLeakedToolCall, NO_FILES_CHAN
 import { modelForAgent } from '@domain/agentModels';
 import { HOT_TAKE_START_MESSAGE, deliveredHotTake, hotTakeDiscussion, hotTakeHandoff } from '@domain/hotTakeDiscussion';
 import { readerCoverNote } from '@domain/readerCover';
-import { formatTaskListForAgent } from '@domain/chatTasks';
+import { asksForRewrite, formatTaskListForAgent } from '@domain/chatTasks';
 import { chatTaskHost } from './chatTaskHost';
+
 
 /** What the writer's chat shows of a hot-take read running for it: progress, not Ghostlight's text. */
 const READ_PROGRESS_EVENTS = new Set<StreamEvent['type']>(['status', 'multiCallProgress', 'toolUse', 'toolDuration', 'progressStage', 'callStart', 'warning']);
@@ -181,6 +182,8 @@ export class ChatService implements IChatService {
     callId?: string;
     /** A passage the writer had selected in the chapter beside the chat. */
     selection?: SelectedPassage;
+    /** Auto Draft's own request: already-approved drafting — no task list or task rules this turn. */
+    autoDraft?: boolean;
     /** Verity reviewing a hot take brought into the chat: talk only, no file changes. */
     hotTakeReview?: boolean;
     onEvent: (event: StreamEvent) => void;
@@ -453,7 +456,7 @@ export class ChatService implements IChatService {
       // The author's own turns get the chat's task list (kept by the app). Local
       // models also get the task tools, and see earlier replies' edits as the
       // tool calls they were (not as change lists in their own words).
-      const authorTurn = !hotTakeTalk && !params.hotTakeReview;
+      const authorTurn = !hotTakeTalk && !params.hotTakeReview && !params.autoDraft;
       const toolHistory = activeProvider.providerId === LLAMA_SERVER_PROVIDER_ID || activeProvider.providerId === OLLAMA_CLI_PROVIDER_ID;
       const tasks = authorTurn ? this.db.getChatTasks(conversationId) : [];
       const taskList = authorTurn && (toolHistory || tasks.length > 0) ? formatTaskListForAgent(tasks, toolHistory) : undefined;
@@ -738,6 +741,8 @@ export class ChatService implements IChatService {
         // (Hot-take discussions and reviews make no edits, so their suggestions aren't chased.)
         verifyEdits: !hotTakeTalk && !params.hotTakeReview,
         taskHost,
+        // A polish goes through Edit; a whole chapter is written back only when the author asks for that.
+        allowChapterRewrite: asksForRewrite(message),
         onEvent: providerOnEvent,
       });
 

@@ -35,6 +35,18 @@ export type ChatTaskEdit = { text?: string; status?: ChatTaskStatus; note?: stri
 /** How the list appears in the agent's instructions (the app's, not the agent's own words). */
 export const TASK_LIST_HEADING = '## Task list for this chat (kept by Novel Engine)';
 
+/** What landed for a done entry, kept short: the first few changes and a count of the rest. */
+function landedSummary(evidence: string[]): string {
+  const shown = evidence.slice(0, MAX_LANDED_SHOWN).join('; ');
+  return evidence.length > MAX_LANDED_SHOWN ? `${shown} (+${evidence.length - MAX_LANDED_SHOWN} more)` : shown;
+}
+
+/** Changes listed per done entry in the agent's instructions. */
+const MAX_LANDED_SHOWN = 3;
+
+/** Done entries shown in full in the agent's instructions; older ones are summed up. */
+const MAX_DONE_SHOWN = 12;
+
 const MARK: Record<ChatTaskStatus, string> = { open: '[ ]', 'in-progress': '[>]', done: '[x]', dropped: '[-]' };
 
 /**
@@ -46,10 +58,15 @@ export function formatTaskListForAgent(tasks: ChatTask[], canUseTools: boolean):
   if (tasks.length === 0) {
     lines.push('(The list is empty.)');
   } else {
+    // A long list: older done entries are summed up, so the list stays short in every turn.
+    const doneIdx = tasks.map((t, i) => (t.status === 'done' ? i : -1)).filter((i) => i >= 0);
+    const folded = new Set(doneIdx.slice(0, Math.max(0, doneIdx.length - MAX_DONE_SHOWN)));
+    if (folded.size > 0) lines.push(`(${folded.size} earlier entr${folded.size === 1 ? 'y is' : 'ies are'} done and not shown: ${[...folded].map((i) => i + 1).join(', ')}.)`);
     tasks.forEach((task, i) => {
+      if (folded.has(i)) return;
       let line = `${i + 1}. ${MARK[task.status]} ${task.text}`;
       if (task.status === 'done') {
-        line += task.evidence.length > 0 ? ` — done; landed: ${task.evidence.join('; ')}` : ' — marked done, but no change was recorded';
+        line += task.evidence.length > 0 ? ` — done; landed: ${landedSummary(task.evidence)}` : ' — marked done, but no change was recorded';
       } else if (task.status === 'dropped') {
         line += ` — dropped${task.createdBy === 'author' || task.note ? ' by the author' : ''}${task.note ? ` (${task.note})` : ''}; do not do it`;
       } else if (task.status === 'in-progress') {
@@ -66,10 +83,16 @@ export function formatTaskListForAgent(tasks: ChatTask[], canUseTools: boolean):
   );
   if (canUseTools) {
     lines.push(
-      'When you and the author agree on changes to make, add them with TaskAdd (one entry per change). '
-        + 'When you start one, mark it with TaskUpdate status "in-progress"; make the change with Edit or Write; then mark it "done". '
-        + 'An entry counts as done only once its edit has landed — the app attaches what changed. Never mark something done that you did not just change, '
-        + 'and never redo an entry that is already done. Don\'t write task lists or change lists in your replies; the list is here.',
+      'How the list is used. If the author wants to plan or discuss ("let\'s plan…", "what would you change…", ideas, questions), answer in your reply — '
+        + 'propose the steps there — and leave the list and the files alone. '
+        + 'When the author asks you to make changes (a direct request like "tighten chapter 2", or "go" after you planned together), first put the steps on the list with TaskAdd: '
+        + 'the plan you agreed (leave out anything the author turned down), or your breakdown of the request — one entry per concrete change or small group of changes; '
+        + 'for a pass over the whole manuscript, list and work one chapter at a time. Then work through the entries one at a time without waiting: '
+        + 'TaskUpdate "in-progress", make the change with Edit, TaskUpdate "done". Add entries when you find more that needs doing. '
+        + 'Every change needs an entry in progress — the app refuses an Edit or Write otherwise. '
+        + 'An entry counts as done only once its change has landed (the app attaches what changed); never redo an entry that is already done, and skip entries the author crossed out. '
+        + 'Change an existing chapter with Edit, one call per change; never write a whole chapter back unless the author asks for a full rewrite. '
+        + 'Don\'t write task lists or change lists in your replies; the list is here.',
     );
   }
   return lines.join('\n');
@@ -97,4 +120,9 @@ export interface ChatTaskHost {
 export function taskListLines(tasks: ChatTask[]): string {
   if (tasks.length === 0) return '(The list is empty.)';
   return tasks.map((t, i) => `${i + 1}. ${MARK[t.status]} ${t.text}`).join('\n');
+}
+
+/** Whether the author's message asks for a full rewrite (so an existing chapter may be written back whole). */
+export function asksForRewrite(message: string): boolean {
+  return /\bre-?draft\b|\bfrom scratch\b|\bre-?write\s+(?:(?:the|this|that)\s+)?(?:whole\s+|entire\s+)?chapter\b|\bre-?write\s+(?:ch(?:apter)?\.?\s*)?\d+\b|\bstart (?:the chapter |it )?over\b/i.test(message);
 }

@@ -361,6 +361,26 @@ describe('sendMessage — happy path', () => {
   });
 });
 
+describe('task lists on the author\'s turns', () => {
+  it('local models get the list and the task tools; Auto Draft\'s own requests get neither', async () => {
+    h = makeHarness({ providerId: LLAMA_SERVER_PROVIDER_ID });
+    const chat = await newConversation('pipeline', 'Verity', 'first-draft');
+    await send(chat, { agentName: 'Verity', message: 'Tighten chapter 2.' });
+    expect(h.provider.calls[0].taskHost).toBeDefined();
+    expect(h.provider.calls[0].systemPrompt).toContain('## Task list for this chat (kept by Novel Engine)');
+    expect(h.provider.calls[0].allowChapterRewrite).toBe(false);
+
+    h.provider.scriptNext([{ type: 'done', inputTokens: 0, outputTokens: 0, thinkingTokens: 0, filesTouched: {} }]);
+    await send(chat, { agentName: 'Verity', message: 'Write the next chapter.', autoDraft: true });
+    expect(h.provider.calls[1].taskHost).toBeUndefined();
+    expect(h.provider.calls[1].systemPrompt).not.toContain('## Task list for this chat');
+
+    h.provider.scriptNext([{ type: 'done', inputTokens: 0, outputTokens: 0, thinkingTokens: 0, filesTouched: {} }]);
+    await send(chat, { agentName: 'Verity', message: 'Rewrite chapter 2 from the train on.' });
+    expect(h.provider.calls[2].allowChapterRewrite).toBe(true);
+  });
+});
+
 describe('hot-take conversations', () => {
   const START = 'Read the full manuscript and give me your honest reaction.';
   const files = {

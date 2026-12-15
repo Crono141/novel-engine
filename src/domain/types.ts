@@ -760,6 +760,8 @@ export type SendMessageParams = {
   callId?: string;                  // renderer-generated ID to scope stream events
   /** A passage the writer had selected in the chapter beside the chat; the message is about it. */
   selection?: SelectedPassage;
+  /** Sent by Auto Draft: already-approved drafting, so no task list or task rules for this turn. */
+  autoDraft?: boolean;
 };
 
 // === Context Assembly ===
