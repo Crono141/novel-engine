@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
-import { fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { MessageList } from './MessageList';
 import { useChatStore } from '../../stores/chatStore';
 import { renderApp } from '../../../test/renderWithState';
@@ -166,5 +166,57 @@ describe('MessageList', () => {
       stores: [[useChatStore, { messages: [makeMessage({ id: 'm1', role: 'user', content: 'Ask' })], isStreaming: true }]],
     });
     expect(screen.queryByRole('button', { name: /try again/i })).toBeNull();
+  });
+
+  it('jumps to the bottom when the writer sends a message, even if they had scrolled up', () => {
+    const observers: IntersectionObserverCallback[] = [];
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(cb: IntersectionObserverCallback) { observers.push(cb); }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    });
+    try {
+      renderApp(<MessageList />, {
+        stores: [[useChatStore, { messages: [
+          makeMessage({ id: 'm1', role: 'user', content: 'Ask' }),
+          makeMessage({ id: 'm2', role: 'assistant', content: 'A long answer' }),
+        ] }]],
+      });
+      const container = document.querySelector('.overflow-y-auto') as HTMLDivElement;
+      Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 5000 });
+      container.scrollTop = 1200;
+      // The writer scrolled up to read; the bottom is out of view.
+      act(() => observers.forEach((cb) => cb([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver)));
+
+      act(() => useChatStore.setState((s) => ({ messages: [...s.messages, makeMessage({ id: 'temp-3', role: 'user', content: 'A long new message' })] })));
+      expect(container.scrollTop).toBe(5000);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('leaves the reader where they are when a reply lands while they are scrolled up', () => {
+    const observers: IntersectionObserverCallback[] = [];
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(cb: IntersectionObserverCallback) { observers.push(cb); }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    });
+    try {
+      renderApp(<MessageList />, {
+        stores: [[useChatStore, { messages: [makeMessage({ id: 'm1', role: 'user', content: 'Ask' })] }]],
+      });
+      const container = document.querySelector('.overflow-y-auto') as HTMLDivElement;
+      Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 5000 });
+      container.scrollTop = 1200;
+      act(() => observers.forEach((cb) => cb([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver)));
+
+      act(() => useChatStore.setState((s) => ({ messages: [...s.messages, makeMessage({ id: 'm2', role: 'assistant', content: 'Reply' })] })));
+      expect(container.scrollTop).toBe(1200);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
