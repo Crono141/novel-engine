@@ -57,6 +57,7 @@ describe('helpers', () => {
     expect(failureReason('Edit failed: old_string not found in x.md. The closest passage…')).toBe("the text it replaces wasn't found in the file");
     expect(failureReason('Edit failed: old_string appears multiple times in x.md.')).toBe('the text it replaces appears more than once');
     expect(failureReason('Error executing Write: Missing required parameter: content')).toBe('Missing required parameter: content');
+    expect(failureReason("Error executing Write: ENAMETOOLONG: name too long, open '/home/x'")).toBe('the tool call came through garbled');
   });
 });
 

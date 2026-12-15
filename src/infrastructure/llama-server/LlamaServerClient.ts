@@ -9,6 +9,7 @@ import { ToolExecutor } from '../ollama-cli/ToolExecutor';
 import type { ToolResult } from '../ollama-cli/ToolExecutor';
 import { EditCheck } from '../ollama-cli/EditCheck';
 import { stripLeakedToolCallMarkers } from '@domain/fileChangeClaims';
+import { leakedThinkingSplitter } from '@domain/leakedThinking';
 import { RepeatGuard, repeatedCallMessage } from '../ollama-cli/repeatGuard';
 import { compactToolHistory } from '../ollama-cli/contextCompactor';
 import { OLLAMA_TOOLS, WRITE_TOOLS, type OllamaToolDefinition } from '../ollama-cli/tools';
@@ -836,7 +837,16 @@ export class LlamaServerClient implements IModelProvider {
     let thinkTagBuffer = '';
     let insideThinkTag = false;
 
+    // Thinking that spilled into the reply text (a garbled tool call) goes back to the thinking section.
+    const spilled = leakedThinkingSplitter();
     const emitFragment = (frag: { type: 'thinking' | 'text'; text: string }): void => {
+      if (frag.type === 'text') for (const piece of spilled.split(frag.text)) emitPiece(piece);
+      else emitPiece(frag);
+    };
+    const flushSpilled = (): void => {
+      for (const piece of spilled.flush()) emitPiece(piece);
+    };
+    const emitPiece = (frag: { type: 'thinking' | 'text'; text: string }): void => {
       if (frag.type === 'thinking') {
         if (!inThinkingBlock) {
           if (inTextBlock) {
@@ -962,6 +972,7 @@ export class LlamaServerClient implements IModelProvider {
 
           // ── Finish reason ─────────────────────────────────
           if (choice.finish_reason) {
+            flushSpilled();
             if (inThinkingBlock) {
               wrappedOnEvent({ type: 'blockEnd', blockType: 'thinking' });
               tracker.setCurrentBlockType(null);
@@ -988,6 +999,7 @@ export class LlamaServerClient implements IModelProvider {
     }
 
     // Safety: close any open blocks
+    flushSpilled();
     if (inThinkingBlock) {
       wrappedOnEvent({ type: 'blockEnd', blockType: 'thinking' });
       const summary = tracker.extractThinkingSummary();

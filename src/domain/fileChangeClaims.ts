@@ -68,7 +68,10 @@ export function hasLeakedToolCall(text: string): boolean {
 
 /** Removes leaked tool-call markers from text shown to the author. */
 export function stripLeakedToolCallMarkers(text: string): string {
-  return text.replace(/<\|?\/?tool_call\|?>|<\|tool_response>|<tool_response\|>/g, '');
+  return text
+    .replace(/<\|?\/?(?:tool_call|tool_response|channel)\|?>/g, '')
+    // Gemma's quote token inside a garbled call.
+    .replace(/<\|"\|>/g, '"');
 }
 
 /**

@@ -674,6 +674,14 @@ describe('end-of-reply edit check (verifyEdits)', () => {
     expect(fetchCalls.filter((c) => c.url.endsWith('/v1/chat/completions'))).toHaveLength(1);
   });
 
+  it('moves thinking that spilled into the reply text back to the thinking section', async () => {
+    stubFetch([() => rawStreamResponse([sseBody([contentDelta("Let's polish.<|chan"), contentDelta('nel>thought\nPlanning it.<channel|>Done.'), finishChunk({ prompt: 5, completion: 5 })])])]);
+    await send();
+    expect(shownText()).toBe("Let's polish.Done.");
+    const thinking = events.filter((e) => e.type === 'thinkingDelta').map((e) => (e as { text: string }).text).join('');
+    expect(thinking).toContain('Planning it.');
+  });
+
   it('asks once for an answer when a reply comes back empty', async () => {
     stubFetch([text(''), text('Here is the plan.')]);
     await send({ verifyEdits: true });

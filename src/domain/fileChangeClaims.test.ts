@@ -56,6 +56,7 @@ describe('announcesFileChange / hasLeakedToolCall / suggestsFileChange', () => {
     expect(hasLeakedToolCall('<|tool_call>call:Edit{old_string:"a"}')).toBe(true);
     expect(hasLeakedToolCall('She called him over.')).toBe(false);
     expect(stripLeakedToolCallMarkers('Applying now...<tool_call|>The section is done.')).toBe('Applying now...The section is done.');
+    expect(stripLeakedToolCallMarkers('Polish.<channel|><|tool_call>call:Write{content:<|"|>x<|"|>}<tool_call|>')).toBe('Polish.call:Write{content:"x"}');
   });
 
   it('suggests a change even when the claim names no file', () => {
