@@ -92,6 +92,20 @@ describe('task tools', () => {
     expect(result.content).toContain('crossed out by the author: skip them');
   });
 
+  it('an entry left in progress keeps what landed for it, and carries it into its later "done"', async () => {
+    await call('TaskAdd', { items: ['tense'] });
+    await call('TaskUpdate', { task: 1, status: 'in-progress' });
+    await call('Edit', { file_path: CHAPTER, old_string: 'goes gray', new_string: 'went gray' });
+    expect(executor.openEntries()).toEqual([{ number: 1, text: 'tense' }]);
+    executor.recordProgress(); // the reply ends with it still in progress
+    expect(host.tasks[0]).toMatchObject({ status: 'in-progress', evidence: ['01-start: "goes gray" → "went gray"'] });
+
+    executor = new ToolExecutor(dir, [], host); // next reply
+    await call('Edit', { file_path: CHAPTER, old_string: 'Heads turned', new_string: 'Heads snapped' });
+    await call('TaskUpdate', { task: 1, status: 'done' });
+    expect(host.tasks[0].evidence).toEqual(['01-start: "goes gray" → "went gray"', '01-start: "Heads turned" → "Heads snapped"']);
+  });
+
   it("refuses to drop (the author's call), unknown entries, and dropped ones", async () => {
     await call('TaskAdd', { items: ['one'] });
     expect((await call('TaskUpdate', { task: 1, status: 'dropped' })).content).toContain('Only the author can drop');

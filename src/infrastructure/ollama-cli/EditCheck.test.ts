@@ -97,6 +97,32 @@ describe('EditCheck', () => {
   });
 });
 
+describe('EditCheck and task-list entries left in progress', () => {
+  it('asks once to close out entries still in progress when the reply would end', async () => {
+    let open = [{ number: 4, text: 'Ch 3: Trim the thesis statement ending' }];
+    check = new EditCheck(() => executor.record(), () => open);
+    check.noteText('All the polish is done.');
+    const first = await check.next();
+    expect(first).toContain('entry 4 ("Ch 3: Trim the thesis statement ending") is still marked in progress');
+    expect(first).toContain('mark it done with TaskUpdate');
+    expect(await check.next()).toBeNull(); // once only
+    open = [];
+  });
+
+  it('adds the reminder to a check for failed edits', async () => {
+    check = new EditCheck(() => executor.record(), () => [{ number: 2, text: 'tense' }]);
+    await edit('Not in the file.', 'x');
+    const message = await check.next();
+    expect(message).toContain('did not change the file');
+    expect(message).toContain('entry 2 ("tense") is still marked in progress');
+  });
+
+  it('says nothing when no entry is left in progress', async () => {
+    check = new EditCheck(() => executor.record(), () => []);
+    expect(await check.next()).toBeNull();
+  });
+});
+
 describe('ToolExecutor in prose files', () => {
   it('turns LaTeX symbols into plain characters and tells the model', async () => {
     const result = await executor.execute({

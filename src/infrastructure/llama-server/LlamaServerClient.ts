@@ -387,7 +387,7 @@ export class LlamaServerClient implements IModelProvider {
       ? path.join(this.booksDir, bookSlug)
       : (params.workingDir ?? this.booksDir);
     const toolExecutor = new ToolExecutor(bookDir, [this.booksDir], params.taskHost, { allowChapterRewrite: params.allowChapterRewrite });
-    const editCheck = params.verifyEdits ? new EditCheck(() => toolExecutor.record()) : null;
+    const editCheck = params.verifyEdits ? new EditCheck(() => toolExecutor.record(), () => toolExecutor.openEntries()) : null;
     // The author's turns end with the reply's change record: what it changed in
     // the book and what didn't land. It is saved with the reply, so later turns
     // (and the author) can see what was already done.
@@ -396,6 +396,7 @@ export class LlamaServerClient implements IModelProvider {
     const emitChangeRecord = (): void => {
       if (!editCheck || recordEmitted) return;
       recordEmitted = true;
+      toolExecutor.recordProgress();
       const record = formatChangeRecord(toolExecutor.record());
       if (writesOwnChangeList(totalText)) wrappedOnEvent({ type: 'textDelta', text: `\n\n${ownChangeListNote(record !== null)}` });
       if (record) wrappedOnEvent({ type: 'textDelta', text: `\n\n---\n\n${record}` });

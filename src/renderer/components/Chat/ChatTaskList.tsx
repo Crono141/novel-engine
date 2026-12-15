@@ -125,7 +125,7 @@ export function ChatTaskList({ conversationId }: { conversationId: string }): Re
                       </span>
                     )}
                     {task.status === 'in-progress' && <span className="ml-1.5 rounded bg-blue-500/15 px-1 text-[10px] text-blue-500">working</span>}
-                    {done && task.evidence.length > 0 && (
+                    {(done || task.status === 'in-progress') && task.evidence.length > 0 && (
                       <div className="mt-0.5 text-[11px] text-ne-ink-faint">
                         <button
                           type="button"
@@ -133,7 +133,7 @@ export function ChatTaskList({ conversationId }: { conversationId: string }): Re
                           aria-expanded={shown.has(task.id)}
                           className="hover:text-ne-ink"
                         >
-                          ✓ {task.evidence.length === 1 ? '1 change' : `${task.evidence.length} changes`} landed {shown.has(task.id) ? '▾' : '▸'}
+                          ✓ {task.evidence.length === 1 ? '1 change' : `${task.evidence.length} changes`} {done ? 'landed' : 'so far'} {shown.has(task.id) ? '▾' : '▸'}
                         </button>
                         {shown.has(task.id) && (
                           <ul className="mt-0.5 max-h-40 space-y-0.5 overflow-y-auto border-l border-ne-line-soft pl-2">
