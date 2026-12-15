@@ -9,7 +9,7 @@ import { resetStoresBeforeEach } from '../../../test/resetStores';
 resetStoresBeforeEach(useChatStore);
 
 const task = (id: string, text: string, status: ChatTask['status'], extra: Partial<ChatTask> = {}): ChatTask => ({
-  id, conversationId: 'chat-1', position: 1, text, status, createdBy: 'agent', note: null, evidence: [], createdAt: '', updatedAt: '', ...extra,
+  id, conversationId: 'chat-1', position: 1, text, status, createdBy: 'agent', note: null, evidence: [], archived: false, createdAt: '', updatedAt: '', ...extra,
 });
 
 function renderList(tasks: ChatTask[]) {
@@ -58,5 +58,17 @@ describe('ChatTaskList', () => {
     fireEvent.change(add, { target: { value: 'Keep "lower belly" in Ch 1' } });
     fireEvent.keyDown(add, { key: 'Enter' });
     await waitFor(() => expect(bridge.tasks.add).toHaveBeenCalledWith('chat-1', 'Keep "lower belly" in Ch 1'));
+  });
+
+  it('keeps earlier finished entries out of the way, under a collapsed "Earlier"', async () => {
+    renderList([
+      task('old', 'Ch 1 texture audit', 'done', { archived: true, evidence: ['01: "a" → "b"'] }),
+      task('new', 'Ch 3: shiver', 'open'),
+    ]);
+    expect(await screen.findByText('1 to do · 0 done', { exact: false })).toBeInTheDocument();
+    expect(screen.queryByText('Ch 1 texture audit', { exact: false })).not.toBeInTheDocument();
+    expect(screen.getByText('1.')).toBeInTheDocument(); // the current list is numbered from 1
+    fireEvent.click(screen.getByRole('button', { name: /Earlier · 1 finished/ }));
+    expect(screen.getByText('Ch 1 texture audit', { exact: false })).toBeInTheDocument();
   });
 });

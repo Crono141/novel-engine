@@ -609,7 +609,7 @@ export class DatabaseService implements IDatabaseService {
   getChatTasks(conversationId: string): ChatTask[] {
     const rows = this.db
       .prepare(
-        `SELECT id, conversation_id, position, text, status, created_by, note, evidence, created_at, updated_at
+        `SELECT id, conversation_id, position, text, status, created_by, note, evidence, archived, created_at, updated_at
          FROM chat_tasks WHERE conversation_id = ? ORDER BY position, rowid`,
       )
       .all(conversationId) as ChatTaskRow[];
@@ -648,10 +648,19 @@ export class DatabaseService implements IDatabaseService {
     }
     const row = this.db
       .prepare(
-        `SELECT id, conversation_id, position, text, status, created_by, note, evidence, created_at, updated_at FROM chat_tasks WHERE id = ?`,
+        `SELECT id, conversation_id, position, text, status, created_by, note, evidence, archived, created_at, updated_at FROM chat_tasks WHERE id = ?`,
       )
       .get(id) as ChatTaskRow | undefined;
     return row ? toChatTask(row) : null;
+  }
+
+  archiveFinishedChatTasks(conversationId: string): number {
+    return this.db
+      .prepare(
+        `UPDATE chat_tasks SET archived = 1, updated_at = datetime('now')
+         WHERE conversation_id = ? AND archived = 0 AND status IN ('done', 'dropped')`,
+      )
+      .run(conversationId).changes;
   }
 
   // === Usage ===
@@ -1203,6 +1212,7 @@ type ChatTaskRow = {
   created_by: ChatTask['createdBy'];
   note: string | null;
   evidence: string | null;
+  archived: number;
   created_at: string;
   updated_at: string;
 };
@@ -1224,6 +1234,7 @@ function toChatTask(row: ChatTaskRow): ChatTask {
     createdBy: row.created_by,
     note: row.note,
     evidence,
+    archived: row.archived === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

@@ -117,6 +117,13 @@ describe('EditCheck and task-list entries left in progress', () => {
     expect(message).toContain('entry 2 ("tense") is still marked in progress');
   });
 
+  it('asks the agent to work entries it added but never started', async () => {
+    check = new EditCheck(() => executor.record(), () => [{ number: 9, text: 'Ch 3: shiver', started: false }]);
+    const message = await check.next();
+    expect(message).toContain('You added entry 9 ("Ch 3: shiver") in this reply but haven\'t started it');
+    expect(message).toContain('or tell the author why you are leaving them');
+  });
+
   it('says nothing when no entry is left in progress', async () => {
     check = new EditCheck(() => executor.record(), () => []);
     expect(await check.next()).toBeNull();

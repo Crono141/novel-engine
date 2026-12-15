@@ -157,6 +157,8 @@ export interface IDatabaseService {
   addChatTasks(conversationId: string, texts: string[], createdBy: ChatTask['createdBy']): ChatTask[];
   /** Change one entry; returns it as it is now (null if there is no such entry). */
   updateChatTask(id: string, change: ChatTaskEdit & { evidence?: string[] }): ChatTask | null;
+  /** Move a chat's finished entries (done or crossed out) to "Earlier"; returns how many moved. */
+  archiveFinishedChatTasks(conversationId: string): number;
 
   // Usage
   recordUsage(record: Omit<UsageRecord, 'timestamp'>): void;

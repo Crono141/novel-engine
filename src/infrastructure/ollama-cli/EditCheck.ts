@@ -96,13 +96,23 @@ export function buildCheckMessage(
   return lines.join('\n');
 }
 
-/** A task-list entry still marked in progress: its number on the list and its text. */
-export type OpenEntry = { number: number; text: string };
+/** Unfinished work on the task list: its number, its text, and whether it was started (in progress). */
+export type OpenEntry = { number: number; text: string; started?: boolean };
 
 function openEntriesLine(open: OpenEntry[]): string {
-  const which = open.map((e) => `entry ${e.number} ("${e.text}")`).join(', ');
-  return `On the task list, ${which} ${open.length === 1 ? 'is' : 'are'} still marked in progress. `
-    + 'If its work is finished, mark it done with TaskUpdate; if not, finish it first, then mark it done.';
+  const name = (e: OpenEntry): string => `entry ${e.number} ("${e.text}")`;
+  const started = open.filter((e) => e.started !== false);
+  const waiting = open.filter((e) => e.started === false);
+  const lines: string[] = [];
+  if (started.length > 0) {
+    lines.push(`On the task list, ${started.map(name).join(', ')} ${started.length === 1 ? 'is' : 'are'} still marked in progress: `
+      + 'if the work is finished, mark it done with TaskUpdate; if not, finish it first, then mark it done.');
+  }
+  if (waiting.length > 0) {
+    lines.push(`You added ${waiting.map(name).join(', ')} in this reply but haven't started ${waiting.length === 1 ? 'it' : 'them'}: `
+      + 'work through them now (in progress, Edit, done), or tell the author why you are leaving them.');
+  }
+  return lines.join(' ');
 }
 
 /** Sent once when a reply would end with task-list entries still in progress. */
