@@ -459,7 +459,7 @@ export class ChatService implements IChatService {
       // tool calls they were (not as change lists in their own words).
       const authorTurn = !hotTakeTalk && !params.hotTakeReview && !params.autoDraft;
       const toolHistory = activeProvider.providerId === LLAMA_SERVER_PROVIDER_ID || activeProvider.providerId === OLLAMA_CLI_PROVIDER_ID;
-      const tasks = authorTurn ? this.db.getChatTasks(conversationId) : [];
+      const tasks = authorTurn ? this.db.getChatTasks(conversationId).filter((t) => !t.archived) : [];
       const taskList = authorTurn && (toolHistory || tasks.length > 0) ? formatTaskListForAgent(tasks, toolHistory) : undefined;
       const taskHost = authorTurn && toolHistory ? chatTaskHost(this.db, conversationId) : undefined;
 

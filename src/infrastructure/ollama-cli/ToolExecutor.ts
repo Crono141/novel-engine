@@ -61,6 +61,10 @@ export class ToolExecutor {
   private readonly madeFor: (string | null)[] = [];
   /** The entry most recently marked in progress in this reply. */
   private working: string | null = null;
+  /** Entries this reply added (it should work them before it ends). */
+  private readonly added = new Set<string>();
+  /** The reply has changed an entry's state (it is working an existing list, not starting a new one). */
+  private updatedList = false;
 
   /** The tools this reply offers the model. */
   toolDefinitions(): OllamaToolDefinition[] {
@@ -344,10 +348,23 @@ export class ToolExecutor {
    * runs only while an entry on the list is in progress. So the work shows on
    * the list as it happens, and each change is credited to its entry.
    */
-  /** Task-list entries still marked in progress, with their numbers on the list. */
-  openEntries(): { number: number; text: string }[] {
+  /** The list as it stands now — the author may have crossed out or reworded entries while this reply runs. */
+  private listNow(host: ChatTaskHost): string {
+    return `\n\nThe task list now:\n${taskListLines(host.list())}\n(Entries marked [-] were crossed out by the author: skip them.)`;
+  }
+
+  /**
+   * Unfinished work the reply shouldn't end on: entries still in progress, and
+   * entries this reply added but never started (the author's own open entries
+   * may be for later, so they are left alone).
+   */
+  openEntries(): { number: number; text: string; started: boolean }[] {
     if (!this.taskHost) return [];
-    return this.taskHost.list().flatMap((t, i) => (t.status === 'in-progress' ? [{ number: i + 1, text: t.text }] : []));
+    return this.taskHost.list().flatMap((t, i): { number: number; text: string; started: boolean }[] => {
+      if (t.status === 'in-progress') return [{ number: i + 1, text: t.text, started: true }];
+      if (t.status === 'open' && this.added.has(t.id)) return [{ number: i + 1, text: t.text, started: false }];
+      return [];
+    });
   }
 
   /**
@@ -380,7 +397,8 @@ export class ToolExecutor {
       toolName,
       isWrite: false,
       content: 'Not changed: no entry on the task list is in progress. Every change belongs to a task — '
-        + 'add it with TaskAdd if it isn\'t on the list (break a bigger request into one entry per change), mark it with TaskUpdate status "in-progress", then make the change.',
+        + 'add it with TaskAdd if it isn\'t on the list (break a bigger request into one entry per change), mark it with TaskUpdate status "in-progress", then make the change. '
+        + 'Calls run in the order you send them: mark the entry in progress before you send its Edit, and work one entry at a time.',
       isError: true,
     };
   }
@@ -393,7 +411,10 @@ export class ToolExecutor {
     if (items.length === 0) {
       return { toolName: 'TaskAdd', isWrite: false, content: 'Nothing added: give the new entries as "items", a list of short lines.', isError: true };
     }
-    host.add(items);
+    // A new request's list: the first TaskAdd of a reply that hasn't worked the list yet
+    // moves finished entries to "Earlier", so the list holds this request's work.
+    if (this.added.size === 0 && !this.updatedList) host.startNewList();
+    for (const task of host.add(items)) this.added.add(task.id);
     return { toolName: 'TaskAdd', isWrite: false, content: `Added ${items.length}. The task list now:\n${taskListLines(host.list())}`, isError: false };
   }
 
@@ -421,8 +442,12 @@ export class ToolExecutor {
       return { toolName: 'TaskUpdate', isWrite: false, content: `Entry ${number} was dropped by the author — leave it.`, isError: true };
     }
     const note = typeof args.note === 'string' && args.note.trim() ? args.note.trim() : undefined;
-    // The list as it stands now — the author may have crossed out or reworded entries while this reply runs.
-    const listNow = (): string => `\n\nThe task list now:\n${taskListLines(host.list())}\n(Entries marked [-] were crossed out by the author: skip them.)`;
+    this.updatedList = true;
+    if (status === 'done' && current.status === 'done') {
+      // Already done: nothing changes (what landed for it stays).
+      return { toolName: 'TaskUpdate', isWrite: false, content: `Entry ${number} is already done — leave it.${this.listNow(host)}`, isError: false };
+    }
+    const listNow = (): string => this.listNow(host);
     if (status !== 'done') {
       if (status === 'in-progress') this.working = current.id;
       host.update(number, { status: status as ChatTaskStatus, ...(note ? { note } : {}) });

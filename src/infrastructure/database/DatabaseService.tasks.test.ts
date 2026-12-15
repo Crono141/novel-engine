@@ -55,4 +55,18 @@ describe('chat task lists', () => {
     expect(host.add(['third']).map((t) => t.createdBy)).toEqual(['agent']);
     expect(host.list().map((t) => t.status)).toEqual(['open', 'in-progress', 'open']);
   });
+
+  it('moves finished entries to "Earlier" (kept), and the handle numbers only the current list', () => {
+    db.addChatTasks('chat-a', ['done one', 'crossed out', 'still open'], 'agent');
+    const [a, b] = db.getChatTasks('chat-a');
+    db.updateChatTask(a.id, { status: 'done', evidence: ['x'] });
+    db.updateChatTask(b.id, { status: 'dropped' });
+    const host = chatTaskHost(db, 'chat-a');
+    host.startNewList();
+    expect(db.getChatTasks('chat-a').map((t) => [t.text, t.archived])).toEqual([['done one', true], ['crossed out', true], ['still open', false]]);
+    host.add(['new one']);
+    expect(host.list().map((t) => t.text)).toEqual(['still open', 'new one']);
+    expect(host.update(2, { status: 'in-progress' })?.text).toBe('new one');
+    expect(db.getChatTasks('chat-a').find((t) => t.text === 'done one')?.evidence).toEqual(['x']);
+  });
 });

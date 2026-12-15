@@ -11,14 +11,23 @@ import { OLLAMA_TOOLS } from './tools';
 
 const CHAPTER = 'chapters/01-start/draft.md';
 
-function memoryHost(): ChatTaskHost & { tasks: ChatTask[] } {
+function memoryHost(): ChatTaskHost & { tasks: ChatTask[]; archivedCount: number } {
   const tasks: ChatTask[] = [];
   const make = (text: string, createdBy: ChatTask['createdBy']): ChatTask => ({
     id: `t${tasks.length + 1}`, conversationId: 'c', position: tasks.length + 1, text, status: 'open', createdBy,
-    note: null, evidence: [], createdAt: '', updatedAt: '',
+    note: null, evidence: [], archived: false, createdAt: '', updatedAt: '',
   });
   return {
     tasks,
+    archivedCount: 0,
+    startNewList() {
+      for (let i = tasks.length - 1; i >= 0; i--) {
+        if (tasks[i].status === 'done' || tasks[i].status === 'dropped') {
+          tasks.splice(i, 1);
+          this.archivedCount++;
+        }
+      }
+    },
     list: () => tasks,
     add: (texts) => texts.map((t) => { const task = make(t, 'agent'); tasks.push(task); return task; }),
     update: (n, change) => {
@@ -96,7 +105,7 @@ describe('task tools', () => {
     await call('TaskAdd', { items: ['tense'] });
     await call('TaskUpdate', { task: 1, status: 'in-progress' });
     await call('Edit', { file_path: CHAPTER, old_string: 'goes gray', new_string: 'went gray' });
-    expect(executor.openEntries()).toEqual([{ number: 1, text: 'tense' }]);
+    expect(executor.openEntries()).toEqual([{ number: 1, text: 'tense', started: true }]);
     executor.recordProgress(); // the reply ends with it still in progress
     expect(host.tasks[0]).toMatchObject({ status: 'in-progress', evidence: ['01-start: "goes gray" → "went gray"'] });
 
@@ -104,6 +113,50 @@ describe('task tools', () => {
     await call('Edit', { file_path: CHAPTER, old_string: 'Heads turned', new_string: 'Heads snapped' });
     await call('TaskUpdate', { task: 1, status: 'done' });
     expect(host.tasks[0].evidence).toEqual(['01-start: "goes gray" → "went gray"', '01-start: "Heads turned" → "Heads snapped"']);
+  });
+
+  it('a new request\'s list moves finished entries out; adding mid-run does not', async () => {
+    await call('TaskAdd', { items: ['old'] });
+    host.tasks[0].status = 'done';
+    executor = new ToolExecutor(dir, [], host); // a new request
+    await call('TaskAdd', { items: ['new A'] });
+    expect(host.archivedCount).toBe(1);
+    expect(host.tasks.map((t) => t.text)).toEqual(['new A']);
+
+    await call('TaskUpdate', { task: 1, status: 'in-progress' });
+    await call('Edit', { file_path: CHAPTER, old_string: 'goes gray', new_string: 'went gray' });
+    await call('TaskUpdate', { task: 1, status: 'done' });
+    await call('TaskAdd', { items: ['found while working'] }); // mid-run: the done entry stays
+    expect(host.archivedCount).toBe(1);
+    expect(host.tasks.map((t) => t.text)).toEqual(['new A', 'found while working']);
+  });
+
+  it('marking a done entry done again changes nothing, and keeps what landed', async () => {
+    await call('TaskAdd', { items: ['tense'] });
+    await call('TaskUpdate', { task: 1, status: 'in-progress' });
+    await call('Edit', { file_path: CHAPTER, old_string: 'goes gray', new_string: 'went gray' });
+    await call('TaskUpdate', { task: 1, status: 'done' });
+    const again = await call('TaskUpdate', { task: 1, status: 'done' });
+    expect(again.content).toContain('already done');
+    expect(host.tasks[0].evidence).toEqual(['01-start: "goes gray" → "went gray"']);
+  });
+
+  it('counts entries it added but never started as unfinished, and leaves the author\'s own alone', async () => {
+    host.add(['author idea']); // stands in for an entry the author added earlier
+    host.tasks[0].createdBy = 'author';
+    executor = new ToolExecutor(dir, [], host);
+    await call('TaskUpdate', { task: 1, status: 'open' }); // working the existing list: no new list
+    await call('TaskAdd', { items: ['Ch 3: shiver', 'Ch 3: curl'] });
+    await call('TaskUpdate', { task: 2, status: 'in-progress' });
+    expect(executor.openEntries()).toEqual([
+      { number: 2, text: 'Ch 3: shiver', started: true },
+      { number: 3, text: 'Ch 3: curl', started: false },
+    ]);
+  });
+
+  it('explains that calls run in order when an edit comes before its entry is in progress', async () => {
+    const refused = await call('Edit', { file_path: CHAPTER, old_string: 'goes gray', new_string: 'went gray' });
+    expect(refused.content).toContain('Calls run in the order you send them');
   });
 
   it("refuses to drop (the author's call), unknown entries, and dropped ones", async () => {

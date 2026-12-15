@@ -683,9 +683,9 @@ describe('end-of-reply edit check (verifyEdits)', () => {
   });
 
   it('sends the agent back once when the reply would end with a task still in progress', async () => {
-    const tasks = [{ id: 't1', conversationId: 'c', position: 1, text: 'Trim the ending', status: 'in-progress' as const, createdBy: 'agent' as const, note: null, evidence: [], createdAt: '', updatedAt: '' }];
+    const tasks = [{ id: 't1', conversationId: 'c', position: 1, text: 'Trim the ending', status: 'in-progress' as const, createdBy: 'agent' as const, note: null, evidence: [], archived: false, createdAt: '', updatedAt: '' }];
     stubFetch([text('The polish is complete.'), text('The list is up to date.')]);
-    await send({ verifyEdits: true, taskHost: { list: () => tasks, add: () => [], update: () => null } });
+    await send({ verifyEdits: true, taskHost: { list: () => tasks, add: () => [], update: () => null, startNewList: () => undefined } });
     expect(String((chatBody(1).messages as Json[]).at(-1)?.content)).toContain('entry 1 ("Trim the ending") is still marked in progress');
     expect(fetchCalls.filter((c) => c.url.endsWith('/v1/chat/completions'))).toHaveLength(2);
   });
@@ -711,7 +711,7 @@ describe('end-of-reply edit check (verifyEdits)', () => {
         { role: 'assistant', content: 'Tightened.', toolCalls: [{ name: 'Edit', arguments: { file_path: CHAPTER, old_string: 'a', new_string: 'b' }, result: 'Successfully edited' }] },
         { role: 'user', content: 'Now chapter 2.' },
       ],
-      taskHost: { list: () => [], add: () => [], update: () => null },
+      taskHost: { list: () => [], add: () => [], update: () => null, startNewList: () => undefined },
     });
     const messages = chatBody(0).messages as Json[];
     expect(messages.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'tool', 'assistant', 'user']);

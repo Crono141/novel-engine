@@ -14,6 +14,7 @@ export function ChatTaskList({ conversationId }: { conversationId: string }): Re
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   /** Done entries whose list of landed changes is open. */
   const [shown, setShown] = useState<Set<string>>(new Set());
+  const [showEarlier, setShowEarlier] = useState(false);
   const toggleShown = (id: string): void =>
     setShown((current) => {
       const next = new Set(current);
@@ -67,8 +68,24 @@ export function ChatTaskList({ conversationId }: { conversationId: string }): Re
     if (text.trim()) await update(id, { text });
   };
 
-  const openCount = tasks.filter((t) => t.status === 'open' || t.status === 'in-progress').length;
-  const doneCount = tasks.filter((t) => t.status === 'done').length;
+  // The current list, and what was finished before it started ("Earlier": kept, out of the way).
+  const current = tasks.filter((t) => !t.archived);
+  const earlier = tasks.filter((t) => t.archived);
+  const openCount = current.filter((t) => t.status === 'open' || t.status === 'in-progress').length;
+  const doneCount = current.filter((t) => t.status === 'done').length;
+
+  const landedToggle = (task: ChatTask, label: 'landed' | 'so far'): React.ReactElement => (
+    <div className="mt-0.5 text-[11px] text-ne-ink-faint">
+      <button type="button" onClick={() => toggleShown(task.id)} aria-expanded={shown.has(task.id)} className="hover:text-ne-ink">
+        ✓ {task.evidence.length === 1 ? '1 change' : `${task.evidence.length} changes`} {label} {shown.has(task.id) ? '▾' : '▸'}
+      </button>
+      {shown.has(task.id) && (
+        <ul className="mt-0.5 max-h-40 space-y-0.5 overflow-y-auto border-l border-ne-line-soft pl-2">
+          {task.evidence.map((line, n) => <li key={n}>{line}</li>)}
+        </ul>
+      )}
+    </div>
+  );
 
   return (
     <div className="mb-2 rounded-lg border border-ne-line bg-ne-bg1/60 text-xs" data-testid="chat-task-list">
@@ -80,12 +97,12 @@ export function ChatTaskList({ conversationId }: { conversationId: string }): Re
       >
         <span className={`inline-block transition-transform ${open ? 'rotate-90' : ''}`} aria-hidden="true">›</span>
         <span className="font-semibold text-ne-ink">Tasks</span>
-        <span>{tasks.length === 0 ? 'none yet' : `${openCount} to do · ${doneCount} done`}</span>
+        <span>{current.length === 0 ? (earlier.length > 0 ? 'nothing open' : 'none yet') : `${openCount} to do · ${doneCount} done`}</span>
       </button>
       {open && (
         <div className="max-h-56 overflow-y-auto border-t border-ne-line-soft px-3 py-2">
           <ul className="space-y-1.5">
-            {tasks.map((task, i) => {
+            {current.map((task, i) => {
               const done = task.status === 'done';
               const dropped = task.status === 'dropped';
               return (
@@ -125,23 +142,7 @@ export function ChatTaskList({ conversationId }: { conversationId: string }): Re
                       </span>
                     )}
                     {task.status === 'in-progress' && <span className="ml-1.5 rounded bg-blue-500/15 px-1 text-[10px] text-blue-500">working</span>}
-                    {(done || task.status === 'in-progress') && task.evidence.length > 0 && (
-                      <div className="mt-0.5 text-[11px] text-ne-ink-faint">
-                        <button
-                          type="button"
-                          onClick={() => toggleShown(task.id)}
-                          aria-expanded={shown.has(task.id)}
-                          className="hover:text-ne-ink"
-                        >
-                          ✓ {task.evidence.length === 1 ? '1 change' : `${task.evidence.length} changes`} {done ? 'landed' : 'so far'} {shown.has(task.id) ? '▾' : '▸'}
-                        </button>
-                        {shown.has(task.id) && (
-                          <ul className="mt-0.5 max-h-40 space-y-0.5 overflow-y-auto border-l border-ne-line-soft pl-2">
-                            {task.evidence.map((line, n) => <li key={n}>{line}</li>)}
-                          </ul>
-                        )}
-                      </div>
-                    )}
+                    {(done || task.status === 'in-progress') && task.evidence.length > 0 && landedToggle(task, done ? 'landed' : 'so far')}
                     {done && task.evidence.length === 0 && task.createdBy === 'agent' && (
                       <p className="mt-0.5 text-[11px] text-amber-600 dark:text-amber-400">Marked done, but no change was recorded</p>
                     )}
@@ -173,6 +174,28 @@ export function ChatTaskList({ conversationId }: { conversationId: string }): Re
             aria-label="Add a task"
             className="mt-2 w-full rounded border border-ne-line bg-ne-bg0 px-2 py-1 text-ne-ink placeholder-ne-ink-faint"
           />
+          {earlier.length > 0 && (
+            <div className="mt-2 border-t border-ne-line-soft pt-1.5">
+              <button
+                type="button"
+                onClick={() => setShowEarlier((v) => !v)}
+                aria-expanded={showEarlier}
+                className="text-[11px] text-ne-ink-faint hover:text-ne-ink"
+              >
+                Earlier · {earlier.length} finished {showEarlier ? '▾' : '▸'}
+              </button>
+              {showEarlier && (
+                <ul className="mt-1 space-y-1">
+                  {earlier.map((task) => (
+                    <li key={task.id} className="text-ne-ink-faint">
+                      <span className={task.status === 'dropped' ? 'line-through' : ''}>{task.status === 'done' ? '✓ ' : ''}{task.text}</span>
+                      {task.status === 'done' && task.evidence.length > 0 && landedToggle(task, 'landed')}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

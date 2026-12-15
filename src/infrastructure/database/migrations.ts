@@ -146,6 +146,13 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_chat_tasks_conversation ON chat_tasks(conversation_id, position);
     `,
   },
+  {
+    version: 10,
+    description: 'Chat task lists: finished entries move to "Earlier" when a new list starts (kept, not deleted)',
+    sql: `
+      ALTER TABLE chat_tasks ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 /**

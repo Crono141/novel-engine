@@ -25,6 +25,8 @@ export type ChatTask = {
   note: string | null;
   /** The edits that landed in the reply that marked it done (from the change record), as one-line summaries. */
   evidence: string[];
+  /** Finished before the current list started: shown under "Earlier", left out of the agent's list. */
+  archived: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -110,8 +112,11 @@ export function isChatTaskStatus(value: unknown): value is ChatTaskStatus {
  * (the app keeps the list; this is the reply's handle on it).
  */
 export interface ChatTaskHost {
+  /** The current list (entries under "Earlier" are left out). */
   list(): ChatTask[];
   add(texts: string[]): ChatTask[];
+  /** A new list starts: finished entries (done or crossed out) move to "Earlier"; unfinished ones stay. */
+  startNewList(): void;
   /** Change entry `number` (1-based, as on the list). Null when there is no such entry. */
   update(number: number, change: { status: ChatTaskStatus; note?: string; evidence?: string[] }): ChatTask | null;
 }

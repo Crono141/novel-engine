@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { formatTaskListForAgent, type ChatTask } from './chatTasks';
 
 const task = (text: string, status: ChatTask['status'], extra: Partial<ChatTask> = {}): ChatTask => ({
-  id: text, conversationId: 'c', position: 1, text, status, createdBy: 'agent', note: null, evidence: [], createdAt: '', updatedAt: '', ...extra,
+  id: text, conversationId: 'c', position: 1, text, status, createdBy: 'agent', note: null, evidence: [], archived: false, createdAt: '', updatedAt: '', ...extra,
 });
 
 describe('formatTaskListForAgent', () => {
