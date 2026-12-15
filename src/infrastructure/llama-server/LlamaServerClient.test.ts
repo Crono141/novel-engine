@@ -682,6 +682,14 @@ describe('end-of-reply edit check (verifyEdits)', () => {
     expect(thinking).toContain('Planning it.');
   });
 
+  it('sends the agent back once when the reply would end with a task still in progress', async () => {
+    const tasks = [{ id: 't1', conversationId: 'c', position: 1, text: 'Trim the ending', status: 'in-progress' as const, createdBy: 'agent' as const, note: null, evidence: [], createdAt: '', updatedAt: '' }];
+    stubFetch([text('The polish is complete.'), text('The list is up to date.')]);
+    await send({ verifyEdits: true, taskHost: { list: () => tasks, add: () => [], update: () => null } });
+    expect(String((chatBody(1).messages as Json[]).at(-1)?.content)).toContain('entry 1 ("Trim the ending") is still marked in progress');
+    expect(fetchCalls.filter((c) => c.url.endsWith('/v1/chat/completions'))).toHaveLength(2);
+  });
+
   it('asks once for an answer when a reply comes back empty', async () => {
     stubFetch([text(''), text('Here is the plan.')]);
     await send({ verifyEdits: true });

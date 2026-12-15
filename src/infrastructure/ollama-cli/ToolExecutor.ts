@@ -344,6 +344,25 @@ export class ToolExecutor {
    * runs only while an entry on the list is in progress. So the work shows on
    * the list as it happens, and each change is credited to its entry.
    */
+  /** Task-list entries still marked in progress, with their numbers on the list. */
+  openEntries(): { number: number; text: string }[] {
+    if (!this.taskHost) return [];
+    return this.taskHost.list().flatMap((t, i) => (t.status === 'in-progress' ? [{ number: i + 1, text: t.text }] : []));
+  }
+
+  /**
+   * At the end of a reply: an entry left in progress keeps what landed for it
+   * so far, so the list shows the work even if it was never marked done.
+   */
+  recordProgress(): void {
+    if (!this.taskHost) return;
+    this.taskHost.list().forEach((task, i) => {
+      if (task.status !== 'in-progress') return;
+      const landed = this.log.flatMap((c, n) => (c.kind !== 'failed' && this.madeFor[n] === task.id ? [evidenceLine(c)] : []));
+      if (landed.length > 0) this.taskHost!.update(i + 1, { status: 'in-progress', evidence: [...task.evidence, ...landed] });
+    });
+  }
+
   /** Run a change and note which entry it was made for (the one being worked on). */
   private async forEntry(run: () => Promise<ToolResult>): Promise<ToolResult> {
     const before = this.log.length;
@@ -415,6 +434,9 @@ export class ToolExecutor {
       if (change.kind !== 'failed' && this.madeFor[i] === current.id) landed.push(evidenceLine(change));
     });
     if (this.working === current.id) this.working = null;
+    // What landed for it in earlier replies (kept while it was in progress) counts too.
+    const earlier = current.status === 'in-progress' ? current.evidence : [];
+    landed.unshift(...earlier);
     host.update(number, { status: 'done', evidence: landed, ...(note ? { note } : {}) });
     return {
       toolName: 'TaskUpdate',

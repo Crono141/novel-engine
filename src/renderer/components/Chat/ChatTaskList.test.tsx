@@ -23,7 +23,7 @@ describe('ChatTaskList', () => {
     renderList([
       task('a', 'Ch 1 tense', 'done', { evidence: ['01: "goes" → "went"'] }),
       task('b', 'Ch 1 verbs', 'done'),
-      task('c', 'Ch 2 train', 'in-progress'),
+      task('c', 'Ch 2 train', 'in-progress', { evidence: ['02: "a" → "b"'] }),
       task('d', 'Ch 2 wording', 'dropped', { createdBy: 'author' }),
     ]);
     expect(await screen.findByText('1 to do · 2 done', { exact: false })).toBeInTheDocument();
@@ -34,6 +34,7 @@ describe('ChatTaskList', () => {
     expect(screen.getByText('01: "goes" → "went"').tagName).toBe('LI');
     expect(screen.getByText('Marked done, but no change was recorded')).toBeInTheDocument();
     expect(screen.getByText('working')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /1 change so far/ })).toBeInTheDocument();
     expect(screen.getByText('Ch 2 wording').className).toContain('line-through');
   });
 

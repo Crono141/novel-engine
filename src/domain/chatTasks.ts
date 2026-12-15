@@ -70,7 +70,7 @@ export function formatTaskListForAgent(tasks: ChatTask[], canUseTools: boolean):
       } else if (task.status === 'dropped') {
         line += ` — dropped${task.createdBy === 'author' || task.note ? ' by the author' : ''}${task.note ? ` (${task.note})` : ''}; do not do it`;
       } else if (task.status === 'in-progress') {
-        line += ' — in progress';
+        line += task.evidence.length > 0 ? ` — in progress; landed so far: ${landedSummary(task.evidence)}` : ' — in progress';
       }
       if (task.note && task.status === 'done') line += ` (note: ${task.note})`;
       lines.push(line);

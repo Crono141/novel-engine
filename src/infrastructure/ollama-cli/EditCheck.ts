@@ -22,12 +22,17 @@ export class EditCheck {
   private round = 0;
   private lastText = '';
   private lastFailures = '';
+  private reminded = false;
 
-  constructor(private readonly record: () => RecordedChange[]) {}
+  constructor(
+    private readonly record: () => RecordedChange[],
+    /** Task-list entries still marked in progress (the author's turns with a task list). */
+    private readonly openEntries: () => OpenEntry[] = () => [],
+  ) {}
 
   /** Whether a check has been sent in this reply (later text answers it). */
   get checking(): boolean {
-    return this.round > 0;
+    return this.round > 0 || this.reminded;
   }
 
   /** The text of one model response in this reply. */
@@ -40,17 +45,26 @@ export class EditCheck {
    * send (the reply goes on), or null when the reply is finished.
    */
   async next(): Promise<string | null> {
-    if (this.round >= MAX_EDIT_CHECK_ROUNDS) return null;
-    // A refused whole-chapter Write isn't retried here: the refusal already told the agent to use Edit.
-    const failures = unresolvedFailures(this.record()).filter((f) => f.reason !== REWRITE_REFUSED_REASON);
-    const garbled = hasLeakedToolCall(this.lastText);
-    if (failures.length === 0 && !garbled) return null;
-    // After a check, the same failures and no new attempt: it has stopped trying.
-    const key = JSON.stringify(failures);
-    if (this.round > 0 && !garbled && key === this.lastFailures) return null;
-    this.lastFailures = key;
-    this.round++;
-    return buildCheckMessage(failures, garbled);
+    const open = this.openEntries();
+    if (this.round < MAX_EDIT_CHECK_ROUNDS) {
+      // A refused whole-chapter Write isn't retried here: the refusal already told the agent to use Edit.
+      const failures = unresolvedFailures(this.record()).filter((f) => f.reason !== REWRITE_REFUSED_REASON);
+      const garbled = hasLeakedToolCall(this.lastText);
+      // After a check, the same failures and no new attempt: it has stopped trying.
+      const key = JSON.stringify(failures);
+      const stalled = this.round > 0 && !garbled && key === this.lastFailures;
+      if ((failures.length > 0 || garbled) && !stalled) {
+        this.lastFailures = key;
+        this.round++;
+        return buildCheckMessage(failures, garbled, open);
+      }
+    }
+    // The reply is ending with entries still marked in progress: once, ask the agent to close them out.
+    if (open.length > 0 && !this.reminded) {
+      this.reminded = true;
+      return openEntriesMessage(open);
+    }
+    return null;
   }
 }
 
@@ -58,6 +72,7 @@ export class EditCheck {
 export function buildCheckMessage(
   failures: Extract<RecordedChange, { kind: 'failed' }>[],
   garbled: boolean,
+  open: OpenEntry[] = [],
 ): string {
   const lines: string[] = ['(Note from Novel Engine, not the author — an automatic check before you finish.)', ''];
   if (failures.length > 0) {
@@ -77,5 +92,25 @@ export function buildCheckMessage(
       + 'New text must read as plain prose in the book\'s style — no LaTeX, symbols or notes to the author.',
     'Make no other changes, and do not repeat or summarize your earlier reply. When you are done, say so in one short sentence.',
   );
+  if (open.length > 0) lines.push('', openEntriesLine(open));
   return lines.join('\n');
+}
+
+/** A task-list entry still marked in progress: its number on the list and its text. */
+export type OpenEntry = { number: number; text: string };
+
+function openEntriesLine(open: OpenEntry[]): string {
+  const which = open.map((e) => `entry ${e.number} ("${e.text}")`).join(', ');
+  return `On the task list, ${which} ${open.length === 1 ? 'is' : 'are'} still marked in progress. `
+    + 'If its work is finished, mark it done with TaskUpdate; if not, finish it first, then mark it done.';
+}
+
+/** Sent once when a reply would end with task-list entries still in progress. */
+export function openEntriesMessage(open: OpenEntry[]): string {
+  return [
+    '(Note from Novel Engine, not the author — an automatic check before you finish.)',
+    '',
+    openEntriesLine(open),
+    'Do not repeat or summarize your earlier reply; when the list is up to date, say so in one short sentence.',
+  ].join('\n');
 }
