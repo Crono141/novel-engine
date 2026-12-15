@@ -53,6 +53,7 @@ import {
   STORY_PLANNING_PROTECTED_FILES,
   STORY_PLANNING_READ_GUIDANCE,
   STORY_PLANNING_UNKNOWN_WINDOW_TOKENS,
+  outputTokensFor,
 } from '@domain/constants';
 import { randomPreparingStatus, randomWaitingStatus } from '@domain/statusMessages';
 import { ContextBuilder } from './ContextBuilder';
@@ -731,7 +732,7 @@ export class ChatService implements IChatService {
         model: effectiveModel,
         systemPrompt: assembled.systemPrompt,
         messages: assembled.conversationMessages,
-        maxTokens: appSettings.maxTokens,
+        maxTokens: outputTokensFor(agentName, appSettings.maxTokens),
         thinkingBudget,
         maxTurns: params.maxTurnsOverride ?? defaultMaxTurns,
         bookSlug,

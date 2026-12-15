@@ -561,13 +561,27 @@ export const TURN_KEEP_COUNTS = {
 } as const;
 
 // Per-agent expected response sizes (tokens) — used for response buffer calculation
+/**
+ * Output caps above the app-wide setting, for agents whose replies run long:
+ * a Forge revision plan can pass 25,000 characters, and at the default 8,192
+ * tokens the call stopped partway through writing the plan file.
+ */
+export const AGENT_MIN_OUTPUT_TOKENS: Partial<Record<AgentName, number>> = {
+  Forge: 16384,
+};
+
+/** The output cap for an agent's call: the app-wide setting, raised where the agent needs more. */
+export function outputTokensFor(agentName: AgentName, settingsMaxTokens: number): number {
+  return Math.max(settingsMaxTokens, AGENT_MIN_OUTPUT_TOKENS[agentName] ?? 0);
+}
+
 export const AGENT_RESPONSE_BUFFER: Record<AgentName, number> = {
   Spark:      4000,
   Verity:     10000,
   Ghostlight: 12000,
   Lumen:      12000,
   Sable:      10000,
-  Forge:      8000,
+  Forge:      16000, // room for a long plan (see AGENT_MIN_OUTPUT_TOKENS)
   Quill:      6000,
   Wrangler:   2000,
   Helper:     2000,
@@ -747,7 +761,6 @@ Do NOT write any analysis, audit report, or style sheet yet — this is a readin
     maxTurns: 15,
     isSynthesis: false,
     dynamic: true,
-    thinkingBudgetOverride: 0,
     lightweightPrompt: true,
   },
   {
@@ -778,7 +791,6 @@ Do NOT write any analysis, audit report, or style sheet yet — this is a readin
     maxTurns: 15,
     isSynthesis: false,
     dynamic: true,
-    thinkingBudgetOverride: 0,
     lightweightPrompt: true,
   },
   // ── Analysis passes (work from tracking notes, NOT raw chapters) ──
