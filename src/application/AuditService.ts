@@ -13,6 +13,7 @@ import {
   VERITY_AUDIT_AGENT_FILE,
   VERITY_AUDIT_MAX_TOKENS,
   VERITY_AUDIT_THINKING_BUDGET,
+  VERITY_AUDIT_THINKING_CHAR_CAP,
   AGENT_REGISTRY,
   CLAUDE_CLI_PROVIDER_ID,
   MULTI_CALL_SCRATCH_DIR,
@@ -21,6 +22,12 @@ import {
 import { resolveThinkingBudget } from './thinkingBudget';
 import { checkFailedNote, checkFailureReason, fixFailedNote, formatStyleCheck, styleCheckLabel } from '@domain/chapterCheck';
 import { modelForAgent } from '@domain/agentModels';
+
+/** Long text cut to its start and end, for a failure note (the end shows where it went wrong). */
+function clip(text: string, head = 2_000, tail = 6_000): string {
+  if (text.length <= head + tail) return text;
+  return `${text.slice(0, head)}\n\n[… ${(text.length - head - tail).toLocaleString('en-US')} characters left out …]\n\n${text.slice(-tail)}`;
+}
 
 /**
  * AuditService — Owns the chapter audit/fix subsystem.
@@ -134,66 +141,46 @@ export class AuditService implements IAuditService {
       });
     }
 
+    // What each failed try left behind, kept on the failure note so it can be looked at.
+    const leftovers: string[] = [];
     try {
-      let responseText = '';
-      let thinkingText = '';
-      const sessionId = nanoid();
-      const auditConversationId = `audit-${sessionId}`;
-      if (!targetConversationId) {
-        this.ensureEphemeralConversation(auditConversationId, bookSlug, 'Verity');
-      }
       const { model: auditModel, maxTokens: auditMaxTokens } = await this.resolveAuditModel();
-      console.log(`[AuditService] Spawning audit CLI for ${chapterSlug} (model: ${auditModel}, session: ${sessionId})`);
-
-      // Room for a local server to swap to the check's model and read a long chapter.
-      const AUDIT_TIMEOUT_MS = 600_000;
-
       onEvent({ type: 'callStart', agentName: 'Verity', model: auditModel, bookSlug });
       onEvent({ type: 'status', message: `Auditing ${chapterSlug} for voice/style violations…` });
 
-      const cliPromise = this.providers.sendMessage({
+      const attempt = (thinkingBudget: number) => this.runAuditAttempt({
+        bookSlug, chapterSlug, auditorPrompt, userMessage, thinkingBudget, onEvent,
         model: auditModel,
-        systemPrompt: auditorPrompt,
-        messages: [{ role: 'user' as const, content: userMessage }],
         maxTokens: auditMaxTokens,
-        thinkingBudget: VERITY_AUDIT_THINKING_BUDGET,
-        // A text-only task: with file tools offered, a local model went looking for
-        // files instead of writing the report, and ran out of turns.
-        noTools: true,
-        maxTurns: 3,
-        bookSlug,
-        sessionId,
-        conversationId: auditConversationId,
-        onEvent: (event: StreamEvent) => {
-          if (event.type === 'textDelta') {
-            responseText += event.text;
-          } else if (event.type === 'thinkingDelta') {
-            thinkingText += event.text;
-          }
-          if (event.type === 'done') {
-            this.usage.recordUsage({
-              conversationId: targetConversationId ?? auditConversationId,
-              inputTokens: event.inputTokens,
-              outputTokens: event.outputTokens,
-              thinkingTokens: event.thinkingTokens,
-              costUsd: event.costUsd,
-              model: auditModel,
-            });
-          }
-          onEvent(event);
-        },
+        usageConversationId: targetConversationId,
       });
 
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => {
-          this.providers.abortStream(auditConversationId);
-          reject(new Error(`Audit timed out after ${AUDIT_TIMEOUT_MS / 1000}s`));
-        }, AUDIT_TIMEOUT_MS);
-      });
-
-      await Promise.race([cliPromise, timeoutPromise]);
-
-      const result = this.extractAuditJson(responseText);
+      // First try thinks it through. If that goes wrong — the server drops the
+      // connection, the thinking runs away, the report comes out unreadable —
+      // ask once more with thinking off: the report alone is quick to write.
+      let tryResult = await attempt(VERITY_AUDIT_THINKING_BUDGET);
+      let result: AuditResult;
+      try {
+        result = tryResult.parse();
+      } catch (firstErr) {
+        const firstReason = checkFailureReason(firstErr);
+        console.warn(`[AuditService] First check try failed for ${chapterSlug}: ${firstErr instanceof Error ? firstErr.message : firstErr}`);
+        leftovers.push(tryResult.leftover(`First try (${firstReason})`));
+        onEvent({ type: 'status', message: `The first try didn't finish (${firstReason}) — asking once more without the long think…` });
+        tryResult = await attempt(0);
+        try {
+          result = tryResult.parse();
+        } catch (secondErr) {
+          const secondReason = checkFailureReason(secondErr);
+          leftovers.push(tryResult.leftover(`Second try (${secondReason})`));
+          throw Object.assign(new Error(`Both check tries failed: ${firstReason}; ${secondReason}`), {
+            plainReason: secondReason === firstReason
+              ? `${secondReason}, twice`
+              : `${firstReason}, then ${secondReason} on a second try`,
+          });
+        }
+      }
+      const thinkingText = tryResult.thinkingText;
 
       if (targetConversationId) {
         const severity = result.summary.severity;
@@ -217,12 +204,122 @@ export class AuditService implements IAuditService {
         this.db.saveMessage({
           conversationId: targetConversationId,
           role: 'assistant',
-          content: checkFailedNote(chapterSlug, checkFailureReason(err)),
-          thinking: '',
+          content: checkFailedNote(chapterSlug, (err as { plainReason?: string }).plainReason ?? checkFailureReason(err)),
+          thinking: leftovers.join('\n\n'),
         });
       }
       return null;
     }
+  }
+
+  /**
+   * One try at the style check. Stream errors, a runaway think and the time
+   * limit all end the try; `parse()` throws with the reason, or returns the report.
+   */
+  private async runAuditAttempt(params: {
+    bookSlug: string;
+    chapterSlug: string;
+    auditorPrompt: string;
+    userMessage: string;
+    model: string;
+    maxTokens: number;
+    thinkingBudget: number;
+    usageConversationId?: string;
+    onEvent: (event: StreamEvent) => void;
+  }): Promise<{ thinkingText: string; parse: () => AuditResult; leftover: (heading: string) => string }> {
+    const { bookSlug, chapterSlug, model, thinkingBudget, onEvent } = params;
+    // Room for a local server to swap to the check's model and read a long chapter.
+    const AUDIT_TIMEOUT_MS = 600_000;
+    const sessionId = nanoid();
+    const auditConversationId = `audit-${sessionId}`;
+    if (!params.usageConversationId) {
+      this.ensureEphemeralConversation(auditConversationId, bookSlug, 'Verity');
+    }
+    console.log(`[AuditService] Spawning audit for ${chapterSlug} (model: ${model}, thinking: ${thinkingBudget}, session: ${sessionId})`);
+
+    let responseText = '';
+    let thinkingText = '';
+    let stopReason: string | null = null;
+    const stop = (reason: string): void => {
+      if (stopReason) return;
+      stopReason = reason;
+      this.providers.abortStream(auditConversationId);
+    };
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        stop(`Audit timed out after ${AUDIT_TIMEOUT_MS / 1000}s`);
+        resolve();
+      }, AUDIT_TIMEOUT_MS);
+    });
+
+    const cliPromise = this.providers.sendMessage({
+      model,
+      systemPrompt: params.auditorPrompt,
+      messages: [{ role: 'user' as const, content: params.userMessage }],
+      maxTokens: params.maxTokens,
+      thinkingBudget,
+      // A text-only task: with file tools offered, a local model went looking for
+      // files instead of writing the report, and ran out of turns.
+      noTools: true,
+      maxTurns: 3,
+      bookSlug,
+      sessionId,
+      conversationId: auditConversationId,
+      onEvent: (event: StreamEvent) => {
+        if (event.type === 'textDelta') {
+          responseText += event.text;
+        } else if (event.type === 'thinkingDelta') {
+          thinkingText += event.text;
+          // A server that ignores the budget, or a model looping, would think until the limit.
+          if (thinkingText.length > VERITY_AUDIT_THINKING_CHAR_CAP && !responseText) {
+            stop('The check kept thinking without writing the report');
+          }
+        } else if (event.type === 'error') {
+          // The stream broke (a dropped connection, a server error): say so, not "unreadable".
+          if (!stopReason) stopReason = event.message;
+        }
+        if (event.type === 'done' && (event.inputTokens || event.outputTokens)) {
+          this.usage.recordUsage({
+            conversationId: params.usageConversationId ?? auditConversationId,
+            inputTokens: event.inputTokens,
+            outputTokens: event.outputTokens,
+            thinkingTokens: event.thinkingTokens,
+            costUsd: event.costUsd,
+            model,
+          });
+        }
+        onEvent(event);
+      },
+    }).catch((err: unknown) => {
+      if (!stopReason) stopReason = err instanceof Error ? err.message : String(err);
+    });
+
+    try {
+      await Promise.race([cliPromise, timeoutPromise]);
+    } finally {
+      clearTimeout(timer);
+    }
+
+    return {
+      thinkingText,
+      parse: () => {
+        // A report that came out whole counts, even if the stream broke after it.
+        try {
+          return this.extractAuditJson(responseText);
+        } catch (err) {
+          throw stopReason ? new Error(stopReason) : err;
+        }
+      },
+      leftover: (heading: string) => {
+        const parts = [`── ${heading} ──`];
+        if (thinkingText.trim()) parts.push(`Thinking (${thinkingText.length.toLocaleString('en-US')} characters):\n\n${clip(thinkingText)}`);
+        if (responseText.trim()) parts.push(`Reply:\n\n${clip(responseText)}`);
+        if (parts.length === 1) parts.push('Nothing came back.');
+        return parts.join('\n\n');
+      },
+    };
   }
 
   /**

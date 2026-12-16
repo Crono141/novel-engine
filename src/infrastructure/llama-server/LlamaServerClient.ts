@@ -943,6 +943,12 @@ export class LlamaServerClient implements IModelProvider {
             continue;
           }
 
+          // llama-server reports a failure partway through as an error chunk; don't skip it.
+          if (parsed.error) {
+            const detail = typeof parsed.error === 'string' ? parsed.error : parsed.error.message ?? JSON.stringify(parsed.error);
+            throw new Error(`llama-server reported an error: ${detail}`);
+          }
+
           const choice = parsed.choices?.[0];
           if (!choice) continue;
 
@@ -1212,6 +1218,7 @@ type TurnResult = {
 /** Shape of an SSE chunk from OpenAI-compatible /v1/chat/completions. */
 interface OpenAIChatChunk {
   id?: string;
+  error?: string | { message?: string; code?: number; type?: string };
   choices?: Array<{
     index: number;
     delta?: {

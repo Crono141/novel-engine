@@ -130,6 +130,16 @@ describe('single-turn streaming', () => {
     expect((body.messages as Json[])[0]).toEqual({ role: 'system', content: 'You are Verity.' });
   });
 
+  it('reports an error the server sends partway through, instead of skipping it', async () => {
+    stubFetch([
+      () => rawStreamResponse([sseBody([contentDelta('{"chap'), { error: { code: 500, message: 'the request exceeds the available context size' } }])]),
+    ]);
+    await send({ noTools: true });
+    const error = events.find((e) => e.type === 'error');
+    expect(error).toMatchObject({ message: expect.stringContaining('exceeds the available context size') });
+    expect(events.some((e) => e.type === 'done')).toBe(false);
+  });
+
   it('offers no tools on a text-only call', async () => {
     stubFetch([() => rawStreamResponse([sseBody([contentDelta('{"ok":true}'), finishChunk()])])]);
     await send({ noTools: true });

@@ -656,6 +656,13 @@ export const VERITY_AUDIT_MAX_TOKENS = 16384;
 export const VERITY_AUDIT_THINKING_BUDGET = 8000;
 
 /**
+ * Thinking past this many characters (about 1.5× the budget) means the check
+ * has run away — a server that ignores the budget, or a model stuck in a loop.
+ * The app stops it and asks again with thinking off.
+ */
+export const VERITY_AUDIT_THINKING_CHAR_CAP = Math.round(VERITY_AUDIT_THINKING_BUDGET * 4 * 1.5);
+
+/**
  * Severity threshold at which the fix pass is triggered automatically.
  * 'minor' = skip fix pass. 'moderate' or 'heavy' = run fix pass.
  */

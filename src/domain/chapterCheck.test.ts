@@ -21,6 +21,9 @@ describe('chapter check', () => {
     expect(checkFailureReason(new Error('Audit timed out after 600s'))).toBe('it timed out after 10 minutes');
     expect(checkFailureReason(new Error('Audit timed out after 90s'))).toBe('it timed out after 90 seconds');
     expect(checkFailureReason(new Error('Audit response is not valid JSON. Response starts with: "I read…"'))).toBe("its reply couldn't be read as a check result");
+    expect(checkFailureReason(new Error('llama-server closed the connection partway through the reply. The server may have restarted.'))).toBe('the model server closed the connection partway through');
+    expect(checkFailureReason(new Error('The check kept thinking without writing the report'))).toBe('it kept thinking without writing the report');
+    expect(checkFailureReason(new Error('llama-server not reachable. Check the endpoint in Settings → Providers.'))).toBe("the model server couldn't be reached");
     expect(checkFailureReason(new Error('llama-server API error 500: model failed to load\nstack'))).toBe('llama-server API error 500: model failed to load');
   });
 
