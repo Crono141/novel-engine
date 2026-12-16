@@ -275,6 +275,14 @@ export function ChatPane({ phase }: { phase: PipelinePhase | null }): React.Reac
         }
         return;
       }
+      // The app's own style-check label, sent (or pasted) as a message: run the
+      // check for that chapter instead of sending the label to the agent.
+      const checkedChapter = chapterCheckLabel(content);
+      if (checkedChapter) {
+        const conversation = useChatStore.getState().activeConversation;
+        if (activeSlug && conversation) await rerunChapterCheck(activeSlug, checkedChapter, conversation.id);
+        return;
+      }
       // A passage selected in the chapter pane goes with the message.
       const held = useChapterSelectionStore.getState().held;
       const selection = held && held.bookSlug === activeSlug ? held : undefined;
