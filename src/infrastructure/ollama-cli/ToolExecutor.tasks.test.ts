@@ -81,11 +81,54 @@ describe('task tools', () => {
     expect(host.tasks.map((t) => t.evidence)).toEqual([['01-start: "goes gray" → "went gray"'], ['01-start: "Heads turned" → "Heads snapped"']]);
   });
 
-  it('a done with nothing made for it says so', async () => {
+  it('a done before anything landed keeps the entry in progress, and the change sent after it still counts for it', async () => {
     await call('TaskAdd', { items: ['tense'] });
-    const result = await call('TaskUpdate', { task: 1, status: 'done' });
-    expect(result.content).toContain('no change has landed for it');
-    expect(host.tasks[0]).toMatchObject({ status: 'done', evidence: [] });
+    const early = await call('TaskUpdate', { task: 1, status: 'done' });
+    expect(early.isError).toBe(true);
+    expect(early.content).toContain('Entry 1 stays in progress: no change has landed for it yet');
+    expect(host.tasks[0].status).toBe('in-progress');
+    await call('Edit', { file_path: CHAPTER, old_string: 'goes gray', new_string: 'went gray' });
+    const done = await call('TaskUpdate', { task: 1, status: 'done' });
+    expect(done.content).toContain('Landed: 01-start: "goes gray" → "went gray"');
+    expect(host.tasks[0]).toMatchObject({ status: 'done', evidence: ['01-start: "goes gray" → "went gray"'] });
+  });
+
+  it('an entry that needs no change is done with a note saying why', async () => {
+    await call('TaskAdd', { items: ['check the tense'] });
+    const result = await call('TaskUpdate', { task: 1, status: 'done', note: 'already past tense' });
+    expect(result.content).toContain('Entry 1 is done with no change (already past tense)');
+    expect(host.tasks[0]).toMatchObject({ status: 'done', evidence: [], note: 'already past tense' });
+  });
+
+  it("a change made for an entry that didn't land keeps it in progress until it is made", async () => {
+    await call('TaskAdd', { items: ['rename Hana'] });
+    await call('TaskUpdate', { task: 1, status: 'in-progress' });
+    await call('Edit', { file_path: CHAPTER, old_string: 'Heads turned.', new_string: 'Heads snapped.' });
+    await call('Edit', { file_path: CHAPTER, old_string: 'Pale skin that goes grey.', new_string: 'Pale skin that went gray.' });
+    const refused = await call('TaskUpdate', { task: 1, status: 'done' });
+    expect(refused.isError).toBe(true);
+    expect(refused.content).toContain('Entry 1 stays in progress: a change made for it didn\'t land');
+    expect(refused.content).toContain('replacing "Pale skin that goes grey."');
+    expect(host.tasks[0].status).toBe('in-progress');
+
+    await call('Edit', { file_path: CHAPTER, old_string: 'Pale skin that goes gray.', new_string: 'Pale skin that went gray.' });
+    const done = await call('TaskUpdate', { task: 1, status: 'done' });
+    expect(done.isError).toBe(false);
+    expect(host.tasks[0].evidence).toHaveLength(2);
+  });
+
+  it('matches an old_string that has LaTeX arrows where the file has plain ones', async () => {
+    await fs.writeFile(path.join(dir, 'source.md'), '- **Role:** The Clinical Witness → **The Diver**. Daughter of a doctor.\n', 'utf-8');
+    await call('TaskAdd', { items: ['Hana is the Enabler'] });
+    await call('TaskUpdate', { task: 1, status: 'in-progress' });
+    const result = await call('Edit', {
+      file_path: 'source.md',
+      old_string: '- **Role:** The Clinical Witness $\\rightarrow$ **The Diver**.',
+      new_string: '- **Role:** The Clinical Witness $\\rightarrow$ **The Enabler**.',
+    });
+    expect(result.isError).toBe(false);
+    expect(result.content).toContain('old_string had LaTeX symbols');
+    expect(await fs.readFile(path.join(dir, 'source.md'), 'utf-8')).toBe('- **Role:** The Clinical Witness → **The Enabler**. Daughter of a doctor.\n');
   });
 
   it("shows the author's mid-reply changes to the list when an entry changes state", async () => {
