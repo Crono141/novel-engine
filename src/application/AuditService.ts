@@ -19,7 +19,7 @@ import {
   MULTI_CALL_TARGET_WORDS_PER_BATCH,
 } from '@domain/constants';
 import { resolveThinkingBudget } from './thinkingBudget';
-import { checkFailedNote, checkFailureReason, fixFailedNote } from '@domain/chapterCheck';
+import { checkFailedNote, checkFailureReason, fixFailedNote, formatStyleCheck, styleCheckLabel } from '@domain/chapterCheck';
 import { modelForAgent } from '@domain/agentModels';
 
 /**
@@ -67,9 +67,14 @@ export class AuditService implements IAuditService {
     bookSlug: string;
     chapterSlug: string;
     conversationId?: string;
+    /**
+     * Run from the chat for the author to review: the label reads "[Style check: …]"
+     * and the full findings list is saved in the chat (not just a summary line).
+     */
+    report?: boolean;
     onEvent?: (event: StreamEvent) => void;
   }): Promise<AuditResult | null> {
-    const { bookSlug, chapterSlug, conversationId: targetConversationId } = params;
+    const { bookSlug, chapterSlug, conversationId: targetConversationId, report = false } = params;
     const onEvent = params.onEvent ?? (() => {});
     console.log(`[AuditService] auditChapter starting for ${chapterSlug} in ${bookSlug}`);
 
@@ -124,7 +129,7 @@ export class AuditService implements IAuditService {
       this.db.saveMessage({
         conversationId: targetConversationId,
         role: 'user',
-        content: `[Auto-audit: ${chapterSlug}]`,
+        content: report ? styleCheckLabel(chapterSlug) : `[Auto-audit: ${chapterSlug}]`,
         thinking: '',
       });
     }
@@ -199,7 +204,7 @@ export class AuditService implements IAuditService {
         this.db.saveMessage({
           conversationId: targetConversationId,
           role: 'assistant',
-          content: summaryLine,
+          content: report ? formatStyleCheck(chapterSlug, result, auditModel) : summaryLine,
           thinking: thinkingText,
         });
       }

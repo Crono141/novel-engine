@@ -754,6 +754,8 @@ export interface IAuditService {
     bookSlug: string;
     chapterSlug: string;
     conversationId?: string;
+    /** Run from the chat for the author: save the full findings list, not a summary line. */
+    report?: boolean;
     onEvent?: (event: StreamEvent) => void;
   }): Promise<AuditResult | null>;
 

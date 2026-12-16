@@ -322,6 +322,9 @@ export type QuickAction = {
 /** Verity's Hot Take quick action: Ghostlight reads the draft cold, then Verity reviews the hot take in the chat. */
 export const HOT_TAKE_REVIEW_ACTION = '__HOT_TAKE_REVIEW__';
 
+/** Verity's quick action: run the style check on the chapter open beside the chat and list the findings (nothing changed). */
+export const STYLE_CHECK_ACTION = '__STYLE_CHECK__';
+
 export const AGENT_QUICK_ACTIONS: Record<CreativeAgentName, QuickAction[]> = {
   Spark: [
     { label: 'Pitch me a story', prompt: 'Pitch me a story. Ask me questions to discover what I\'m drawn to — genre, themes, emotions, a character, a "what if." When the concept crystallizes, produce a full pitch card and write it to source/pitch.md.' },
@@ -334,6 +337,7 @@ export const AGENT_QUICK_ACTIONS: Record<CreativeAgentName, QuickAction[]> = {
     { label: 'Build story bible', prompt: 'Read the pitch in source/pitch.md and the scene outline in source/scene-outline.md. Build the story bible — characters (with arcs, wants, needs, flaws), key relationships, world rules, locations, and timeline. Write it to source/story-bible.md.' },
     { label: 'Revise chapter...', prompt: 'Revise chapter' },
     { label: 'Hot Take', prompt: HOT_TAKE_REVIEW_ACTION },
+    { label: 'Style check', prompt: STYLE_CHECK_ACTION },
   ],
   Ghostlight: [
     { label: 'Read the manuscript', prompt: 'Read the full manuscript from beginning to end — every chapter in order. Then produce your reader report and write it to source/reader-report.md. Give me your honest, unfiltered experience as a first reader.' },

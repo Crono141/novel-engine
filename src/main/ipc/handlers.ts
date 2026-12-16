@@ -1106,7 +1106,7 @@ export function registerIpcHandlers(services: {
     }
   };
 
-  handle('verity:auditChapter', async (_, bookSlug: string, chapterSlug: string, rendererCallId?: string, rendererConversationId?: string) => {
+  handle('verity:auditChapter', async (_, bookSlug: string, chapterSlug: string, rendererCallId?: string, rendererConversationId?: string, report?: boolean) => {
     const callId = rendererCallId ?? `audit:${randomUUID()}`;
     const broadcastConversationId = rendererConversationId ?? `audit-${randomUUID()}`;
     emitVerityCallStart(callId, broadcastConversationId, bookSlug);
@@ -1114,6 +1114,7 @@ export function registerIpcHandlers(services: {
       bookSlug,
       chapterSlug,
       conversationId: rendererConversationId,
+      report: report === true,
       onEvent: broadcastVerityEvent(callId, broadcastConversationId, 'audit'),
     });
   });

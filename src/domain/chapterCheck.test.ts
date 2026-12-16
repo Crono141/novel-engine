@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chapterCheckLabel, checkFailedNote, checkFailureReason, fixFailedNote, isCheckFailureNote, needsFix } from './chapterCheck';
+import { chapterCheckLabel, checkFailedNote, checkFailureReason, fixFailedNote, formatStyleCheck, isCheckFailureNote, needsFix, styleCheckChapter, styleCheckLabel } from './chapterCheck';
 
 describe('chapter check', () => {
   it('reads the chapter from the app labels, and nothing else', () => {
@@ -27,4 +27,28 @@ describe('chapter check', () => {
   it('fixes only moderate or heavy findings', () => {
     expect(['clean', 'minor', 'moderate', 'heavy'].map(needsFix)).toEqual([false, false, true, true]);
   });
+
+  it('style check labels round-trip, and are not the Auto Draft label', () => {
+    expect(styleCheckChapter(styleCheckLabel('04-return'))).toBe('04-return');
+    expect(styleCheckChapter('[Auto-audit: 04-return]')).toBeNull();
+    expect(chapterCheckLabel('[Style check: 04-return]')).toBeNull();
+  });
+
+  it('lists the findings, numbered, for the author to pick from', () => {
+    const text = formatStyleCheck('04-return', {
+      violations: [
+        { type: 'voice-drift', location: 'paragraph 12', quote: 'It was  a   lot.', reason: 'Too flat for the voice' },
+        { type: 'anti-pattern', pattern: 'negative-parallelism', location: 'paragraph 20', quote: 'Not fear, but hunger', reason: 'Banned reframe' },
+        { type: 'voice-drift', location: 'paragraph 30', quote: 'x', reason: 'y' },
+      ],
+      summary: { total: 3, severity: 'moderate' },
+    }, 'qwen4-35b');
+    expect(text).toContain('**Style check — 04-return** (run by Novel Engine on qwen4-35b)');
+    expect(text).toContain('3 findings (moderate): voice drift 2, banned pattern 1.');
+    expect(text).toContain('1. **Voice drift** · paragraph 12 — "It was a lot." — Too flat for the voice');
+    expect(text).toContain('2. **Banned pattern (negative-parallelism)** · paragraph 20');
+    expect(text).toContain('Nothing has been changed.');
+    expect(formatStyleCheck('04-return', { violations: [], summary: { total: 0, severity: 'clean' } }, 'm')).toContain('No findings');
+  });
 });
+
