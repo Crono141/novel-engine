@@ -312,6 +312,8 @@ export class LlamaServerClient implements IModelProvider {
     allowChapterRewrite?: boolean;
     /** A text-only call (no file tools offered): the model has everything it needs in the message. Local-model providers. */
     noTools?: boolean;
+    /** Chapters change by Edit only — no whole-chapter Write (the fix-up pass). Local-model providers. */
+    editOnly?: boolean;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void> {
     const { model, systemPrompt, messages, bookSlug } = params;
@@ -388,7 +390,7 @@ export class LlamaServerClient implements IModelProvider {
     const bookDir = bookSlug
       ? path.join(this.booksDir, bookSlug)
       : (params.workingDir ?? this.booksDir);
-    const toolExecutor = new ToolExecutor(bookDir, [this.booksDir], params.taskHost, { allowChapterRewrite: params.allowChapterRewrite });
+    const toolExecutor = new ToolExecutor(bookDir, [this.booksDir], params.taskHost, { allowChapterRewrite: params.allowChapterRewrite, editOnly: params.editOnly });
     const editCheck = params.verifyEdits ? new EditCheck(() => toolExecutor.record(), () => toolExecutor.openEntries()) : null;
     // The author's turns end with the reply's change record: what it changed in
     // the book and what didn't land. It is saved with the reply, so later turns

@@ -75,6 +75,8 @@ export class AutoTurnResumer implements IProviderRegistry {
     /** The author asked for a full rewrite: an existing chapter may be written back whole. */
     allowChapterRewrite?: boolean;
     noTools?: boolean;
+    /** Chapters change by Edit only — no whole-chapter Write (the fix-up pass). Local-model providers. */
+    editOnly?: boolean;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void> {
     const baseMaxTurns = params.maxTurns ?? 30;

@@ -37,7 +37,7 @@ const verityConvo = makeConversation({
 const draftCompleteMsg = makeMessage({ id: 'msg-dc', content: 'DRAFT_COMPLETE', conversationId: 'ad-conv' });
 
 /** A range the 1,000-word test chapters meet, so no chapter is sent back to be continued. */
-const RUN = { length: { min: 500, max: 2000 } };
+const RUN = { length: { min: 500, max: 2000 }, autoFix: true };
 
 function chapters(...slugs: string[]): { slug: string; wordCount: number }[] {
   return slugs.map((slug) => ({ slug, wordCount: 1000 }));
@@ -560,6 +560,21 @@ describe('autoDraftStore', () => {
     expect(mock.chat.send).toHaveBeenCalledTimes(1);
     expect(useAutoDraftStore.getState().getSession(BOOK)).toMatchObject({ chaptersWritten: 1, isRunning: false });
     expect(mock.verity.auditChapter).toHaveBeenCalledTimes(1); // the chapter is still checked before it stops
+  }, 10_000);
+
+  it('by default posts the style-check findings for the author and fixes nothing', async () => {
+    mock.verity.auditChapter.mockResolvedValue({ chapter: '02-two', violations: [], summary: { total: 9, by_type: {}, severity: 'heavy' } } as AuditResult);
+    mock.chat.getConversations.mockResolvedValue([verityConvo]);
+    mock.books.wordCount
+      .mockResolvedValueOnce(chapters('01-one'))
+      .mockResolvedValue(chapters('01-one', '02-two'));
+    const a1 = makeMessage({ id: 'a1', content: 'Wrote chapter two.', conversationId: 'ad-conv' });
+    mock.chat.getMessages.mockResolvedValueOnce([]).mockResolvedValueOnce([a1]).mockResolvedValueOnce([a1]).mockResolvedValue([a1, draftCompleteMsg]);
+
+    await useAutoDraftStore.getState().start(BOOK, { length: { min: 500, max: 2000 } });
+
+    expect(mock.verity.auditChapter).toHaveBeenCalledWith(BOOK, '02-two', expect.objectContaining({ report: true }));
+    expect(mock.verity.fixChapter).not.toHaveBeenCalled();
   }, 10_000);
 });
 

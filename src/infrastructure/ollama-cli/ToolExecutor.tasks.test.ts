@@ -406,3 +406,20 @@ describe('garbled file paths', () => {
     expect(await fs.readdir(path.join(dir, 'source'))).toEqual(['motif-ledger.json']);
   });
 });
+
+describe('edit-only (the style check fix-up)', () => {
+  it('refuses to write an existing chapter back whole, without a task list, and still allows Edit', async () => {
+    executor = new ToolExecutor(dir, [], undefined, { editOnly: true });
+    const refused = await call('Write', { file_path: CHAPTER, content: 'Shorter.' });
+    expect(refused.isError).toBe(true);
+    expect(refused.content).toContain('Change an existing chapter with Edit');
+    expect(await fs.readFile(path.join(dir, CHAPTER), 'utf-8')).toContain('Pale skin that goes gray.');
+    const edited = await call('Edit', { file_path: CHAPTER, old_string: 'goes gray', new_string: 'went gray' });
+    expect(edited.isError).toBe(false);
+  });
+
+  it('is off by default without a task list (Auto Draft writes chapters whole)', async () => {
+    executor = new ToolExecutor(dir);
+    expect((await call('Write', { file_path: CHAPTER, content: 'New draft.' })).isError).toBe(false);
+  });
+});

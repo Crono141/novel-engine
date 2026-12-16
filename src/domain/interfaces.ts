@@ -410,6 +410,8 @@ export interface IModelProvider {
     allowChapterRewrite?: boolean;
     /** A text-only call (no file tools offered): the model has everything it needs in the message. Local-model providers. */
     noTools?: boolean;
+    /** Chapters change by Edit only — no whole-chapter Write (the fix-up pass). Local-model providers. */
+    editOnly?: boolean;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void>;
 
@@ -497,6 +499,8 @@ export interface IProviderRegistry {
     allowChapterRewrite?: boolean;
     /** A text-only call (no file tools offered): the model has everything it needs in the message. Local-model providers. */
     noTools?: boolean;
+    /** Chapters change by Edit only — no whole-chapter Write (the fix-up pass). Local-model providers. */
+    editOnly?: boolean;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void>;
 
