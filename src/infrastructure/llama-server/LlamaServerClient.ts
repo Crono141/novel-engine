@@ -310,6 +310,8 @@ export class LlamaServerClient implements IModelProvider {
     taskHost?: ChatTaskHost;
     /** The author asked for a full rewrite: an existing chapter may be written back whole. */
     allowChapterRewrite?: boolean;
+    /** A text-only call (no file tools offered): the model has everything it needs in the message. Local-model providers. */
+    noTools?: boolean;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void> {
     const { model, systemPrompt, messages, bookSlug } = params;
@@ -489,7 +491,7 @@ export class LlamaServerClient implements IModelProvider {
             }
           : wrappedOnEvent;
         const turnResult = await this.streamTurnWithRetry({
-          tools: toolExecutor.toolDefinitions(),
+          tools: params.noTools ? [] : toolExecutor.toolDefinitions(),
           model,
           apiMessages,
           maxTokens: params.maxTokens,
@@ -805,7 +807,7 @@ export class LlamaServerClient implements IModelProvider {
         messages: apiMessages,
         max_tokens: maxTokens,
         stream: true,
-        tools,
+        ...(tools.length > 0 ? { tools } : {}),
         ...thinkingRequestFields(thinkingBudget),
       }),
       signal: controller.signal,

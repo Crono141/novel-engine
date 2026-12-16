@@ -408,6 +408,8 @@ export interface IModelProvider {
     taskHost?: ChatTaskHost;
     /** The author asked for a full rewrite: an existing chapter may be written back whole. */
     allowChapterRewrite?: boolean;
+    /** A text-only call (no file tools offered): the model has everything it needs in the message. Local-model providers. */
+    noTools?: boolean;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void>;
 
@@ -493,6 +495,8 @@ export interface IProviderRegistry {
     taskHost?: ChatTaskHost;
     /** The author asked for a full rewrite: an existing chapter may be written back whole. */
     allowChapterRewrite?: boolean;
+    /** A text-only call (no file tools offered): the model has everything it needs in the message. Local-model providers. */
+    noTools?: boolean;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void>;
 

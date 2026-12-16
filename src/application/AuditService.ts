@@ -12,6 +12,7 @@ import { nanoid } from 'nanoid';
 import {
   VERITY_AUDIT_AGENT_FILE,
   VERITY_AUDIT_MAX_TOKENS,
+  VERITY_AUDIT_THINKING_BUDGET,
   AGENT_REGISTRY,
   CLAUDE_CLI_PROVIDER_ID,
   MULTI_CALL_SCRATCH_DIR,
@@ -54,7 +55,7 @@ export class AuditService implements IAuditService {
     }
 
     const resolved = await this.providers.requireModel(modelForAgent(appSettings, 'Verity'));
-    return { model: resolved.model, maxTokens: appSettings.maxTokens };
+    return { model: resolved.model, maxTokens: Math.max(appSettings.maxTokens, VERITY_AUDIT_MAX_TOKENS) };
   }
 
   /**
@@ -114,9 +115,9 @@ export class AuditService implements IAuditService {
     if (voiceProfile) {
       userMessageParts.push(`## Voice Profile\n\n${voiceProfile}`);
     }
-    if (motifLedger) {
-      userMessageParts.push(`## Flagged Phrases (from motif ledger)\n\n${motifLedger}`);
-    }
+    // Say plainly when there is none, so the model doesn't go looking for it.
+    userMessageParts.push(`## Flagged Phrases (from motif ledger)\n\n${motifLedger || '(None flagged yet.)'}`);
+    userMessageParts.push('Everything you need is above and in your instructions — there are no files to look up. Reply with the JSON report only.');
     const userMessage = userMessageParts.join('\n\n---\n\n');
 
     if (targetConversationId) {
@@ -150,6 +151,10 @@ export class AuditService implements IAuditService {
         systemPrompt: auditorPrompt,
         messages: [{ role: 'user' as const, content: userMessage }],
         maxTokens: auditMaxTokens,
+        thinkingBudget: VERITY_AUDIT_THINKING_BUDGET,
+        // A text-only task: with file tools offered, a local model went looking for
+        // files instead of writing the report, and ran out of turns.
+        noTools: true,
         maxTurns: 3,
         bookSlug,
         sessionId,
