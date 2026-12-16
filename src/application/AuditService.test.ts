@@ -95,9 +95,23 @@ describe('auditChapter', () => {
     expect(call.messages[0].content).toContain('The chapter prose.');
     expect(call.messages[0].content).toContain('## Voice Profile');
     expect(call.messages[0].content).toContain('threadbare silence'); // flagged phrases forwarded
+    // A text-only task: no file tools, room to think and still write the report.
+    expect(call).toMatchObject({ noTools: true, thinkingBudget: 8000 });
+    expect(call.maxTokens).toBeGreaterThanOrEqual(16384);
+    expect(call.messages[0].content).toContain('there are no files to look up');
 
     expect(usageRecords[0]).toMatchObject({ inputTokens: 50, outputTokens: 20, model: DEFAULT_SETTINGS.secondaryModel });
     expect(events.some((e) => e.type === 'status' && e.message.includes('Auditing 02-two'))).toBe(true);
+  });
+
+  it('says plainly when nothing is flagged, so the model does not go looking', async () => {
+    await fs.writeFile('book', 'source/motif-ledger.json', JSON.stringify({ flaggedPhrases: [] }));
+    provider.scriptNext([
+      { type: 'textDelta', text: JSON.stringify(AUDIT_RESULT) },
+      { type: 'done', inputTokens: 1, outputTokens: 1, thinkingTokens: 0, filesTouched: {} },
+    ]);
+    await service.auditChapter({ bookSlug: 'book', chapterSlug: '02-two' });
+    expect(provider.calls[0].messages[0].content).toContain('## Flagged Phrases (from motif ledger)\n\n(None flagged yet.)');
   });
 
   it('falls back to the primary model when the secondary is not registered', async () => {
@@ -110,7 +124,7 @@ describe('auditChapter', () => {
     await service.auditChapter({ bookSlug: 'book', chapterSlug: '02-two' });
 
     expect(provider.calls[0].model).toBe(DEFAULT_SETTINGS.model);
-    expect(provider.calls[0].maxTokens).toBe(DEFAULT_SETTINGS.maxTokens);
+    expect(provider.calls[0].maxTokens).toBe(Math.max(DEFAULT_SETTINGS.maxTokens, VERITY_AUDIT_MAX_TOKENS));
   });
 
   it('records the exchange in a target conversation when provided', async () => {

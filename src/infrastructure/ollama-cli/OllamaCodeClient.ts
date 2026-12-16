@@ -291,6 +291,8 @@ export class OllamaCodeClient implements IModelProvider {
     taskHost?: ChatTaskHost;
     /** The author asked for a full rewrite: an existing chapter may be written back whole. */
     allowChapterRewrite?: boolean;
+    /** A text-only call (no file tools offered): the model has everything it needs in the message. Local-model providers. */
+    noTools?: boolean;
     onEvent: (event: StreamEvent) => void;
   }): Promise<void> {
     const { model, systemPrompt, messages, bookSlug } = params;
@@ -376,7 +378,7 @@ export class OllamaCodeClient implements IModelProvider {
     // rest (e.g. llama3.2), which failed every chat with those models.
     // Likewise tools are only sent to models that support them.
     const thinkingEnabled = params.thinkingBudget !== 0 && this.modelSupports(model, 'thinking');
-    const toolsEnabled = this.modelSupports(model, 'tools');
+    const toolsEnabled = !params.noTools && this.modelSupports(model, 'tools');
 
     // Resolve working directory for tool execution
     const bookDir = bookSlug
@@ -500,7 +502,7 @@ export class OllamaCodeClient implements IModelProvider {
           apiMessages,
           thinkingEnabled,
           toolsEnabled,
-          tools: toolExecutor.toolDefinitions(),
+          tools: params.noTools ? [] : toolExecutor.toolDefinitions(),
           contextWindow: numCtx,
           controller,
           tracker,

@@ -130,6 +130,12 @@ describe('single-turn streaming', () => {
     expect((body.messages as Json[])[0]).toEqual({ role: 'system', content: 'You are Verity.' });
   });
 
+  it('offers no tools on a text-only call', async () => {
+    stubFetch([() => rawStreamResponse([sseBody([contentDelta('{"ok":true}'), finishChunk()])])]);
+    await send({ noTools: true });
+    expect(chatBody()).not.toHaveProperty('tools');
+  });
+
   it('sends the writer\'s thinking setting: off, a budget, or the server default', async () => {
     const reply = () => rawStreamResponse([sseBody([contentDelta('ok'), finishChunk()])]);
     stubFetch([reply, reply, reply]);

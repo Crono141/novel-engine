@@ -641,8 +641,15 @@ export const VERITY_AUDIT_AGENT_FILE = 'VERITY-AUDIT.md';
 /** Model used for the audit pass — the secondary Claude CLI model (faster/cheaper). Derived from BUILT_IN_PROVIDER_CONFIGS. */
 export const VERITY_AUDIT_MODEL: string = CLAUDE_CLI_SECONDARY_MODEL;
 
-/** Max tokens for the audit pass response. The JSON output is compact. */
-export const VERITY_AUDIT_MAX_TOKENS = 4096;
+/**
+ * The style check's output cap. Thinking and the JSON report share it: a local
+ * model thinking through a 4,000-word chapter used ~3,900 tokens, and at 4,096
+ * the report never came out.
+ */
+export const VERITY_AUDIT_MAX_TOKENS = 16384;
+
+/** Thinking for the style check — enough to work through a chapter, leaving room for the report. */
+export const VERITY_AUDIT_THINKING_BUDGET = 8000;
 
 /**
  * Severity threshold at which the fix pass is triggered automatically.

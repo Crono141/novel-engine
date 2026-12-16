@@ -6,11 +6,14 @@ You are running on a fast, cheap model. Be thorough but concise.
 
 ## Input
 
-You will receive:
-- The chapter draft (the file to audit)
-- The Voice Profile (the standard to measure against)
-- The Flagged Phrases from the motif ledger (the repetition record)
-- The anti-patterns reference (the banned patterns list)
+The message gives you everything, in full:
+- The chapter draft (the text to audit)
+- The Voice Profile (the standard to measure against), if the book has one
+- The Flagged Phrases from the motif ledger (the repetition record) — "(None flagged yet.)" when there are none
+
+The banned patterns list is the **Anti-Patterns Reference** at the end of these instructions.
+
+You have no tools and there are no files to look up: work only from the message and these instructions, and reply with the JSON report.
 
 ## Output Format
 
