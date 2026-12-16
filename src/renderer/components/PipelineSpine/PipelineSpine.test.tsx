@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { screen, fireEvent } from '@testing-library/react';
 import type { PipelinePhase, PipelinePhaseId, PhaseStatus } from '@domain/types';
 import { PipelineSpine } from './PipelineSpine';
@@ -6,12 +6,13 @@ import { useBookStore } from '../../stores/bookStore';
 import { usePipelineStore } from '../../stores/pipelineStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { useViewStore } from '../../stores/viewStore';
+import { useAutoDraftStore } from '../../stores/autoDraftStore';
 import { renderApp } from '../../../test/renderWithState';
 import { resetStoresBeforeEach } from '../../../test/resetStores';
 import { makeBookSummary } from '../../../test/novelEngineMock';
 
 // workspaceStore has cross-store subscriptions — register it last (S22 rule)
-resetStoresBeforeEach(useBookStore, usePipelineStore, useViewStore, useWorkspaceStore);
+resetStoresBeforeEach(useBookStore, usePipelineStore, useViewStore, useAutoDraftStore, useWorkspaceStore);
 
 function phase(id: string, status: PhaseStatus, agent: PipelinePhase['agent'] = null): PipelinePhase {
   return { id: id as PipelinePhaseId, label: `Label ${id}`, agent, status, description: '' };
@@ -88,4 +89,36 @@ describe('PipelineSpine', () => {
     expect(useViewStore.getState().currentView).toBe('query-manager');
     expect(useWorkspaceStore.getState().selectedPhaseId).not.toBe('query-agents');
   });
+
+  describe('Auto Draft buttons', () => {
+    const DRAFTING = [phase('pitch', 'complete', 'Spark'), phase('first-draft', 'active', 'Verity')];
+    const session = (extra: Record<string, unknown>) => ({
+      ...useAutoDraftStore.getState().sessions['test-book'],
+      isRunning: true, isPaused: false, pauseReason: null, stageLabel: null, chaptersWritten: 0, conversationId: 'c',
+      error: null, skippedAudits: [], stopRequested: false, _resumeResolve: null, startedAt: 1, noProgressCount: 0, ...extra,
+    });
+
+    it('Start opens the start panel', () => {
+      renderSpine(DRAFTING);
+      fireEvent.click(screen.getByRole('button', { name: /Start Auto Draft/ }));
+      expect(useAutoDraftStore.getState().setupFor).toBe('test-book');
+    });
+
+    it('a paused run offers Retry, and Stop beside it', () => {
+      const resume = vi.fn();
+      useAutoDraftStore.setState({ sessions: { 'test-book': session({ isPaused: true, pauseReason: 'CLI error — no response received' }) }, resume });
+      renderSpine(DRAFTING);
+      fireEvent.click(screen.getByRole('button', { name: /Retry Auto Draft/ }));
+      expect(resume).toHaveBeenCalledWith('test-book');
+      expect(screen.getByRole('button', { name: 'Stop Auto Draft' })).toBeInTheDocument();
+    });
+
+    it('a running run offers Stop', () => {
+      useAutoDraftStore.setState({ sessions: { 'test-book': session({}) } });
+      renderSpine(DRAFTING);
+      expect(screen.getByRole('button', { name: 'Stop Auto Draft' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Retry Auto Draft/ })).toBeNull();
+    });
+  });
 });
+

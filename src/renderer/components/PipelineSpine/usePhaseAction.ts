@@ -40,6 +40,7 @@ export type PhaseActionState = {
   isFirstDraft: boolean;
   isRevisionQueuePhase: boolean;
   autoDraftRunning: boolean;
+  autoDraftPaused: boolean;
   stopAutoDraft: () => void;
   completeRevisionAction: () => void;
   openRevisionQueue: () => void;
@@ -224,13 +225,15 @@ export function usePhaseAction(
     if (isPending) {
       primary = { label: 'Confirm & advance', icon: 'check', onClick: () => void handleConfirmAdvance() };
     } else if (isFirstDraft) {
-      if (autoDraftRunning) {
+      // A paused run is still "running" (its loop waits for resume or stop), so
+      // check paused first — otherwise Retry never shows.
+      if (autoDraftPaused) {
+        primary = { label: 'Retry Auto Draft', icon: 'play', onClick: () => autoDraftResume(activeSlug) };
+      } else if (autoDraftRunning) {
         primary = {
           label: confirming === 'stop' ? 'Confirm stop?' : 'Stop Auto Draft',
           onClick: stopAutoDraft,
         };
-      } else if (autoDraftPaused) {
-        primary = { label: 'Retry Auto Draft', icon: 'play', onClick: () => autoDraftResume(activeSlug) };
       } else {
         primary = { label: 'Start Auto Draft', icon: 'play', onClick: () => openAutoDraftSetup(activeSlug) };
       }
@@ -255,6 +258,7 @@ export function usePhaseAction(
     isFirstDraft,
     isRevisionQueuePhase,
     autoDraftRunning,
+    autoDraftPaused,
     stopAutoDraft,
     completeRevisionAction,
     openRevisionQueue,
