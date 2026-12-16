@@ -76,4 +76,17 @@ describe('AutoDraftSetup', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start' }));
     await waitFor(() => expect(start).toHaveBeenCalledWith('b', { length: { min: 4000, max: 7000 }, newChat: false }));
   });
+
+  it('can write just the next chapter', async () => {
+    const start = vi.fn(async () => undefined);
+    renderApp(<AutoDraftSetup />, { bridge: bridge(), stores: [[useAutoDraftStore, { setupFor: 'b', start }]] });
+    await screen.findByText('Chapter Four: The Return');
+    expect(screen.getByRole('option', { name: 'All 2 remaining' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Chapters to write'), { target: { value: '1' } });
+    expect(screen.getByText(/Writes the next chapter of 2 without a draft, then stops/)).toBeInTheDocument();
+    expect(screen.queryByText('Chapter Five: The Bridge')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+    await waitFor(() => expect(start).toHaveBeenCalledWith('b', { length: { min: 3000, max: 5500 }, newChat: true, chapters: 1 }));
+  });
 });
+

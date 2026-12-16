@@ -544,5 +544,22 @@ describe('autoDraftStore', () => {
       expect((mock.chat.send.mock.calls[0][0] as { message: string }).message).toContain('at least 2,000');
     }, 10_000);
   });
+
+  it('stops by itself after the number of chapters asked for', async () => {
+    mock.chat.getConversations.mockResolvedValue([verityConvo]);
+    let written = 1;
+    mock.books.wordCount.mockImplementation(async () =>
+      Array.from({ length: written }, (_, i) => ({ slug: `0${i + 1}-c`, wordCount: 4000 })));
+    mock.chat.send.mockImplementation(async () => { written++; });
+    let n = 0;
+    mock.chat.getMessages.mockImplementation(async () =>
+      Array.from({ length: n++ }, (_, i) => makeMessage({ id: `a${i}`, content: 'Wrote it.', conversationId: 'ad-conv' })));
+
+    await useAutoDraftStore.getState().start(BOOK, { ...RUN, chapters: 1 });
+
+    expect(mock.chat.send).toHaveBeenCalledTimes(1);
+    expect(useAutoDraftStore.getState().getSession(BOOK)).toMatchObject({ chaptersWritten: 1, isRunning: false });
+    expect(mock.verity.auditChapter).toHaveBeenCalledTimes(1); // the chapter is still checked before it stops
+  }, 10_000);
 });
 

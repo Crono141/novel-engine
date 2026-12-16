@@ -103,6 +103,9 @@ type AutoDraftSession = {
 
   /** Words per chapter for this run (the book's range, or one taken from its chapters). */
   length?: ChapterLength | null;
+
+  /** Chapters this run writes before it stops by itself; null for all remaining. */
+  chapterLimit?: number | null;
 };
 
 function defaultSession(): AutoDraftSession {
@@ -130,6 +133,8 @@ export type AutoDraftOptions = {
   length?: ChapterLength;
   /** Start in a new chat instead of continuing the latest first-draft chat. */
   newChat?: boolean;
+  /** Stop after this many chapters (each one finished, length-checked and audited); all remaining when left out. */
+  chapters?: number;
 };
 
 type AutoDraftState = {
@@ -338,7 +343,8 @@ export const useAutoDraftStore = create<AutoDraftState>((set, get) => ({
       // they're not currently viewing.
 
       const length = options.length ?? await bookChapterLength(bookSlug);
-      patch({ length });
+      const chapterLimit = options.chapters && options.chapters > 0 ? Math.floor(options.chapters) : null;
+      patch({ length, chapterLimit });
 
       const conversations = options.newChat ? [] : await window.novelEngine.chat.getConversations(bookSlug);
       const existingConvo = conversations.find(
@@ -422,7 +428,8 @@ export const useAutoDraftStore = create<AutoDraftState>((set, get) => ({
         const msgsBefore = await window.novelEngine.chat.getMessages(conversationId);
         const assistantCountBefore = msgsBefore.filter((m) => m.role === 'assistant').length;
 
-        patch({ stageLabel: `Drafting chapter ${iteration}…` });
+        const limitNow = session()?.chapterLimit;
+        patch({ stageLabel: `Drafting chapter ${(session()?.chaptersWritten ?? 0) + 1}${limitNow ? ` of ${limitNow}` : ''}…` });
 
         const next = await nextOutlineChapter(bookSlug, chapterSlugsBefore ?? []);
         const runLength = session()?.length ?? length;
@@ -612,6 +619,11 @@ export const useAutoDraftStore = create<AutoDraftState>((set, get) => ({
           }
 
           await waitForCliIdle(bookSlug);
+
+          // Asked for a set number of chapters: stop once they're written.
+          const limit = session()?.chapterLimit;
+          if (limit && (session()?.chaptersWritten ?? 0) >= limit) break;
+
           await delay(INTER_CHAPTER_DELAY_MS);
         } else if (!gotResponse) {
           // ✗ No assistant message saved → CLI error

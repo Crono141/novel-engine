@@ -34,6 +34,8 @@ export function AutoDraftSetup(): React.ReactElement | null {
   const [min, setMin] = useState('');
   const [max, setMax] = useState('');
   const [newChat, setNewChat] = useState(true);
+  /** How many chapters to write: 'all', or a count. */
+  const [count, setCount] = useState<string>('all');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -42,6 +44,7 @@ export function AutoDraftSetup(): React.ReactElement | null {
     setLoaded(null);
     setBusy(false);
     setNewChat(true);
+    setCount('all');
     void (async () => {
       const [meta, chapters, outline] = await Promise.all([
         window.novelEngine.books.getMeta(bookSlug).catch(() => null),
@@ -77,7 +80,7 @@ export function AutoDraftSetup(): React.ReactElement | null {
       console.error('[auto-draft] Could not save the chapter length:', err);
     }
     closeSetup();
-    void start(bookSlug, { length, newChat });
+    void start(bookSlug, { length, newChat, ...(count === 'all' ? {} : { chapters: Number(count) }) });
   };
 
   const inputClass = 'w-20 rounded border border-ne-line bg-ne-bg2 px-2 py-1 text-right text-xs text-ne-ink focus:border-ne-brass focus:outline-none';
@@ -97,7 +100,23 @@ export function AutoDraftSetup(): React.ReactElement | null {
         <p>Reading the scene outline…</p>
       ) : (
         <>
-          <WhatItWrites remaining={loaded.remaining} />
+          <WhatItWrites remaining={loaded.remaining} count={count === 'all' ? null : Number(count)} />
+
+          <label className="flex flex-wrap items-center gap-1.5 text-ne-ink">
+            <span>Chapters to write</span>
+            <select
+              aria-label="Chapters to write"
+              value={count}
+              onChange={(e) => setCount(e.target.value)}
+              className="rounded border border-ne-line bg-ne-bg2 px-2 py-1 text-xs text-ne-ink focus:border-ne-brass focus:outline-none"
+            >
+              <option value="1">Just the next one</option>
+              {countChoices(loaded.remaining).map((n) => (
+                <option key={n} value={String(n)}>{n}</option>
+              ))}
+              <option value="all">{loaded.remaining && loaded.remaining.length > 0 ? `All ${loaded.remaining.length} remaining` : 'All remaining'}</option>
+            </select>
+          </label>
 
           <div className="pt-1">
             <div className="flex flex-wrap items-center gap-1.5 text-ne-ink">
@@ -131,20 +150,34 @@ export function AutoDraftSetup(): React.ReactElement | null {
   );
 }
 
-function WhatItWrites({ remaining }: { remaining: OutlineChapter[] | null }): React.ReactElement {
+/** Counts between "just the next one" and "all": 2 up to one short of all (at most 9). */
+function countChoices(remaining: OutlineChapter[] | null): number[] {
+  const top = remaining ? Math.min(remaining.length - 1, 9) : 5;
+  return Array.from({ length: Math.max(0, top - 1) }, (_, i) => i + 2);
+}
+
+function WhatItWrites({ remaining, count }: { remaining: OutlineChapter[] | null; count: number | null }): React.ReactElement {
   if (remaining === null) {
-    return <p>Writes the chapters in your scene outline that don&rsquo;t have a draft yet.</p>;
+    return (
+      <p>
+        Writes {count ? `the next ${count === 1 ? 'chapter' : `${count} chapters`}` : 'the chapters'} in your scene outline that
+        {count === 1 ? ' doesn’t' : ' don’t'} have a draft yet{count ? ', then stops' : ''}.
+      </p>
+    );
   }
   if (remaining.length === 0) {
     return <p>Every chapter in your scene outline already has a draft — there is nothing left for Auto Draft to write.</p>;
   }
+  const writing = count ? remaining.slice(0, count) : remaining;
   return (
     <div>
       <p>
-        Writes the chapters in your scene outline that don&rsquo;t have a draft yet ({remaining.length}):
+        {count && count < remaining.length
+          ? `Writes ${count === 1 ? 'the next chapter' : `the next ${count} chapters`} of ${remaining.length} without a draft, then stops:`
+          : `Writes the chapters in your scene outline that don’t have a draft yet (${remaining.length}):`}
       </p>
       <ul className="mt-1 space-y-0.5 text-ne-ink">
-        {remaining.slice(0, SHOWN).map((c) => (
+        {writing.slice(0, SHOWN).map((c) => (
           <li key={c.heading} className="truncate">
             {c.heading}
             {c.target && (
@@ -152,7 +185,7 @@ function WhatItWrites({ remaining }: { remaining: OutlineChapter[] | null }): Re
             )}
           </li>
         ))}
-        {remaining.length > SHOWN && <li className="text-ne-ink-faint">…and {remaining.length - SHOWN} more</li>}
+        {writing.length > SHOWN && <li className="text-ne-ink-faint">…and {writing.length - SHOWN} more</li>}
       </ul>
     </div>
   );
