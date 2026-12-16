@@ -116,14 +116,17 @@ Instructions:
 1. Read source/scene-outline.md to identify all planned chapters in order. If source/story-plan.md exists, read it too — it holds the big-picture direction the author agreed with Spark, and where it differs from the outline for chapters not yet written, follow the story plan.
 2. Check the chapters/ directory to see which chapters already have a draft.md.
 3. Find the next chapter that is missing a draft.md and write the complete prose for it. ${NEXT_CHAPTER_FOLDER_RULE}
-4. Length: ${lengthLine(target)}. Build the chapter scene by scene rather than in one go: create draft.md with the opening scene, then add each following scene to the end of the file (Write with "append": true) until every beat the outline gives this chapter is on the page. Give each scene room — dialogue, sensation and interiority as the voice profile describes — rather than summarizing it.
+4. Length: ${lengthLine(target)}. Build the chapter scene by scene rather than in one go: create draft.md with the opening scene, then add each following scene to the end of the file (Write with "append": true) until every beat the outline gives this chapter is on the page. Give each scene room — dialogue, sensation and interiority as the voice profile describes — rather than summarizing it; a beat the outline gives one line still deserves a full scene.
 5. After writing the chapter, update source/story-bible.md to record any new characters, locations, or significant plot developments introduced.
 6. If all chapters in the scene outline already have draft files, respond with only the text: DRAFT_COMPLETE`;
 }
 
 /** Sent when a chapter came in under its minimum. */
 export function continuePrompt(chapterFolder: string, words: number, length: ChapterLength): string {
-  return `chapters/${chapterFolder}/draft.md is ${fmt(words)} words; this chapter should be ${lengthLine(length)}. `
-    + `Continue it: read the chapter and its part of source/scene-outline.md, then add the scenes and beats that are still missing (or develop the ones that were rushed) `
-    + `to the end of the file with Write and "append": true — don't rewrite what is there, and don't start the next chapter.`;
+  return `chapters/${chapterFolder}/draft.md is ${fmt(words)} words; this chapter should be ${lengthLine(length)}. Lengthen it:\n`
+    + `1. Read the chapter and its part of source/scene-outline.md.\n`
+    + `2. Most chapters come up short because their scenes are rushed, not because scenes are missing. Deepen the scenes that are there first: `
+    + `pick the thinnest passages and replace each with a fuller version using Edit (old_string copied exactly from the chapter) — more sensory detail, interiority, dialogue and room to breathe, as the voice profile describes. Add no new events.\n`
+    + `3. Only if a beat the outline gives this chapter is missing altogether, write it where it belongs (at the end: Write with "append": true).\n`
+    + `Don't rewrite the chapter whole, don't repeat a scene that is already there, and don't start the next chapter.`;
 }

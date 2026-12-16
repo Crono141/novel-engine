@@ -587,7 +587,16 @@ export class ToolExecutor {
    * return a note so the model learns the real name. Several → refuse rather
    * than guess. None → the path is new; keep it as written.
    */
-  private async resolveNearMiss(inputPath: string): Promise<{ absPath: string; path: string; note?: string }> {
+  private async resolveNearMiss(rawPath: string): Promise<{ absPath: string; path: string; note?: string }> {
+    // Stray spaces or a line break around the name are dropped; tool-call markup
+    // in it means the call came apart (the model's own tokens leaked into the
+    // argument) — refuse it, so a scene isn't saved under a junk name and the
+    // model sends the call again.
+    const inputPath = rawPath.trim();
+    if (GARBLED_PATH.test(inputPath)) {
+      throw new Error(`the tool call came through garbled — its file path has tool-call text in it ("${excerpt(inputPath, 80)}"). `
+        + 'Nothing was saved. Send the call again with just the file path (e.g. chapters/04-name/draft.md) and the content.');
+    }
     const absPath = this.resolveSafe(inputPath);
     if (await pathExists(absPath)) return { absPath, path: inputPath };
 
@@ -773,6 +782,9 @@ function convertLatex(text: string): { text: string; note: string } | null {
     note: 'Note: LaTeX math in the text (such as $\\rightarrow$) was converted to plain characters. Book files are prose — write symbols as plain text or words, never LaTeX.',
   };
 }
+
+/** Tool-call markup or other text no file name has: the call came apart. */
+const GARBLED_PATH = /<\||\|>|tool_call|[{}<>\n\r\t]/;
 
 /** A chapter's draft (chapters/<folder>/draft.md). */
 const CHAPTER_DRAFT = /^chapters\/[^/]+\/draft\.md$/;

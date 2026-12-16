@@ -94,6 +94,9 @@ describe('prompts', () => {
   it('asks for a short chapter to be continued, not rewritten', () => {
     const prompt = continuePrompt('04-return', 904, { min: 3000, max: 6000 });
     expect(prompt).toContain('chapters/04-return/draft.md is 904 words');
-    expect(prompt).toContain("don't rewrite what is there");
+    expect(prompt).toContain('Deepen the scenes that are there first');
+    expect(prompt).toContain('using Edit');
+    expect(prompt).toContain('Only if a beat the outline gives this chapter is missing altogether');
+    expect(prompt).toContain("Don't rewrite the chapter whole");
   });
 });
