@@ -237,6 +237,31 @@ export class ToolExecutor {
     const latexNote = filePath.endsWith('.md') ? convertLatex(content) : null;
     if (latexNote) content = latexNote.text;
 
+    // Append: add to the end of the file (a chapter built scene by scene). Nothing
+    // already there is replaced, so the whole-chapter guard below doesn't apply.
+    if (args.append === true || args.append === 'true') {
+      if (filePath.endsWith('.json')) {
+        this.log.push({ kind: 'failed', path: filePath, tool: 'Write', reason: 'append does not work on a JSON file' });
+        return { toolName: 'Write', filePath, isWrite: false, content: `Not written: append doesn't work on a JSON file — write ${filePath} whole.`, isError: true };
+      }
+      await fs.mkdir(path.dirname(absPath), { recursive: true });
+      await this.rememberOriginal(target);
+      const existing = await readIfExists(absPath);
+      const added = content.replace(/^\s+/, '').replace(/\s+$/, '');
+      const joined = existing && existing.trim() ? `${existing.replace(/\s+$/, '')}\n\n${added}\n` : `${added}\n`;
+      await fs.writeFile(absPath, joined, 'utf-8');
+      const addedWords = added.split(/\s+/).filter(Boolean).length;
+      const total = joined.split(/\s+/).filter(Boolean).length;
+      this.log.push({ kind: 'write', path: filePath, created: existing === null, words: addedWords, appended: existing !== null });
+      return {
+        toolName: 'Write',
+        filePath,
+        isWrite: true,
+        content: [target.note, `Added ${addedWords.toLocaleString('en-US')} words to the end of ${filePath} (now ${total.toLocaleString('en-US')} words).`, latexNote?.note].filter(Boolean).join('\n'),
+        isError: false,
+      };
+    }
+
     // A polish or a set of fixes goes through Edit: writing an existing chapter
     // back in full can't be reviewed change by change, and a whole chapter in
     // one call is where local models' tool calls come apart.
@@ -765,6 +790,7 @@ export function autoTaskText(tool: 'Edit' | 'Write', args: Record<string, unknow
   const file = String(args.file_path ?? args.path ?? args.file ?? '').trim().replace(/^\.?\//, '');
   const chapter = /^chapters\/(\d+)-[^/]+\/draft\.md$/.exec(file);
   const where = chapter ? `Ch ${Number(chapter[1])}` : file || 'file';
+  if (tool === 'Write' && (args.append === true || args.append === 'true')) return chapter ? `${where}: add to the chapter` : `Add to ${where}`;
   if (tool === 'Write') return chapter ? `${where}: write the chapter` : `Write ${where}`;
   const before = typeof args.old_string === 'string' ? args.old_string.replace(/\s+/g, ' ').trim() : '';
   return before ? `${where}: change "${excerpt(before, 60)}"` : `Edit ${where}`;

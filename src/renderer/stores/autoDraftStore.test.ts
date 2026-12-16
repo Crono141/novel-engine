@@ -36,6 +36,9 @@ const verityConvo = makeConversation({
 
 const draftCompleteMsg = makeMessage({ id: 'msg-dc', content: 'DRAFT_COMPLETE', conversationId: 'ad-conv' });
 
+/** A range the 1,000-word test chapters meet, so no chapter is sent back to be continued. */
+const RUN = { length: { min: 500, max: 2000 } };
+
 function chapters(...slugs: string[]): { slug: string; wordCount: number }[] {
   return slugs.map((slug) => ({ slug, wordCount: 1000 }));
 }
@@ -59,7 +62,7 @@ describe('autoDraftStore', () => {
       .mockResolvedValueOnce([]) // before the send
       .mockResolvedValue([draftCompleteMsg]); // after the send
 
-    await useAutoDraftStore.getState().start(BOOK);
+    await useAutoDraftStore.getState().start(BOOK, RUN);
 
     expect(mock.chat.createConversation).toHaveBeenCalledWith({
       bookSlug: BOOK,
@@ -94,7 +97,7 @@ describe('autoDraftStore', () => {
     mock.books.wordCount.mockResolvedValue(chapters('01-one'));
     mock.chat.getMessages.mockResolvedValueOnce([]).mockResolvedValue([draftCompleteMsg]);
 
-    await useAutoDraftStore.getState().start(BOOK);
+    await useAutoDraftStore.getState().start(BOOK, RUN);
 
     expect(mock.chat.createConversation).not.toHaveBeenCalled();
     expect(useAutoDraftStore.getState().getSession(BOOK)?.conversationId).toBe('ad-conv');
@@ -115,7 +118,7 @@ describe('autoDraftStore', () => {
       .mockResolvedValueOnce([a1]) // iter2 before
       .mockResolvedValue([a1, draftCompleteMsg]); // iter2 after — complete
 
-    await useAutoDraftStore.getState().start(BOOK);
+    await useAutoDraftStore.getState().start(BOOK, RUN);
 
     const session = useAutoDraftStore.getState().getSession(BOOK);
     expect(session?.chaptersWritten).toBe(1);
@@ -150,7 +153,7 @@ describe('autoDraftStore', () => {
       .mockResolvedValueOnce([a1])
       .mockResolvedValue([a1, draftCompleteMsg]);
 
-    await useAutoDraftStore.getState().start(BOOK);
+    await useAutoDraftStore.getState().start(BOOK, RUN);
 
     expect(mock.verity.fixChapter).toHaveBeenCalledTimes(1);
     const [slugArg, chapterArg, convArg, auditArg, callIdArg] = mock.verity.fixChapter.mock.calls[0];
@@ -199,7 +202,7 @@ describe('autoDraftStore', () => {
       .mockResolvedValueOnce([a1, a2])                    // iter3 msgsBefore
       .mockResolvedValue([a1, a2, draftCompleteMsg]);     // iter3+ msgsAfter — complete
 
-    const run = useAutoDraftStore.getState().start(BOOK);
+    const run = useAutoDraftStore.getState().start(BOOK, RUN);
 
     await vi.waitFor(
       () => expect(useAutoDraftStore.getState().getSession(BOOK)?.chaptersWritten).toBe(2),
@@ -255,7 +258,7 @@ describe('autoDraftStore', () => {
       .mockResolvedValueOnce([a1, a2])
       .mockResolvedValue([a1, a2, draftCompleteMsg]);
 
-    const run = useAutoDraftStore.getState().start(BOOK);
+    const run = useAutoDraftStore.getState().start(BOOK, RUN);
 
     await vi.waitFor(
       () => expect(useAutoDraftStore.getState().getSession(BOOK)?.chaptersWritten).toBe(2),
@@ -275,7 +278,7 @@ describe('autoDraftStore', () => {
     mock.books.wordCount.mockResolvedValue(chapters('01-one'));
     mock.chat.getMessages.mockResolvedValue([]); // never a response → CLI error
 
-    const run = useAutoDraftStore.getState().start(BOOK);
+    const run = useAutoDraftStore.getState().start(BOOK, RUN);
 
     await vi.waitFor(
       () => expect(useAutoDraftStore.getState().getSession(BOOK)?.isPaused).toBe(true),
@@ -286,7 +289,7 @@ describe('autoDraftStore', () => {
     );
 
     // A second start for the same book is a no-op while the loop is alive
-    await useAutoDraftStore.getState().start(BOOK);
+    await useAutoDraftStore.getState().start(BOOK, RUN);
     expect(mock.chat.getConversations).toHaveBeenCalledTimes(1);
 
     useAutoDraftStore.getState().stop(BOOK);
@@ -308,7 +311,7 @@ describe('autoDraftStore', () => {
       .mockResolvedValueOnce([]) // iter2 before (after resume)
       .mockResolvedValue([draftCompleteMsg]); // iter2 after — complete
 
-    const run = useAutoDraftStore.getState().start(BOOK);
+    const run = useAutoDraftStore.getState().start(BOOK, RUN);
     await vi.waitFor(
       () => expect(useAutoDraftStore.getState().getSession(BOOK)?.isPaused).toBe(true),
       { timeout: 3000 },
@@ -332,7 +335,7 @@ describe('autoDraftStore', () => {
       .mockResolvedValueOnce([]) // iter1 before
       .mockResolvedValue([draftCompleteMsg]); // iter1 after — complete
 
-    await useAutoDraftStore.getState().start(BOOK);
+    await useAutoDraftStore.getState().start(BOOK, RUN);
 
     expect(useChatStore.getState().activeConversation?.id).toBe('ad-conv');
     expect(useViewStore.getState().currentView).toBe('workspace');
@@ -426,7 +429,7 @@ describe('autoDraftStore', () => {
         .mockResolvedValueOnce([m1]) // iter1 after → prep (count=1)
         .mockResolvedValue([m1]); // iter2 onwards — budget check fires first
 
-      const run = useAutoDraftStore.getState().start(BOOK);
+      const run = useAutoDraftStore.getState().start(BOOK, RUN);
 
       await vi.waitFor(() => {
         const session = useAutoDraftStore.getState().getSession(BOOK);
@@ -461,7 +464,7 @@ describe('autoDraftStore', () => {
       .mockResolvedValueOnce([m1, m2]) // iter3 before
       .mockResolvedValue([m1, m2, m3]); // iter3 after — hits cap → pause
 
-    const run = useAutoDraftStore.getState().start(BOOK);
+    const run = useAutoDraftStore.getState().start(BOOK, RUN);
 
     await vi.waitFor(() => {
       const session = useAutoDraftStore.getState().getSession(BOOK);
@@ -474,4 +477,72 @@ describe('autoDraftStore', () => {
     useAutoDraftStore.getState().stop(BOOK);
     await run;
   }, 15_000);
+
+  describe('chapter length', () => {
+    const outline = [
+      '# Scene Outline',
+      '## Chapter One: Start', 'Beats.',
+      '## Chapter Two: The Long One', 'Beats.', '**Length target:** 7,000–8,000 words',
+      '## Open Threads',
+    ].join('\n');
+
+    it('tells Verity the next chapter and its target, and sends a short chapter back to be continued', async () => {
+      mock.files.read.mockImplementation(async (_book: string, p: string) => (p === 'source/scene-outline.md' ? outline : ''));
+      mock.chat.getConversations.mockResolvedValue([verityConvo]);
+      mock.books.wordCount
+        .mockResolvedValueOnce([{ slug: '01-one', wordCount: 4000 }]) // before
+        .mockResolvedValueOnce([{ slug: '01-one', wordCount: 4000 }, { slug: '02-long', wordCount: 900 }]) // count after
+        .mockResolvedValueOnce([{ slug: '01-one', wordCount: 4000 }, { slug: '02-long', wordCount: 900 }]) // new chapter: 900 words
+        .mockResolvedValueOnce([{ slug: '01-one', wordCount: 4000 }, { slug: '02-long', wordCount: 4200 }]) // after continuation 1
+        .mockResolvedValueOnce([{ slug: '01-one', wordCount: 4000 }, { slug: '02-long', wordCount: 7300 }]) // after continuation 2
+        .mockResolvedValue([{ slug: '01-one', wordCount: 4000 }, { slug: '02-long', wordCount: 7300 }]);
+      const a1 = makeMessage({ id: 'a1', content: 'Wrote it.', conversationId: 'ad-conv' });
+      mock.chat.getMessages
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([a1])
+        .mockResolvedValueOnce([a1])
+        .mockResolvedValue([a1, draftCompleteMsg]);
+
+      await useAutoDraftStore.getState().start(BOOK, { length: { min: 3000, max: 6000 } });
+
+      const sent = mock.chat.send.mock.calls.map(([p]) => (p as { message: string }).message);
+      expect(sent[0]).toContain('The next one should be "Chapter Two: The Long One"');
+      expect(sent[0]).toContain('at least 7,000'); // the outline's own target wins
+      expect(sent[0]).toContain('"append": true');
+      expect(sent[1]).toContain('chapters/02-long/draft.md is 900 words');
+      expect(sent[2]).toContain('is 4,200 words');
+      expect(sent).toHaveLength(4); // chapter, two continuations, then the DRAFT_COMPLETE round
+      expect(mock.chat.send.mock.calls.every(([p]) => (p as { autoDraft?: boolean }).autoDraft === true)).toBe(true);
+      expect(mock.verity.auditChapter).toHaveBeenCalledTimes(1); // after it was long enough
+    }, 10_000);
+
+    it("stops asking when a continuation adds nothing", async () => {
+      mock.chat.getConversations.mockResolvedValue([verityConvo]);
+      mock.books.wordCount
+        .mockResolvedValueOnce([{ slug: '01-one', wordCount: 4000 }])
+        .mockResolvedValue([{ slug: '01-one', wordCount: 4000 }, { slug: '02-two', wordCount: 900 }]);
+      const a1 = makeMessage({ id: 'a1', content: 'Wrote it.', conversationId: 'ad-conv' });
+      mock.chat.getMessages.mockResolvedValueOnce([]).mockResolvedValueOnce([a1]).mockResolvedValueOnce([a1]).mockResolvedValue([a1, draftCompleteMsg]);
+
+      await useAutoDraftStore.getState().start(BOOK, { length: { min: 3000, max: 6000 } });
+
+      const sent = mock.chat.send.mock.calls.map(([p]) => (p as { message: string }).message);
+      expect(sent.filter((m) => m.includes('Continue it'))).toHaveLength(1);
+    }, 10_000);
+
+    it("uses the book's saved range when none is given, and can start in a new chat", async () => {
+      mock.books.getMeta.mockResolvedValue({ ...(await mock.books.getMeta(BOOK)), chapterLength: { min: 2000, max: 2500 } });
+      mock.chat.getConversations.mockResolvedValue([verityConvo]);
+      mock.chat.createConversation.mockResolvedValue(makeConversation({ id: 'fresh', bookSlug: BOOK, agentName: 'Verity' }));
+      mock.books.wordCount.mockResolvedValue([{ slug: '01-one', wordCount: 4000 }]);
+      mock.chat.getMessages.mockResolvedValueOnce([]).mockResolvedValue([makeMessage({ id: 'd', content: 'DRAFT_COMPLETE', conversationId: 'fresh' })]);
+
+      await useAutoDraftStore.getState().start(BOOK, { newChat: true });
+
+      expect(mock.chat.createConversation).toHaveBeenCalledTimes(1);
+      expect(useAutoDraftStore.getState().getSession(BOOK)?.conversationId).toBe('fresh');
+      expect((mock.chat.send.mock.calls[0][0] as { message: string }).message).toContain('at least 2,000');
+    }, 10_000);
+  });
 });
+

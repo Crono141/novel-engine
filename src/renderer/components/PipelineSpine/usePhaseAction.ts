@@ -58,7 +58,7 @@ export function usePhaseAction(
   const autoDraftSession = useAutoDraftStore((s) =>
     activeSlug ? s.sessions[activeSlug] ?? null : null,
   );
-  const { start: autoDraftStart, stop: autoDraftStop, resume: autoDraftResume } = useAutoDraftStore();
+  const { openSetup: openAutoDraftSetup, stop: autoDraftStop, resume: autoDraftResume } = useAutoDraftStore();
   const dashboardData = useDashboardStore((s) => s.data);
 
   const [hasRevisionPlan, setHasRevisionPlan] = useState(false);
@@ -232,7 +232,7 @@ export function usePhaseAction(
       } else if (autoDraftPaused) {
         primary = { label: 'Retry Auto Draft', icon: 'play', onClick: () => autoDraftResume(activeSlug) };
       } else {
-        primary = { label: 'Start Auto Draft', icon: 'play', onClick: () => autoDraftStart(activeSlug) };
+        primary = { label: 'Start Auto Draft', icon: 'play', onClick: () => openAutoDraftSetup(activeSlug) };
       }
     } else if (isRevisionQueuePhase) {
       primary = { label: 'Open Revision Queue', icon: 'play', onClick: openRevisionQueue };

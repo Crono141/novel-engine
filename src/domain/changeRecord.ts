@@ -13,8 +13,8 @@
 export type RecordedChange =
   /** An edit that ran: `before` was replaced with `after`. */
   | { kind: 'edit'; path: string; before: string; after: string }
-  /** A whole file written (`created` when it didn't exist). */
-  | { kind: 'write'; path: string; created: boolean; words: number }
+  /** A whole file written (`created` when it didn't exist), or text added to its end (`appended`, `words` added). */
+  | { kind: 'write'; path: string; created: boolean; words: number; appended?: boolean }
   /** A file changed some other way (a shell move or delete). */
   | { kind: 'other'; path: string; tool: string }
   /** A change that was tried and changed nothing. */
@@ -99,7 +99,7 @@ export function formatChangeRecord(changes: RecordedChange[]): string | null {
       const size = `${wordCount(change.before)} → ${wordCount(change.after)} words`;
       lines.push(`- \`${change.path}\`: "${excerpt(change.before)}" → "${excerpt(change.after)}" (${size})`);
     } else if (change.kind === 'write') {
-      lines.push(`- \`${change.path}\`: ${change.created ? 'created' : 'rewritten in full'} (${change.words.toLocaleString()} words)`);
+      lines.push(`- \`${change.path}\`: ${change.created ? 'created' : change.appended ? 'added to' : 'rewritten in full'} (${change.words.toLocaleString()} words)`);
     } else if (change.kind === 'other') {
       lines.push(`- \`${change.path}\`: changed (${change.tool})`);
     }
@@ -125,7 +125,7 @@ export function failureReason(resultText: string): string {
 export function evidenceLine(change: Exclude<RecordedChange, { kind: 'failed' }>): string {
   const file = change.path.replace(/^chapters\/([^/]+)\/draft\.md$/, '$1').replace(/^source\//, '');
   if (change.kind === 'edit') return `${file}: "${excerpt(change.before, 60)}" → "${excerpt(change.after, 60)}"`;
-  if (change.kind === 'write') return `${file}: ${change.created ? 'created' : 'rewritten'}`;
+  if (change.kind === 'write') return `${file}: ${change.created ? 'created' : change.appended ? `${change.words.toLocaleString()} words added` : 'rewritten'}`;
   return `${file}: changed`;
 }
 
@@ -147,7 +147,7 @@ export function ownChangeListNote(hasRecord: boolean): string {
 
 const RECORD_START = /^\*\*Changes made in this reply\b/i;
 const EDIT_LINE = /^- `([^`]+)`: "(.*)" → "(.*)" \(\d+ → \d+ words\)$/;
-const WRITE_LINE = /^- `([^`]+)`: (created|rewritten in full) \(([\d,]+) words\)$/;
+const WRITE_LINE = /^- `([^`]+)`: (created|rewritten in full|added to) \(([\d,]+) words\)$/;
 const NOT_MADE_LINE = /^- \*\*Not made\*\* — `([^`]+)`: replacing "(.*)" \((.*)\)$/;
 
 /**
@@ -183,7 +183,7 @@ export function splitChangeRecord(content: string): { text: string; toolCalls: P
         } else if (write) {
           toolCalls.push({
             name: 'Write',
-            arguments: { file_path: write[1], content: `(${write[3]} words — not repeated here)` },
+            arguments: { file_path: write[1], content: `(${write[3]} words — not repeated here)`, ...(write[2] === 'added to' ? { append: true } : {}) },
             result: `Successfully wrote ${write[1]}`,
           });
         } else if (notMade) {

@@ -31,6 +31,8 @@ export type BookMeta = {
   status: BookStatus;
   created: string;         // ISO date
   coverImage: string;      // relative path to cover image (e.g. "cover.jpg"), empty string if none
+  /** Words per chapter Auto Draft aims for (set in its start panel). */
+  chapterLength?: { min: number; max: number };
 };
 
 export type BookSummary = BookMeta & {

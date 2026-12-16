@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ChatTask, ChatTaskHost } from '@domain/chatTasks';
 import { TASK_FIRST, ToolExecutor, autoTaskText } from './ToolExecutor';
 import { EditCheck } from './EditCheck';
-import { REWRITE_REFUSED_REASON } from '@domain/changeRecord';
+import { REWRITE_REFUSED_REASON, formatChangeRecord } from '@domain/changeRecord';
 import { asksForRewrite } from '@domain/chatTasks';
 import { OLLAMA_TOOLS } from './tools';
 
@@ -360,5 +360,30 @@ describe('a change made with no entry in progress', () => {
     expect(autoTaskText('Write', { file_path: 'chapters/04-return/draft.md' })).toBe('Ch 4: write the chapter');
     expect(autoTaskText('Write', { file_path: 'source/story-bible.md' })).toBe('Write source/story-bible.md');
     expect(autoTaskText('Edit', { file_path: './source/story-bible.md' })).toBe('Edit source/story-bible.md');
+  });
+});
+
+describe('Write with append', () => {
+  it('adds to the end of a chapter (even one that exists, with a task list) and records what was added', async () => {
+    await call('TaskAdd', { items: ['next scene'] });
+    await call('TaskUpdate', { task: 1, status: 'in-progress' });
+    const result = await call('Write', { file_path: CHAPTER, content: '\n\nThe next scene starts here.\n', append: true });
+    expect(result.isError).toBe(false);
+    expect(result.content).toContain('Added 5 words to the end of chapters/01-start/draft.md (now 12 words)');
+    expect(await fs.readFile(path.join(dir, CHAPTER), 'utf-8')).toBe('Pale skin that goes gray.\n\nHeads turned.\n\nThe next scene starts here.\n');
+    expect(formatChangeRecord(executor.record())).toContain('`chapters/01-start/draft.md`: added to (5 words)');
+    expect(host.tasks[0].status).toBe('in-progress');
+  });
+
+  it('creates the file when it does not exist yet', async () => {
+    executor = new ToolExecutor(dir);
+    await call('Write', { file_path: 'chapters/02-next/draft.md', content: 'Opening scene.', append: true });
+    expect(await fs.readFile(path.join(dir, 'chapters/02-next/draft.md'), 'utf-8')).toBe('Opening scene.\n');
+  });
+
+  it("won't append to JSON", async () => {
+    executor = new ToolExecutor(dir);
+    const result = await call('Write', { file_path: 'about.json', content: '{}', append: true });
+    expect(result.isError).toBe(true);
   });
 });

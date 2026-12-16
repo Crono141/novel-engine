@@ -29,6 +29,7 @@ import { IconRail } from '../Rail/IconRail';
 import { LibraryView } from '../Library/LibraryView';
 import { WorkspaceView } from '../Workbench/WorkspaceView';
 import { CommandPalette } from '../Palette/CommandPalette';
+import { AutoDraftSetup } from '../PipelineSpine/AutoDraftSetup';
 import { ManuscriptView } from '../Manuscript/ManuscriptView';
 import { ExportsView } from '../Exports/ExportsView';
 import { QueryManagerView } from '../QueryManager/QueryManagerView';
@@ -245,6 +246,7 @@ export function AppLayout(): React.ReactElement {
       <PaletteManager />
       <RevisionQueueModal />
       <GlobalBookModals />
+      <AutoDraftSetup />
       <CliActivityListener />
       <HelperPanel />
       <TourManager />
