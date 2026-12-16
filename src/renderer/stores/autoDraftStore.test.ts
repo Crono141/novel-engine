@@ -527,7 +527,7 @@ describe('autoDraftStore', () => {
       await useAutoDraftStore.getState().start(BOOK, { length: { min: 3000, max: 6000 } });
 
       const sent = mock.chat.send.mock.calls.map(([p]) => (p as { message: string }).message);
-      expect(sent.filter((m) => m.includes('Continue it'))).toHaveLength(1);
+      expect(sent.filter((m) => m.includes('Lengthen it'))).toHaveLength(1);
     }, 10_000);
 
     it("uses the book's saved range when none is given, and can start in a new chat", async () => {

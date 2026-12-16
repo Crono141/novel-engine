@@ -117,7 +117,7 @@ export function failureReason(resultText: string): string {
   const first = resultText.split('\n')[0] ?? '';
   if (/old_string not found/i.test(first)) return "the text it replaces wasn't found in the file";
   if (/appears multiple times/i.test(first)) return 'the text it replaces appears more than once';
-  if (/ENAMETOOLONG|name too long/i.test(first)) return 'the tool call came through garbled';
+  if (/ENAMETOOLONG|name too long|came through garbled/i.test(first)) return 'the tool call came through garbled';
   return excerpt(first.replace(/^Error executing \w+:\s*/, ''), 100) || 'it failed';
 }
 

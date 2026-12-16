@@ -387,3 +387,22 @@ describe('Write with append', () => {
     expect(result.isError).toBe(true);
   });
 });
+
+describe('garbled file paths', () => {
+  it('refuses a path with tool-call text in it, saving nothing, and records it as garbled', async () => {
+    executor = new ToolExecutor(dir);
+    const bad = 'chapters/01-start/draft.md}<tool_call|><|tool_call>call:Write{append:true,content:';
+    const result = await call('Write', { file_path: bad, content: 'The morning lessons were an exercise in endurance.' });
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain('came through garbled');
+    expect(await fs.readdir(path.join(dir, 'chapters/01-start'))).toEqual(['draft.md']);
+    expect(formatChangeRecord(executor.record())).toContain('(the tool call came through garbled)');
+  });
+
+  it('drops stray spaces and line breaks around a name', async () => {
+    executor = new ToolExecutor(dir);
+    await fs.mkdir(path.join(dir, 'source'), { recursive: true });
+    await call('Write', { file_path: 'source/motif-ledger.json\n    ', content: '{}' });
+    expect(await fs.readdir(path.join(dir, 'source'))).toEqual(['motif-ledger.json']);
+  });
+});
