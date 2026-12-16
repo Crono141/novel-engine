@@ -34,6 +34,7 @@ export function AutoDraftSetup(): React.ReactElement | null {
   const [min, setMin] = useState('');
   const [max, setMax] = useState('');
   const [newChat, setNewChat] = useState(true);
+  const [autoFix, setAutoFix] = useState(false);
   /** How many chapters to write: 'all', or a count. */
   const [count, setCount] = useState<string>('all');
   const [busy, setBusy] = useState(false);
@@ -44,6 +45,7 @@ export function AutoDraftSetup(): React.ReactElement | null {
     setLoaded(null);
     setBusy(false);
     setNewChat(true);
+    setAutoFix(false);
     setCount('all');
     void (async () => {
       const [meta, chapters, outline] = await Promise.all([
@@ -80,7 +82,7 @@ export function AutoDraftSetup(): React.ReactElement | null {
       console.error('[auto-draft] Could not save the chapter length:', err);
     }
     closeSetup();
-    void start(bookSlug, { length, newChat, ...(count === 'all' ? {} : { chapters: Number(count) }) });
+    void start(bookSlug, { length, newChat, autoFix, ...(count === 'all' ? {} : { chapters: Number(count) }) });
   };
 
   const inputClass = 'w-20 rounded border border-ne-line bg-ne-bg2 px-2 py-1 text-right text-xs text-ne-ink focus:border-ne-brass focus:outline-none';
@@ -139,6 +141,18 @@ export function AutoDraftSetup(): React.ReactElement | null {
             A chapter that comes in under {valid ? fmt(minN) : 'the first number'} words is sent back to Verity to continue (up to 3 times).
             A chapter the outline gives its own &ldquo;Length target:&rdquo; uses that instead.
           </p>
+
+          <label className="flex items-start gap-2 text-ne-ink">
+            <input type="checkbox" className="mt-0.5" checked={autoFix} onChange={(e) => setAutoFix(e.target.checked)} />
+            <span>
+              Fix style-check findings automatically
+              <span className="block text-[11px] text-ne-ink-faint">
+                {autoFix
+                  ? 'After each chapter\u2019s style check, Verity edits the flagged passages.'
+                  : 'Each chapter\u2019s style-check findings are posted in the chat for you to review; nothing is changed.'}
+              </span>
+            </span>
+          </label>
 
           <label className="flex items-center gap-2 text-ne-ink">
             <input type="checkbox" checked={newChat} onChange={(e) => setNewChat(e.target.checked)} />

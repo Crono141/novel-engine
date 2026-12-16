@@ -57,7 +57,7 @@ describe('AutoDraftSetup', () => {
     fireEvent.change(screen.getByLabelText('Most words per chapter'), { target: { value: '6,000' } });
     fireEvent.click(screen.getByRole('button', { name: 'Start' }));
 
-    await waitFor(() => expect(start).toHaveBeenCalledWith('b', { length: { min: 3000, max: 6000 }, newChat: true }));
+    await waitFor(() => expect(start).toHaveBeenCalledWith('b', { length: { min: 3000, max: 6000 }, newChat: true, autoFix: false }));
     expect(mock.books.updateMeta).toHaveBeenCalledWith('b', { chapterLength: { min: 3000, max: 6000 } });
     expect(useAutoDraftStore.getState().setupFor).toBeNull();
   });
@@ -74,7 +74,7 @@ describe('AutoDraftSetup', () => {
     fireEvent.click(screen.getByLabelText('Start in a new chat'));
     fireEvent.change(screen.getByLabelText('Fewest words per chapter'), { target: { value: '4000' } });
     fireEvent.click(screen.getByRole('button', { name: 'Start' }));
-    await waitFor(() => expect(start).toHaveBeenCalledWith('b', { length: { min: 4000, max: 7000 }, newChat: false }));
+    await waitFor(() => expect(start).toHaveBeenCalledWith('b', { length: { min: 4000, max: 7000 }, newChat: false, autoFix: false }));
   });
 
   it('can write just the next chapter', async () => {
@@ -86,7 +86,19 @@ describe('AutoDraftSetup', () => {
     expect(screen.getByText(/Writes the next chapter of 2 without a draft, then stops/)).toBeInTheDocument();
     expect(screen.queryByText('Chapter Five: The Bridge')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Start' }));
-    await waitFor(() => expect(start).toHaveBeenCalledWith('b', { length: { min: 3000, max: 5500 }, newChat: true, chapters: 1 }));
+    await waitFor(() => expect(start).toHaveBeenCalledWith('b', { length: { min: 3000, max: 5500 }, newChat: true, autoFix: false, chapters: 1 }));
+  });
+
+  it('fixes style-check findings automatically only when asked', async () => {
+    const start = vi.fn(async () => undefined);
+    renderApp(<AutoDraftSetup />, { bridge: bridge(), stores: [[useAutoDraftStore, { setupFor: 'b', start }]] });
+    await screen.findByText('Chapter Four: The Return');
+    const box = screen.getByLabelText(/Fix style-check findings automatically/);
+    expect(box).not.toBeChecked();
+    expect(screen.getByText(/posted in the chat for you to review; nothing is changed/)).toBeInTheDocument();
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+    await waitFor(() => expect(start).toHaveBeenCalledWith('b', expect.objectContaining({ autoFix: true })));
   });
 });
 

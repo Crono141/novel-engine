@@ -211,6 +211,7 @@ describe('fixChapter', () => {
     const call = provider.calls[0];
     expect(call.model).toBe(DEFAULT_SETTINGS.model);
     expect(call.maxTurns).toBe(10);
+    expect(call.editOnly).toBe(true); // flagged passages only, never the whole chapter
     expect(call.conversationId).toBe(`${conversation.id}-fix`);
     expect(call.systemPrompt).toContain('[VERITY-CORE.md]');
     expect(call.systemPrompt).toContain('[raw:VERITY-FIX.md]');

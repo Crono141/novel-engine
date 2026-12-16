@@ -281,6 +281,9 @@ export class AuditService implements IAuditService {
       maxTokens: appSettings.maxTokens,
       thinkingBudget,
       maxTurns: 10,
+      // Change the flagged passages, never the whole chapter: a fix-up that wrote the
+      // chapter back rewrote 83 of 100 paragraphs and cut a quarter of the words.
+      editOnly: true,
       bookSlug,
       sessionId,
       conversationId: fixConversationId,

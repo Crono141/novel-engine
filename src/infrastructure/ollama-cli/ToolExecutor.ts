@@ -54,6 +54,12 @@ export class ToolExecutor {
        * asked for a full rewrite.
        */
       allowChapterRewrite?: boolean;
+      /**
+       * Chapters change by Edit only, even without a task list (the style
+       * check's fix-up pass: it may change the flagged passages, never the
+       * whole chapter).
+       */
+      editOnly?: boolean;
     } = {},
   ) {}
 
@@ -265,7 +271,7 @@ export class ToolExecutor {
     // A polish or a set of fixes goes through Edit: writing an existing chapter
     // back in full can't be reviewed change by change, and a whole chapter in
     // one call is where local models' tool calls come apart.
-    if (this.taskHost && !this.options.allowChapterRewrite && CHAPTER_DRAFT.test(filePath) && (await readIfExists(absPath)) !== null) {
+    if ((this.taskHost || this.options.editOnly) && !this.options.allowChapterRewrite && CHAPTER_DRAFT.test(filePath) && (await readIfExists(absPath)) !== null) {
       this.log.push({ kind: 'failed', path: filePath, tool: 'Write', reason: REWRITE_REFUSED_REASON });
       return {
         toolName: 'Write',

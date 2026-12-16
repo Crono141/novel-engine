@@ -10,7 +10,7 @@ import {
   type ChapterLength,
   type OutlineChapter,
 } from '@domain/autoDraftPlan';
-import { needsFix } from '@domain/chapterCheck';
+import { needsFix, styleCheckLabel } from '@domain/chapterCheck';
 import { usePipelineStore } from './pipelineStore';
 import { useViewStore } from './viewStore';
 import { useBookStore } from './bookStore';
@@ -100,6 +100,9 @@ type AutoDraftSession = {
 
   /** Chapters this run writes before it stops by itself; null for all remaining. */
   chapterLimit?: number | null;
+
+  /** Fix style-check findings automatically; otherwise they're posted for the author. */
+  autoFix?: boolean;
 };
 
 function defaultSession(): AutoDraftSession {
@@ -129,6 +132,11 @@ export type AutoDraftOptions = {
   newChat?: boolean;
   /** Stop after this many chapters (each one finished, length-checked and audited); all remaining when left out. */
   chapters?: number;
+  /**
+   * Fix the style check's findings automatically (the fix-up pass). Off unless
+   * asked: the findings are posted in the chat for the author to review instead.
+   */
+  autoFix?: boolean;
 };
 
 type AutoDraftState = {
@@ -338,7 +346,8 @@ export const useAutoDraftStore = create<AutoDraftState>((set, get) => ({
 
       const length = options.length ?? await bookChapterLength(bookSlug);
       const chapterLimit = options.chapters && options.chapters > 0 ? Math.floor(options.chapters) : null;
-      patch({ length, chapterLimit });
+      const autoFix = options.autoFix === true;
+      patch({ length, chapterLimit, autoFix });
 
       const conversations = options.newChat ? [] : await window.novelEngine.chat.getConversations(bookSlug);
       const existingConvo = conversations.find(
@@ -493,13 +502,19 @@ export const useAutoDraftStore = create<AutoDraftState>((set, get) => ({
                 const auditCallId = crypto.randomUUID();
                 const userIsWatchingAudit = useChatStore.getState().activeConversation?.id === conversationId;
                 if (userIsWatchingAudit) {
-                  useChatStore.getState().attachToExternalStream(auditCallId, conversationId, `[Auto-audit${auditFixAttempt > 1 ? ` retry ${auditFixAttempt}` : ''}: ${newChapterSlug}]`);
+                  useChatStore.getState().attachToExternalStream(
+                    auditCallId,
+                    conversationId,
+                    autoFix ? `[Auto-audit${auditFixAttempt > 1 ? ` retry ${auditFixAttempt}` : ''}: ${newChapterSlug}]` : styleCheckLabel(newChapterSlug),
+                  );
                 }
 
+                // Without autoFix the findings are posted in the chat for the author
+                // to review, and nothing is changed.
                 const auditResult = await window.novelEngine.verity.auditChapter(
                   bookSlug,
                   newChapterSlug,
-                  { callId: auditCallId, conversationId },
+                  { callId: auditCallId, conversationId, report: !autoFix },
                 );
                 console.log(`[auto-draft] Audit returned for ${newChapterSlug}:`, auditResult ? `${auditResult.summary.severity} (${auditResult.summary.total} violations)` : 'null');
 
@@ -507,7 +522,7 @@ export const useAutoDraftStore = create<AutoDraftState>((set, get) => ({
                   await useChatStore.getState().setActiveConversation(conversationId);
                 }
 
-                if (auditResult && needsFix(auditResult.summary.severity)) {
+                if (autoFix && auditResult && needsFix(auditResult.summary.severity)) {
                   if (!session()?.stopRequested) {
                     await waitForCliIdle(bookSlug);
 
