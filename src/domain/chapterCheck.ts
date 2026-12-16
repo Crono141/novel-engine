@@ -51,3 +51,57 @@ export function checkFailureReason(err: unknown): string {
   const first = message.split('\n')[0].trim();
   return first.length > 120 ? `${first.slice(0, 119)}…` : first || 'it failed';
 }
+
+// ── Style check from the chat (a report the author reviews; nothing is changed) ──
+
+/** The label posted when the author runs a style check from the chat. */
+export function styleCheckLabel(chapterSlug: string): string {
+  return `[Style check: ${chapterSlug}]`;
+}
+
+/** The chapter a style-check label is about, or null for any other message. */
+export function styleCheckChapter(content: string): string | null {
+  const m = /^\[Style check: ([^\s\]]+)\]$/.exec(content.trim());
+  return m ? m[1] : null;
+}
+
+const TYPE_NAMES: Record<string, string> = {
+  'editorial-narration': 'Editorial narration',
+  'flagged-phrase': 'Flagged phrase',
+  'anti-pattern': 'Banned pattern',
+  'voice-drift': 'Voice drift',
+  'continuity-error': 'Continuity',
+};
+
+type Finding = { type?: string; location?: string; quote?: string; phrase?: string; reason?: string; pattern?: string };
+
+/** The style check's findings as a numbered list for the author, saved in the chat. */
+export function formatStyleCheck(
+  chapterSlug: string,
+  result: { violations: Finding[]; summary: { total: number; severity: string } },
+  model: string,
+): string {
+  const findings = result.violations ?? [];
+  const head = `**Style check — ${chapterSlug}** (run by Novel Engine on ${model})`;
+  if (findings.length === 0) return `${head}\n\nNo findings: the chapter reads clean against the voice profile and the banned-pattern list.`;
+  const counts = new Map<string, number>();
+  const kindOf = (f: Finding): string => TYPE_NAMES[f.type ?? ''] ?? f.type ?? 'Finding';
+  for (const f of findings) counts.set(kindOf(f), (counts.get(kindOf(f)) ?? 0) + 1);
+  const lines = [
+    head,
+    '',
+    `${findings.length} finding${findings.length === 1 ? '' : 's'} (${result.summary.severity}): ${[...counts].map(([k, n]) => `${k.toLowerCase()} ${n}`).join(', ')}.`,
+    '',
+  ];
+  findings.forEach((f, i) => {
+    const kind = kindOf(f);
+    const pattern = f.type === 'anti-pattern' && f.pattern ? ` (${f.pattern})` : '';
+    const where = f.location ? ` · ${f.location}` : '';
+    const quoted = f.quote ?? f.phrase;
+    const quote = quoted ? ` — "${String(quoted).replace(/\s+/g, ' ').trim()}"` : '';
+    const reason = f.reason ? ` — ${f.reason.replace(/\s+/g, ' ').trim()}` : '';
+    lines.push(`${i + 1}. **${kind}${pattern}**${where}${quote}${reason}`);
+  });
+  lines.push('', 'Nothing has been changed. Tell me which to fix — for example "fix all of them", "fix all except 3 and 12", or "skip the voice-drift ones".');
+  return lines.join('\n');
+}

@@ -395,8 +395,8 @@ const api = {
 
   // Verity Pipeline (audit/fix)
   verity: {
-    auditChapter: (bookSlug: string, chapterSlug: string, opts?: { callId?: string; conversationId?: string }): Promise<AuditResult | null> =>
-      ipcRenderer.invoke('verity:auditChapter', bookSlug, chapterSlug, opts?.callId, opts?.conversationId),
+    auditChapter: (bookSlug: string, chapterSlug: string, opts?: { callId?: string; conversationId?: string; report?: boolean }): Promise<AuditResult | null> =>
+      ipcRenderer.invoke('verity:auditChapter', bookSlug, chapterSlug, opts?.callId, opts?.conversationId, opts?.report),
     fixChapter: (bookSlug: string, chapterSlug: string, conversationId: string, auditResult?: AuditResult, callId?: string): Promise<void> =>
       auditResult
         ? ipcRenderer.invoke('verity:fixChapterWithAudit', bookSlug, chapterSlug, conversationId, JSON.stringify(auditResult), callId)

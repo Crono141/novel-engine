@@ -327,6 +327,52 @@ describe('ChatPane', () => {
     expect(sendMessage).not.toHaveBeenCalled();
   });
 
+  it('Style check runs on the chapter open beside the chat and changes nothing', async () => {
+    const sendMessage = vi.fn(async () => undefined);
+    const { bridge } = renderApp(<ChatPane phase={SCAFFOLD} />, {
+      stores: [
+        [useBookStore, { activeSlug: 'book-a' }],
+        [useSettingsStore, { settings: makeAppSettings() }],
+        [useWorkspaceStore, { openChapterKey: 'chapters/04-return' }],
+        [useChatStore, { conversations: [scaffoldConv()], activeConversation: scaffoldConv(), sendMessage }],
+      ],
+    });
+    bridge.verity.auditChapter.mockResolvedValue(null);
+
+    fireEvent.click(screen.getByRole('button', { name: /quick actions/i }));
+    fireEvent.click(screen.getByText('Style check'));
+
+    await waitFor(() => expect(bridge.verity.auditChapter).toHaveBeenCalledWith('book-a', '04-return', expect.objectContaining({ conversationId: 'conv-s1', report: true })));
+    expect(bridge.verity.fixChapter).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('Try again on a failed Style check runs it again', async () => {
+    const sendMessage = vi.fn(async () => undefined);
+    const { bridge } = renderApp(<ChatPane phase={SCAFFOLD} />, {
+      stores: [
+        [useBookStore, { activeSlug: 'book-a' }],
+        [useSettingsStore, { settings: makeAppSettings() }],
+        [
+          useChatStore,
+          {
+            conversations: [scaffoldConv()],
+            activeConversation: scaffoldConv(),
+            messages: [
+              makeMessage({ id: 'u1', role: 'user', content: '[Style check: 04-return]' }),
+              makeMessage({ id: 'a1', role: 'assistant', content: "[Style check didn't finish for 04-return: it timed out after 10 minutes. Try again runs it again.]" }),
+            ],
+            sendMessage,
+          },
+        ],
+      ],
+    });
+    bridge.verity.auditChapter.mockResolvedValue(null);
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }));
+    await waitFor(() => expect(bridge.verity.auditChapter).toHaveBeenCalledWith('book-a', '04-return', expect.objectContaining({ report: true })));
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
   it('no Try again in a read-only phase', () => {
     const conv = scaffoldConv();
     renderApp(<ChatPane phase={{ ...SCAFFOLD, status: 'complete' }} />, {

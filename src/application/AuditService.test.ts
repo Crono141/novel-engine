@@ -141,6 +141,22 @@ describe('auditChapter', () => {
     expect(contents[1]).toBe('[Audit complete: 1 violation — moderate]');
   });
 
+  it('run from the chat, posts the full findings list under a Style check label', async () => {
+    const conversation = makeConversation(db, { bookSlug: 'book', agentName: 'Verity' });
+    provider.scriptNext([
+      { type: 'textDelta', text: JSON.stringify(AUDIT_RESULT) },
+      { type: 'done', inputTokens: 1, outputTokens: 1, thinkingTokens: 0, filesTouched: {} },
+    ]);
+
+    await service.auditChapter({ bookSlug: 'book', chapterSlug: '02-two', conversationId: conversation.id, report: true });
+
+    const contents = db.getMessages(conversation.id).map((m) => m.content);
+    expect(contents[0]).toBe('[Style check: 02-two]');
+    expect(contents[1]).toContain('**Style check — 02-two**');
+    expect(contents[1]).toContain('threadbare silence');
+    expect(contents[1]).toContain('Nothing has been changed.');
+  });
+
   it('says in the chat when the check fails, so the author can try again', async () => {
     const conversation = makeConversation(db, { bookSlug: 'book', agentName: 'Verity' });
     provider.scriptNext([

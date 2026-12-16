@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { chapterCheckLabel } from '@domain/chapterCheck';
-import { rerunChapterCheck } from '../../util/chapterCheck';
-import { AGENT_REGISTRY, HOT_TAKE_REVIEW_ACTION, STORY_PLANNING_QUICK_ACTIONS } from '@domain/constants';
+import { chapterCheckLabel, styleCheckChapter } from '@domain/chapterCheck';
+import { chapterToCheck, rerunChapterCheck, runStyleCheck } from '../../util/chapterCheck';
+import { AGENT_REGISTRY, HOT_TAKE_REVIEW_ACTION, STORY_PLANNING_QUICK_ACTIONS, STYLE_CHECK_ACTION } from '@domain/constants';
 import type { Conversation, CreativeAgentName, Message, PipelinePhase } from '@domain/types';
 import { openStoryPlanningSession } from '../../actions/agentActions';
 import { useBookStore } from '../../stores/bookStore';
@@ -275,6 +275,14 @@ export function ChatPane({ phase }: { phase: PipelinePhase | null }): React.Reac
         }
         return;
       }
+      // Verity's Style check: check the chapter open beside the chat and list the findings.
+      if (content === STYLE_CHECK_ACTION || styleCheckChapter(content)) {
+        const conversation = useChatStore.getState().activeConversation;
+        if (!activeSlug || !conversation) return;
+        const chapter = styleCheckChapter(content) ?? await chapterToCheck(activeSlug, useWorkspaceStore.getState().openChapterKey);
+        if (chapter) await runStyleCheck(activeSlug, chapter, conversation.id);
+        return;
+      }
       // The app's own style-check label, sent (or pasted) as a message: run the
       // check for that chapter instead of sending the label to the agent.
       const checkedChapter = chapterCheckLabel(content);
@@ -303,6 +311,11 @@ export function ChatPane({ phase }: { phase: PipelinePhase | null }): React.Reac
   const handleRetry = useCallback(
     (message: Message) => {
       // The app's own style-check label: run the check again, don't send the label to the agent.
+      const styleChapter = styleCheckChapter(message.content);
+      if (styleChapter && activeConversation) {
+        void runStyleCheck(activeConversation.bookSlug, styleChapter, activeConversation.id);
+        return;
+      }
       const checkedChapter = chapterCheckLabel(message.content);
       if (checkedChapter && activeConversation) {
         void rerunChapterCheck(activeConversation.bookSlug, checkedChapter, activeConversation.id);
