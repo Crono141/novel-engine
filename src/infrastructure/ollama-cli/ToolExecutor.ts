@@ -7,7 +7,7 @@ import { WebSearcher } from './WebSearcher';
 import { BOOK_ARCHIVE_DIR, looseNameKey } from '@domain/bookPaths';
 import { closestPassage, findEditTarget, trimReplacementLikeOld } from './editMatch';
 import { latexSymbolsToUnicode } from '@domain/latexSymbols';
-import { REWRITE_REFUSED_REASON, evidenceLine, failureReason, type RecordedChange } from '@domain/changeRecord';
+import { REWRITE_REFUSED_REASON, evidenceLine, excerpt, failureReason, type RecordedChange } from '@domain/changeRecord';
 import { AGENT_TASK_STATUSES, taskListLines, type ChatTaskHost, type ChatTaskStatus } from '@domain/chatTasks';
 
 /**
@@ -68,7 +68,12 @@ export class ToolExecutor {
 
   /** The tools this reply offers the model. */
   toolDefinitions(): OllamaToolDefinition[] {
-    return this.taskHost ? [...OLLAMA_TOOLS, ...TASK_TOOLS] : OLLAMA_TOOLS;
+    if (!this.taskHost) return OLLAMA_TOOLS;
+    // Said where the model decides to change a file: the task step comes first.
+    const withTaskStep = OLLAMA_TOOLS.map((tool) => (WRITE_TOOLS.has(tool.function.name)
+      ? { ...tool, function: { ...tool.function, description: `${tool.function.description} ${TASK_FIRST}` } }
+      : tool));
+    return [...withTaskStep, ...TASK_TOOLS];
   }
 
 
@@ -130,9 +135,9 @@ export class ToolExecutor {
         case 'Read':
           return await this.executeRead(args);
         case 'Write':
-          return this.needsTaskInProgress('Write') ?? await this.forEntry(() => this.executeWrite(args));
+          return await this.withTask('Write', args, () => this.executeWrite(args));
         case 'Edit':
-          return this.needsTaskInProgress('Edit') ?? await this.forEntry(() => this.executeEdit(args));
+          return await this.withTask('Edit', args, () => this.executeEdit(args));
         case 'LS':
           return await this.executeLS(args);
         case 'Bash':
@@ -390,17 +395,42 @@ export class ToolExecutor {
     return result;
   }
 
-  private needsTaskInProgress(toolName: string): ToolResult | null {
-    if (!this.taskHost) return null;
-    if (this.taskHost.list().some((t) => t.status === 'in-progress')) return null;
-    return {
-      toolName,
-      isWrite: false,
-      content: 'Not changed: no entry on the task list is in progress. Every change belongs to a task — '
-        + 'add it with TaskAdd if it isn\'t on the list (break a bigger request into one entry per change), mark it with TaskUpdate status "in-progress", then make the change. '
-        + 'Calls run in the order you send them: mark the entry in progress before you send its Edit, and work one entry at a time.',
-      isError: true,
-    };
+  /**
+   * Every change belongs to an entry on the task list. When none is in
+   * progress, the app sorts it out instead of refusing the change (a refusal
+   * ends the model's turn and it starts thinking over):
+   * - an entry this reply added but didn't start yet is started for it;
+   * - otherwise, once the change lands, the app adds an entry for it and marks
+   *   it done with what landed.
+   * The tool result says what the app did.
+   */
+  private async withTask(tool: 'Edit' | 'Write', args: Record<string, unknown>, run: () => Promise<ToolResult>): Promise<ToolResult> {
+    const host = this.taskHost;
+    if (!host || host.list().some((t) => t.status === 'in-progress')) return this.forEntry(run);
+
+    const list = host.list();
+    const next = list.findIndex((t) => t.status === 'open' && this.added.has(t.id));
+    if (next >= 0) {
+      host.update(next + 1, { status: 'in-progress' });
+      this.working = list[next].id;
+      this.updatedList = true;
+      const result = await this.forEntry(run);
+      return withNote(result, `(No entry was in progress, so the app started entry ${next + 1} "${list[next].text}" for this change. `
+        + 'Mark it done when its changes are in. Calls run in the order you send them: mark the next entry "in-progress" before you send its first change.)');
+    }
+
+    const before = this.log.length;
+    const result = await run();
+    const landed = this.log.slice(before).filter((c): c is Exclude<RecordedChange, { kind: 'failed' }> => c.kind !== 'failed');
+    if (landed.length === 0) return result;
+    if (this.added.size === 0 && !this.updatedList) host.startNewList();
+    const [task] = host.add([autoTaskText(tool, args)]);
+    this.added.add(task.id);
+    for (let i = before; i < this.log.length; i++) this.madeFor[i] = task.id;
+    const number = host.list().findIndex((t) => t.id === task.id) + 1;
+    host.update(number, { status: 'done', evidence: landed.map(evidenceLine) });
+    return withNote(result, `(No entry was in progress, so the app added entry ${number} "${task.text}" for this change and marked it done. `
+      + 'Before the next change: TaskAdd it, mark it "in-progress", then make it.)');
   }
 
   private executeTaskAdd(host: ChatTaskHost, args: Record<string, unknown>): ToolResult {
@@ -689,6 +719,24 @@ function convertLatex(text: string): { text: string; note: string } | null {
 
 /** A chapter's draft (chapters/<folder>/draft.md). */
 const CHAPTER_DRAFT = /^chapters\/[^/]+\/draft\.md$/;
+
+/** Added to Edit and Write when the chat has a task list. */
+export const TASK_FIRST = 'Before the first change for a task: put it on the task list with TaskAdd (if it is not there yet) and mark it "in-progress" with TaskUpdate — then call this.';
+
+/** A tool result with a line from the app after it. */
+function withNote(result: ToolResult, note: string): ToolResult {
+  return { ...result, content: `${result.content}\n\n${note}` };
+}
+
+/** A task-list entry for a change made without one, e.g. `Ch 3: change "her skin goes gray"`. */
+export function autoTaskText(tool: 'Edit' | 'Write', args: Record<string, unknown>): string {
+  const file = String(args.file_path ?? args.path ?? args.file ?? '').trim().replace(/^\.?\//, '');
+  const chapter = /^chapters\/(\d+)-[^/]+\/draft\.md$/.exec(file);
+  const where = chapter ? `Ch ${Number(chapter[1])}` : file || 'file';
+  if (tool === 'Write') return chapter ? `${where}: write the chapter` : `Write ${where}`;
+  const before = typeof args.old_string === 'string' ? args.old_string.replace(/\s+/g, ' ').trim() : '';
+  return before ? `${where}: change "${excerpt(before, 60)}"` : `Edit ${where}`;
+}
 
 /**
  * A failed call's file path as the change record shows it: when a call comes

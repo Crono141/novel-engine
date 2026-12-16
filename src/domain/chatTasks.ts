@@ -91,7 +91,7 @@ export function formatTaskListForAgent(tasks: ChatTask[], canUseTools: boolean):
         + 'the plan you agreed (leave out anything the author turned down), or your breakdown of the request — one entry per concrete change or small group of changes; '
         + 'for a pass over the whole manuscript, list and work one chapter at a time. Then work through the entries one at a time without waiting: '
         + 'TaskUpdate "in-progress", make the change with Edit, TaskUpdate "done". Add entries when you find more that needs doing. '
-        + 'Every change needs an entry in progress — the app refuses an Edit or Write otherwise. '
+        + 'Every change belongs to an entry in progress: TaskAdd and TaskUpdate come before the Edit — a change made with no entry in progress gets an entry of its own from the app. '
         + 'An entry counts as done only once its change has landed (the app attaches what changed); never redo an entry that is already done, and skip entries the author crossed out. '
         + 'Change an existing chapter with Edit, one call per change; never write a whole chapter back unless the author asks for a full rewrite. '
         + 'Don\'t write task lists or change lists in your replies; the list is here.',

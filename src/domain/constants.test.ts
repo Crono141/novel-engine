@@ -285,10 +285,11 @@ describe('AGENT_MULTI_CALL_STEPS', () => {
 });
 
 describe('output caps and read-pass thinking', () => {
-  it("raises Forge's output cap to 16k, and leaves other agents on the app setting", () => {
+  it("raises Forge's output cap to 16k and Verity's to 24k, and leaves other agents on the app setting", () => {
     expect(outputTokensFor('Forge', 8192)).toBe(16384);
     expect(outputTokensFor('Forge', 32000)).toBe(32000);
-    expect(outputTokensFor('Verity', 8192)).toBe(8192);
+    expect(outputTokensFor('Verity', 8192)).toBe(24576); // thinking + a whole chapter
+    expect(outputTokensFor('Spark', 8192)).toBe(8192);
     expect(AGENT_RESPONSE_BUFFER.Forge).toBeGreaterThanOrEqual(16000);
   });
 
