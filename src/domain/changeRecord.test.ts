@@ -110,3 +110,12 @@ describe('the agent writing its own change list', () => {
     expect(ownChangeListNote(true)).toContain('What actually changed is listed below.');
   });
 });
+
+describe('appended text in the record', () => {
+  it('is listed as added to, and comes back as an append Write', () => {
+    const record = formatChangeRecord([{ kind: 'write', path: 'chapters/04-a/draft.md', created: false, words: 1200, appended: true }]);
+    expect(record).toContain('- `chapters/04-a/draft.md`: added to (1,200 words)');
+    const { toolCalls } = splitChangeRecord(`Done.\n\n---\n\n${record}`);
+    expect(toolCalls[0]).toMatchObject({ name: 'Write', arguments: { file_path: 'chapters/04-a/draft.md', append: true } });
+  });
+});

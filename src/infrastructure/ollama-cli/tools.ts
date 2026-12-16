@@ -72,7 +72,7 @@ export const OLLAMA_TOOLS: OllamaToolDefinition[] = [
     type: 'function',
     function: {
       name: 'Write',
-      description: 'Write content to a file. Creates the file if it does not exist, overwrites if it does. The file path is relative to the book root directory.',
+      description: 'Write content to a file. Creates the file if it does not exist, overwrites if it does — or, with "append": true, adds the content to the end of the file. The file path is relative to the book root directory.',
       parameters: {
         type: 'object',
         properties: {
@@ -82,7 +82,11 @@ export const OLLAMA_TOOLS: OllamaToolDefinition[] = [
           },
           content: {
             type: 'string',
-            description: 'The full content to write to the file',
+            description: 'The full content to write to the file (with append: the text to add to its end)',
+          },
+          append: {
+            type: 'boolean',
+            description: 'Optional: true to add the content to the end of the file (e.g. the next scene of a chapter) instead of replacing the file',
           },
         },
         required: ['file_path', 'content'],

@@ -15,6 +15,7 @@ import type {
   ShelvedPitchMeta,
 } from '@domain/types';
 import { PITCH_ROOM_SLUG } from '@domain/constants';
+import { validChapterLength } from '@domain/autoDraftPlan';
 import { AGENT_MANIFEST_FILES, BOOK_ARCHIVE_DIR } from '@domain/bookPaths';
 import { resolveWithinBook } from './pathSafety';
 
@@ -27,6 +28,7 @@ const KNOWN_BOOK_META_KEYS: ReadonlySet<keyof BookMeta> = new Set([
   'status',
   'created',
   'coverImage',
+  'chapterLength',
 ]);
 
 export class FileSystemService implements IFileSystemService {
@@ -211,6 +213,7 @@ export class FileSystemService implements IFileSystemService {
       status: String(parsed.status ?? 'scaffolded') as BookStatus,
       created: String(parsed.created ?? ''),
       coverImage: String(parsed.coverImage ?? ''),
+      ...(validChapterLength(parsed.chapterLength) ? { chapterLength: validChapterLength(parsed.chapterLength) } : {}),
     };
   }
 
@@ -251,7 +254,10 @@ export class FileSystemService implements IFileSystemService {
     await fs.writeFile(
       aboutPath,
       JSON.stringify(
-        { title: existing.title, author: existing.author, status: existing.status, created: existing.created, coverImage: existing.coverImage },
+        {
+          title: existing.title, author: existing.author, status: existing.status, created: existing.created, coverImage: existing.coverImage,
+          ...(validChapterLength(existing.chapterLength) ? { chapterLength: validChapterLength(existing.chapterLength) } : {}),
+        },
         null,
         2,
       ),

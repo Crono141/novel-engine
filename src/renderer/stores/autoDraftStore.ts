@@ -1,26 +1,21 @@
 import { create } from 'zustand';
-import { NEXT_CHAPTER_FOLDER_RULE } from '@domain/constants';
+import {
+  MAX_CONTINUATIONS,
+  autoDraftPrompt,
+  continuePrompt,
+  isStoryChapter,
+  outlineChapters,
+  suggestedChapterLength,
+  validChapterLength,
+  type ChapterLength,
+  type OutlineChapter,
+} from '@domain/autoDraftPlan';
 import { usePipelineStore } from './pipelineStore';
 import { useViewStore } from './viewStore';
 import { useBookStore } from './bookStore';
 import { useChatStore } from './chatStore';
 import { useFileChangeStore } from './fileChangeStore';
 import { useOpenEditorStore } from './openEditorStore';
-
-/**
- * The prompt sent to Verity on every auto-draft iteration.
- *
- * Verity reads the scene outline, finds the next unwritten chapter, writes the
- * full prose, updates the story bible, and signals DRAFT_COMPLETE when done.
- */
-const AUTO_DRAFT_PROMPT = `Write the next chapter of this novel according to the scene outline.
-
-Instructions:
-1. Read source/scene-outline.md to identify all planned chapters in order. If source/story-plan.md exists, read it too — it holds the big-picture direction the author agreed with Spark, and where it differs from the outline for chapters not yet written, follow the story plan.
-2. Check the chapters/ directory to see which chapters already have a draft.md.
-3. Find the next chapter that is missing a draft.md and write the complete prose for it. ${NEXT_CHAPTER_FOLDER_RULE}
-4. After writing the chapter, update source/story-bible.md to record any new characters, locations, or significant plot developments introduced.
-5. If all chapters in the scene outline already have draft files, respond with only the text: DRAFT_COMPLETE`;
 
 /** Safety valve: stop automatically after this many iterations regardless. */
 const MAX_ITERATIONS = 150;
@@ -105,6 +100,9 @@ type AutoDraftSession = {
 
   /** Consecutive iterations that produced no new chapter. Reset on chapter written. */
   noProgressCount: number;
+
+  /** Words per chapter for this run (the book's range, or one taken from its chapters). */
+  length?: ChapterLength | null;
 };
 
 function defaultSession(): AutoDraftSession {
@@ -121,10 +119,18 @@ function defaultSession(): AutoDraftSession {
     _resumeResolve: null,
     startedAt: null,
     noProgressCount: 0,
+    length: null,
   };
 }
 
 // ── Store Shape ──────────────────────────────────────────────────────────────
+
+export type AutoDraftOptions = {
+  /** Words per chapter; when left out, the book's saved range or one from its chapters. */
+  length?: ChapterLength;
+  /** Start in a new chat instead of continuing the latest first-draft chat. */
+  newChat?: boolean;
+};
 
 type AutoDraftState = {
   /**
@@ -151,7 +157,13 @@ type AutoDraftState = {
    * Multiple books can auto-draft concurrently — each runs its own loop,
    * each with its own callId, so there is zero cross-book stream bleed.
    */
-  start: (bookSlug: string) => Promise<void>;
+  start: (bookSlug: string, options?: AutoDraftOptions) => Promise<void>;
+
+  /** The book whose start panel is open (chapter range, what will be written), or null. */
+  setupFor: string | null;
+  /** Open the start panel for a book; Start in the panel calls start(). */
+  openSetup: (bookSlug: string) => void;
+  closeSetup: () => void;
 
   /** Resume the loop for a specific book after it has paused on a CLI error. */
   resume: (bookSlug: string) => void;
@@ -209,6 +221,36 @@ async function getChapterCount(bookSlug: string): Promise<number> {
   }
 }
 
+/** Words in a chapter's draft, or null when it can't be read. */
+async function chapterWords(bookSlug: string, chapterSlug: string): Promise<number | null> {
+  try {
+    const chapters = await window.novelEngine.books.wordCount(bookSlug);
+    return chapters.find((c) => c.slug === chapterSlug)?.wordCount ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The chapter Auto Draft should write next, by the outline: the first one past the drafted story chapters. */
+async function nextOutlineChapter(bookSlug: string, writtenSlugs: string[]): Promise<OutlineChapter | undefined> {
+  const outline = await window.novelEngine.files.read(bookSlug, 'source/scene-outline.md').catch(() => '');
+  return outlineChapters(typeof outline === 'string' ? outline : '')[writtenSlugs.filter(isStoryChapter).length];
+}
+
+/** The run's words per chapter when none was given: the book's saved range, else one from its chapters. */
+async function bookChapterLength(bookSlug: string): Promise<ChapterLength> {
+  try {
+    const [meta, chapters] = await Promise.all([
+      window.novelEngine.books.getMeta(bookSlug),
+      window.novelEngine.books.wordCount(bookSlug),
+    ]);
+    return validChapterLength(meta.chapterLength)
+      ?? suggestedChapterLength(chapters.filter((c) => isStoryChapter(c.slug)).map((c) => c.wordCount));
+  } catch {
+    return suggestedChapterLength([]);
+  }
+}
+
 function isViewingBook(bookSlug: string): boolean {
   return useBookStore.getState().activeSlug === bookSlug;
 }
@@ -234,7 +276,11 @@ export const useAutoDraftStore = create<AutoDraftState>((set, get) => ({
 
   getSession: (bookSlug: string) => get().sessions[bookSlug] ?? null,
 
-  start: async (bookSlug: string) => {
+  setupFor: null,
+  openSetup: (bookSlug: string) => set({ setupFor: bookSlug }),
+  closeSetup: () => set({ setupFor: null }),
+
+  start: async (bookSlug: string, options: AutoDraftOptions = {}) => {
     // Guard: don't start a second loop for the SAME book.
     // Different books are allowed to run concurrently.
     const existing = get().sessions[bookSlug];
@@ -266,6 +312,24 @@ export const useAutoDraftStore = create<AutoDraftState>((set, get) => ({
       }));
     };
 
+    // One Verity call in this run's chat. Each call gets a unique callId — the
+    // primary isolation mechanism: no two auto-draft loops ever share one. If the
+    // user is watching this chat, the stream is shown live; otherwise chatStore's
+    // callId guard drops its events.
+    const sendToVerity = async (message: string): Promise<void> => {
+      const conversationId = session()?.conversationId;
+      if (!conversationId) return;
+      const callId = crypto.randomUUID();
+      if (useChatStore.getState().activeConversation?.id === conversationId) {
+        useChatStore.getState().attachToExternalStream(callId, conversationId, message);
+      }
+      try {
+        await window.novelEngine.chat.send({ agentName: 'Verity', message, conversationId, bookSlug, callId, autoDraft: true });
+      } catch {
+        // send() rejected — caught by the error detection that follows
+      }
+    };
+
     try {
       // ── Step 1: Find or create a Verity first-draft conversation ──────
       //
@@ -273,7 +337,10 @@ export const useAutoDraftStore = create<AutoDraftState>((set, get) => ({
       // the user's current view when they start auto-draft on a book
       // they're not currently viewing.
 
-      const conversations = await window.novelEngine.chat.getConversations(bookSlug);
+      const length = options.length ?? await bookChapterLength(bookSlug);
+      patch({ length });
+
+      const conversations = options.newChat ? [] : await window.novelEngine.chat.getConversations(bookSlug);
       const existingConvo = conversations.find(
         (c) =>
           c.agentName === 'Verity' &&
@@ -357,32 +424,9 @@ export const useAutoDraftStore = create<AutoDraftState>((set, get) => ({
 
         patch({ stageLabel: `Drafting chapter ${iteration}…` });
 
-        // Each CLI call gets a unique callId — this is the primary isolation
-        // mechanism. No two concurrent auto-draft loops will ever share a callId.
-        const callId = crypto.randomUUID();
-
-        // If the user is currently watching this auto-draft conversation,
-        // attach to chatStore so they see live thinking + text streaming.
-        // Otherwise, events are silently dropped by chatStore's callId guard.
-        const chatState = useChatStore.getState();
-        const userIsWatching = chatState.activeConversation?.id === conversationId;
-
-        if (userIsWatching) {
-          useChatStore.getState().attachToExternalStream(callId, conversationId, AUTO_DRAFT_PROMPT);
-        }
-
-        try {
-          await window.novelEngine.chat.send({
-            agentName: 'Verity',
-            message: AUTO_DRAFT_PROMPT,
-            conversationId,
-            bookSlug,
-            callId,
-            autoDraft: true,
-          });
-        } catch {
-          // send() rejected — will be caught by the error detection below
-        }
+        const next = await nextOutlineChapter(bookSlug, chapterSlugsBefore ?? []);
+        const runLength = session()?.length ?? length;
+        await sendToVerity(autoDraftPrompt(runLength, next));
 
         // Wait for async state to settle (DB writes, file-change events)
         await delay(POST_SEND_SETTLE_MS);
@@ -413,8 +457,25 @@ export const useAutoDraftStore = create<AutoDraftState>((set, get) => ({
 
           // ── Pass 2: Audit ──────────────────────────────────────────
           // Detect which chapter was just written by comparing slug lists
-          const slugsAfter = await getChapterSlugs(bookSlug);
-          const newChapterSlug = slugsAfter?.find((s) => !slugsBefore.has(s));
+          const chaptersAfter = await window.novelEngine.books.wordCount(bookSlug).catch(() => null);
+          const newChapter = chaptersAfter?.find((c) => c.wordCount > 0 && !slugsBefore.has(c.slug));
+          const newChapterSlug = newChapter?.slug;
+
+          // ── Pass 1b: Too short? Send it back to be continued ──────────
+          if (newChapterSlug && !session()?.stopRequested) {
+            const target = next?.target ?? runLength;
+            let words: number | null = newChapter?.wordCount ?? null;
+            for (let round = 1; round <= MAX_CONTINUATIONS && !session()?.stopRequested; round++) {
+              if (words === null || words >= target.min) break;
+              patch({ stageLabel: `Continuing ${newChapterSlug}: ${words.toLocaleString('en-US')} of ${target.min.toLocaleString('en-US')}+ words…` });
+              await waitForCliIdle(bookSlug);
+              await sendToVerity(continuePrompt(newChapterSlug, words, target));
+              await delay(POST_SEND_SETTLE_MS);
+              const after = await chapterWords(bookSlug, newChapterSlug);
+              if (after === null || after <= words) break; // nothing added: don't keep asking
+              words = after;
+            }
+          }
 
           if (newChapterSlug && !session()?.stopRequested) {
             let auditFixAttempt = 0;
