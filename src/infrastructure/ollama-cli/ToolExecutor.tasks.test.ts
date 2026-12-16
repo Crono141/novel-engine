@@ -115,6 +115,44 @@ describe('task tools', () => {
     const done = await call('TaskUpdate', { task: 1, status: 'done' });
     expect(done.isError).toBe(false);
     expect(host.tasks[0].evidence).toHaveLength(2);
+    expect(host.tasks[0].note).toBeNull();
+  });
+
+  it("is held only once: a second done is taken, with what didn't land noted for the author", async () => {
+    await call('TaskAdd', { items: ['rename Hana'] });
+    await call('TaskUpdate', { task: 1, status: 'in-progress' });
+    await call('Edit', { file_path: CHAPTER, old_string: 'The Diver', new_string: 'The Enabler' });
+    expect((await call('TaskUpdate', { task: 1, status: 'done' })).isError).toBe(true);
+    const again = await call('TaskUpdate', { task: 1, status: 'done' });
+    expect(again.isError).toBe(false);
+    expect(again.content).toContain("The list notes for the author what didn't land");
+    expect(host.tasks[0].status).toBe('done');
+    expect(host.tasks[0].note).toContain(`didn't land: \`${CHAPTER}\` replacing "The Diver"`);
+  });
+
+  it("a retry that lands after the model moved on to the next entry counts for the entry it was made for", async () => {
+    await fs.writeFile(path.join(dir, 'bible.md'), '- **Role:** The Clinical Witness → **The Diver**. Daughter of a doctor.\n', 'utf-8');
+    await call('TaskAdd', { items: ['Hana is the Enabler', 'Passenger and Driver, never Pilot'] });
+    await call('TaskUpdate', { task: 1, status: 'in-progress' });
+    // First try leaves off the "- **" markup, so it isn't found.
+    await call('Edit', { file_path: 'bible.md', old_string: 'Role: The Clinical Witness → **The Diver**. Daughter of a doctor.', new_string: 'Role: The Clinical Witness → **The Enabler**. Daughter of a doctor.' });
+    expect((await call('TaskUpdate', { task: 1, status: 'done' })).isError).toBe(true);
+    await call('TaskUpdate', { task: 2, status: 'in-progress' });
+    await call('Edit', { file_path: 'bible.md', old_string: '- **Role:** The Clinical Witness → **The Diver**.', new_string: '- **Role:** The Clinical Witness → **The Enabler**.' });
+    const first = await call('TaskUpdate', { task: 1, status: 'done' });
+    expect(first.content).toContain('Entry 1 is done. Landed: bible.md');
+    expect(host.tasks[0].note).toBeNull();
+    expect((await call('TaskUpdate', { task: 2, status: 'done', note: 'already Passenger and Driver' })).isError).toBe(false);
+    expect(host.tasks[1]).toMatchObject({ status: 'done', evidence: [] });
+  });
+
+  it('a done with a note is taken at once, even when its change failed (no longer needed)', async () => {
+    await call('TaskAdd', { items: ['rename Hana'] });
+    await call('TaskUpdate', { task: 1, status: 'in-progress' });
+    await call('Edit', { file_path: CHAPTER, old_string: 'The Diver', new_string: 'The Enabler' });
+    const result = await call('TaskUpdate', { task: 1, status: 'done', note: 'the bible already says The Enabler' });
+    expect(result.isError).toBe(false);
+    expect(host.tasks[0].note).toMatch(/^the bible already says The Enabler — didn't land: /);
   });
 
   it('matches an old_string that has LaTeX arrows where the file has plain ones', async () => {

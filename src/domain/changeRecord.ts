@@ -45,16 +45,43 @@ const wordCount = (text: string): number => text.split(/\s+/).filter(Boolean).le
 export function unresolvedFailures(changes: RecordedChange[]): Extract<RecordedChange, { kind: 'failed' }>[] {
   return changes.flatMap((change, i) => {
     if (change.kind !== 'failed') return [];
-    const later = changes.slice(i + 1);
-    // A garbled call can carry more than the path in file_path ("x.md, new_string: …").
-    const samePath = (path: string): boolean => path === change.path || change.path.startsWith(`${path},`) || change.path.startsWith(`${path} `);
-    const madeGood = later.some((c) =>
-      (c.kind === 'edit' && samePath(c.path)
-        && ((change.after !== undefined && squash(c.after) === squash(change.after))
-          || (change.before !== undefined && squash(c.before) === squash(change.before))))
-      || (c.kind === 'write' && samePath(c.path)));
-    return madeGood ? [] : [change];
+    return changes.slice(i + 1).some((c) => makesGood(c, change)) ? [] : [change];
   });
+}
+
+/**
+ * Whether `later` makes good the failed change `failure`: the same file, and
+ * the same (or nearly the same) new text, or the same old text — a retry with
+ * the passage copied right, even if markup like ** was left off the first time
+ * or a little more or less of it was copied.
+ * A whole-file write of the same file counts too.
+ */
+export function makesGood(later: RecordedChange, failure: Extract<RecordedChange, { kind: 'failed' }>): boolean {
+  // A garbled call can carry more than the path in file_path ("x.md, new_string: …").
+  const samePath = (path: string): boolean => path === failure.path || failure.path.startsWith(`${path},`) || failure.path.startsWith(`${path} `);
+  if (later.kind === 'write') return samePath(later.path);
+  if (later.kind !== 'edit' || !samePath(later.path)) return false;
+  const near = (a: string | undefined, b: string): boolean => a !== undefined && (squash(a) === squash(b) || wordOverlap(a, b) >= 0.9);
+  return near(failure.after, later.after) || near(failure.before, later.before);
+}
+
+/**
+ * How much of the shorter text's words the longer one has (0–1), ignoring
+ * case, punctuation and markup — a retry often copies a little more or less
+ * of the passage. Texts under five words don't count (too easy to match).
+ */
+function wordOverlap(a: string, b: string): number {
+  const words = (t: string): string[] => t.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
+  const [short, long] = [words(a), words(b)].sort((x, y) => x.length - y.length);
+  if (short.length < 5) return 0;
+  const counts = new Map<string, number>();
+  for (const w of long) counts.set(w, (counts.get(w) ?? 0) + 1);
+  let shared = 0;
+  for (const w of short) {
+    const n = counts.get(w) ?? 0;
+    if (n > 0) { shared++; counts.set(w, n - 1); }
+  }
+  return shared / short.length;
 }
 
 /**
