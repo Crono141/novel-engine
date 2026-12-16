@@ -564,9 +564,13 @@ export const TURN_KEEP_COUNTS = {
 /**
  * Output caps above the app-wide setting, for agents whose replies run long:
  * a Forge revision plan can pass 25,000 characters, and at the default 8,192
- * tokens the call stopped partway through writing the plan file.
+ * tokens the call stopped partway through writing the plan file. Verity's
+ * thinking (up to 10,000 tokens) and a whole chapter written in one call
+ * (a 4,500-word chapter is about 6,000 tokens) share one cap; at 8,192 a long
+ * think left too little room and the chapter was cut off.
  */
 export const AGENT_MIN_OUTPUT_TOKENS: Partial<Record<AgentName, number>> = {
+  Verity: 24576,
   Forge: 16384,
 };
 
@@ -577,7 +581,7 @@ export function outputTokensFor(agentName: AgentName, settingsMaxTokens: number)
 
 export const AGENT_RESPONSE_BUFFER: Record<AgentName, number> = {
   Spark:      4000,
-  Verity:     10000,
+  Verity:     14000, // a whole chapter in one Write (see AGENT_MIN_OUTPUT_TOKENS)
   Ghostlight: 12000,
   Lumen:      12000,
   Sable:      10000,

@@ -3,7 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ChatTask, ChatTaskHost } from '@domain/chatTasks';
-import { ToolExecutor } from './ToolExecutor';
+import { TASK_FIRST, ToolExecutor, autoTaskText } from './ToolExecutor';
 import { EditCheck } from './EditCheck';
 import { REWRITE_REFUSED_REASON } from '@domain/changeRecord';
 import { asksForRewrite } from '@domain/chatTasks';
@@ -68,12 +68,7 @@ describe('task tools', () => {
     expect(result.content).toContain('1. [ ] Ch 1: goes → went\n2. [ ] Ch 1: turned → snapped');
   });
 
-  it('every change needs an entry in progress; done entries carry the changes made for them', async () => {
-    const refused = await call('Edit', { file_path: CHAPTER, old_string: 'goes gray', new_string: 'went gray' });
-    expect(refused.isError).toBe(true);
-    expect(refused.content).toContain('no entry on the task list is in progress');
-    expect(await fs.readFile(path.join(dir, CHAPTER), 'utf-8')).toContain('goes gray');
-
+  it('done entries carry the changes made for them', async () => {
     await call('TaskAdd', { items: ['tense', 'verbs'] });
     await call('TaskUpdate', { task: 1, status: 'in-progress' });
     await call('Edit', { file_path: CHAPTER, old_string: 'goes gray', new_string: 'went gray' });
@@ -155,8 +150,9 @@ describe('task tools', () => {
   });
 
   it('explains that calls run in order when an edit comes before its entry is in progress', async () => {
-    const refused = await call('Edit', { file_path: CHAPTER, old_string: 'goes gray', new_string: 'went gray' });
-    expect(refused.content).toContain('Calls run in the order you send them');
+    await call('TaskAdd', { items: ['tense'] });
+    const result = await call('Edit', { file_path: CHAPTER, old_string: 'goes gray', new_string: 'went gray' });
+    expect(result.content).toContain('Calls run in the order you send them');
   });
 
   it("refuses to drop (the author's call), unknown entries, and dropped ones", async () => {
@@ -216,5 +212,72 @@ describe('whole-chapter rewrites on the author\'s turns', () => {
     await call('Write', { file_path: `chapters/03/draft.md}<tool_call|><|channel>thought\n${'x'.repeat(300)}`, content: 'y' });
     const [failure] = executor.record();
     expect(failure).toMatchObject({ kind: 'failed', path: '(a garbled tool call)', tool: 'Write' });
+  });
+});
+
+describe('a change made with no entry in progress', () => {
+  it('lands, and the app adds an entry for it, done with what landed', async () => {
+    host.add(['old request']);
+    host.tasks[0].status = 'done';
+    const result = await call('Edit', { file_path: CHAPTER, old_string: 'goes gray', new_string: 'went gray' });
+    expect(result.isError).toBe(false);
+    expect(await fs.readFile(path.join(dir, CHAPTER), 'utf-8')).toContain('went gray');
+    expect(host.archivedCount).toBe(1); // a new request: the finished list moved to Earlier
+    expect(host.tasks).toHaveLength(1);
+    expect(host.tasks[0]).toMatchObject({ text: 'Ch 1: change "goes gray"', status: 'done', evidence: ['01-start: "goes gray" → "went gray"'] });
+    expect(result.content).toContain('the app added entry 1 "Ch 1: change "goes gray"" for this change and marked it done');
+    expect(executor.openEntries()).toEqual([]);
+
+    // The next one gets its own entry; the list isn't started over within the reply.
+    await call('Edit', { file_path: CHAPTER, old_string: 'Heads turned', new_string: 'Heads snapped' });
+    expect(host.tasks.map((t) => [t.text, t.status])).toEqual([
+      ['Ch 1: change "goes gray"', 'done'],
+      ['Ch 1: change "Heads turned"', 'done'],
+    ]);
+    expect(host.archivedCount).toBe(1);
+  });
+
+  it("a change that didn't land adds nothing", async () => {
+    const result = await call('Edit', { file_path: CHAPTER, old_string: 'not in the file', new_string: 'x' });
+    expect(result.isError).toBe(true);
+    expect(host.tasks).toEqual([]);
+  });
+
+  it('a refused whole-chapter rewrite adds nothing', async () => {
+    await call('Write', { file_path: CHAPTER, content: 'All new.' });
+    expect(host.tasks).toEqual([]);
+  });
+
+  it('starts the next entry this reply added but did not start', async () => {
+    await call('TaskAdd', { items: ['tense', 'verbs'] });
+    const result = await call('Edit', { file_path: CHAPTER, old_string: 'goes gray', new_string: 'went gray' });
+    expect(result.content).toContain('the app started entry 1 "tense" for this change');
+    expect(host.tasks.map((t) => t.status)).toEqual(['in-progress', 'open']);
+    const done = await call('TaskUpdate', { task: 1, status: 'done' });
+    expect(done.content).toContain('Landed: 01-start: "goes gray" → "went gray"');
+  });
+
+  it("doesn't pick up an open entry left from an earlier request", async () => {
+    host.add(['Ch 9: something from yesterday']);
+    await call('Edit', { file_path: CHAPTER, old_string: 'goes gray', new_string: 'went gray' });
+    expect(host.tasks.map((t) => [t.text, t.status])).toEqual([
+      ['Ch 9: something from yesterday', 'open'],
+      ['Ch 1: change "goes gray"', 'done'],
+    ]);
+  });
+
+  it('Edit and Write say the task step comes first, only with a task list', () => {
+    const described = (e: ToolExecutor, name: string) => e.toolDefinitions().find((t) => t.function.name === name)?.function.description ?? '';
+    expect(described(executor, 'Edit')).toContain(TASK_FIRST);
+    expect(described(executor, 'Write')).toContain(TASK_FIRST);
+    expect(described(executor, 'Read')).not.toContain(TASK_FIRST);
+    expect(described(new ToolExecutor(dir), 'Edit')).not.toContain(TASK_FIRST);
+  });
+
+  it('names the entry after the change', () => {
+    expect(autoTaskText('Edit', { file_path: 'chapters/03-saturation/draft.md', old_string: 'She  lay\non the tile' })).toBe('Ch 3: change "She lay on the tile"');
+    expect(autoTaskText('Write', { file_path: 'chapters/04-return/draft.md' })).toBe('Ch 4: write the chapter');
+    expect(autoTaskText('Write', { file_path: 'source/story-bible.md' })).toBe('Write source/story-bible.md');
+    expect(autoTaskText('Edit', { file_path: './source/story-bible.md' })).toBe('Edit source/story-bible.md');
   });
 });

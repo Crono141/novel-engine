@@ -22,7 +22,7 @@ describe('formatTaskListForAgent', () => {
     expect(text).toContain('TaskAdd');
     expect(text).toContain('leave the list and the files alone');
     expect(text).toContain('first put the steps on the list with TaskAdd');
-    expect(text).toContain('Every change needs an entry in progress');
+    expect(text).toContain('Every change belongs to an entry in progress');
     expect(text).toContain('never write a whole chapter back unless the author asks for a full rewrite');
   });
 
