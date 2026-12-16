@@ -7,7 +7,7 @@ import { WebSearcher } from './WebSearcher';
 import { BOOK_ARCHIVE_DIR, looseNameKey } from '@domain/bookPaths';
 import { closestPassage, findEditTarget, trimReplacementLikeOld } from './editMatch';
 import { latexSymbolsToUnicode } from '@domain/latexSymbols';
-import { REWRITE_REFUSED_REASON, evidenceLine, excerpt, failureReason, unresolvedFailures, type RecordedChange } from '@domain/changeRecord';
+import { REWRITE_REFUSED_REASON, evidenceLine, excerpt, failureReason, makesGood, unresolvedFailures, type RecordedChange } from '@domain/changeRecord';
 import { AGENT_TASK_STATUSES, taskListLines, type ChatTaskHost, type ChatTaskStatus } from '@domain/chatTasks';
 
 /**
@@ -63,6 +63,8 @@ export class ToolExecutor {
   private working: string | null = null;
   /** Entries this reply added (it should work them before it ends). */
   private readonly added = new Set<string>();
+  /** Entries whose "done" was held back once in this reply (a second "done" is taken). */
+  private readonly heldDone = new Set<string>();
   /** The reply has changed an entry's state (it is working an existing list, not starting a new one). */
   private updatedList = false;
 
@@ -393,7 +395,15 @@ export class ToolExecutor {
     const result = await run();
     const inProgress = this.taskHost?.list().filter((t) => t.status === 'in-progress') ?? [];
     const owner = inProgress.find((t) => t.id === this.working)?.id ?? inProgress[inProgress.length - 1]?.id ?? null;
-    for (let i = before; i < this.log.length; i++) this.madeFor[i] = owner;
+    const open = unresolvedFailures(this.log.slice(0, before));
+    for (let i = before; i < this.log.length; i++) {
+      // A change that makes good an earlier failed one belongs to that one's entry
+      // (the model may already have moved on to the next entry when it retries).
+      const change = this.log[i];
+      const retried = change.kind === 'failed' ? undefined : open.find((f) => makesGood(change, f));
+      const retriedFor = retried ? this.madeFor[this.log.indexOf(retried)] : undefined;
+      this.madeFor[i] = retriedFor ?? owner;
+    }
     return result;
   }
 
@@ -494,31 +504,34 @@ export class ToolExecutor {
     const earlier = current.status === 'in-progress' ? current.evidence : [];
     landed.unshift(...earlier);
 
-    // Done means its changes landed. A change made for it that failed (and wasn't
-    // made good), or nothing landed at all, keeps it in progress.
-    const stillOpen = (why: string): ToolResult => {
+    // Done means its changes landed. The first "done" for an entry whose change
+    // failed (and wasn't made good), or that has nothing landed, keeps it in
+    // progress with the reason. A second "done" — or one with a note saying why —
+    // is taken, so the model can't loop; a change that didn't land is noted on the
+    // entry for the author.
+    const failedHere = unresolvedFailures(this.log).filter((f) => this.madeFor[this.log.indexOf(f)] === current.id);
+    const notLanded = failedHere.map((f) => `\`${f.path}\`${f.before !== undefined ? ` replacing "${excerpt(f.before, 80)}"` : ''} (${f.reason})`).join('; ');
+    if ((failedHere.length > 0 || landed.length === 0) && !note && !this.heldDone.has(current.id)) {
+      this.heldDone.add(current.id);
       this.working = current.id;
       if (current.status !== 'in-progress') host.update(number, { status: 'in-progress' });
+      const why = failedHere.length > 0
+        ? `a change made for it didn't land — ${notLanded}. Read the file, copy the passage exactly as it is there, and make the change again; then mark the entry done. `
+          + 'If it is no longer needed (the file already says what it should) or can\'t be made, mark it done with a note saying why.'
+        : 'no change has landed for it yet. Calls run in the order you send them: mark an entry done only after its change has landed. '
+          + 'If this entry needs no change, mark it done with a note saying why.';
       return { toolName: 'TaskUpdate', isWrite: false, content: `Entry ${number} stays in progress: ${why}${listNow()}`, isError: true };
-    };
-    const failedHere = unresolvedFailures(this.log).filter((f) => this.madeFor[this.log.indexOf(f)] === current.id);
-    if (failedHere.length > 0) {
-      const what = failedHere.map((f) => `\`${f.path}\`${f.before !== undefined ? ` replacing "${excerpt(f.before, 80)}"` : ''} (${f.reason})`).join('; ');
-      return stillOpen(`a change made for it didn't land — ${what}. Read the file, copy the passage exactly as it is there, and make the change again; then mark the entry done. `
-        + 'If it can\'t be made, leave the entry in progress and tell the author in your reply.');
     }
-    if (landed.length === 0 && !note) {
-      return stillOpen('no change has landed for it yet. Calls run in the order you send them: mark an entry done only after its change has landed. '
-        + 'If this entry needs no change, mark it done again with a note saying why.');
-    }
+    const entryNote = [note, failedHere.length > 0 ? `didn't land: ${notLanded}` : undefined].filter(Boolean).join(' — ') || undefined;
     if (this.working === current.id) this.working = null;
-    host.update(number, { status: 'done', evidence: landed, ...(note ? { note } : {}) });
+    host.update(number, { status: 'done', evidence: landed, ...(entryNote ? { note: entryNote } : {}) });
     return {
       toolName: 'TaskUpdate',
       isWrite: false,
       content: (landed.length > 0
         ? `Entry ${number} is done. Landed: ${landed.join('; ')}`
-        : `Entry ${number} is done with no change (${note}).`) + listNow(),
+        : note ? `Entry ${number} is done with no change (${note}).` : `Entry ${number} is marked done, but no change has landed for it.`)
+        + (failedHere.length > 0 ? ` The list notes for the author what didn't land: ${notLanded}.` : '') + listNow(),
       isError: false,
     };
   }
