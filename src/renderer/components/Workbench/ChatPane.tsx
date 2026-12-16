@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { chapterCheckLabel } from '@domain/chapterCheck';
+import { rerunChapterCheck } from '../../util/chapterCheck';
 import { AGENT_REGISTRY, HOT_TAKE_REVIEW_ACTION, STORY_PLANNING_QUICK_ACTIONS } from '@domain/constants';
 import type { Conversation, CreativeAgentName, Message, PipelinePhase } from '@domain/types';
 import { openStoryPlanningSession } from '../../actions/agentActions';
@@ -292,9 +294,15 @@ export function ChatPane({ phase }: { phase: PipelinePhase | null }): React.Reac
   // it again as-is, with the passage it carried (not whatever is selected now).
   const handleRetry = useCallback(
     (message: Message) => {
+      // The app's own style-check label: run the check again, don't send the label to the agent.
+      const checkedChapter = chapterCheckLabel(message.content);
+      if (checkedChapter && activeConversation) {
+        void rerunChapterCheck(activeConversation.bookSlug, checkedChapter, activeConversation.id);
+        return;
+      }
       void sendMessage(message.content, defaultThinkingBudget, message.attachment ?? undefined);
     },
-    [sendMessage, defaultThinkingBudget],
+    [sendMessage, defaultThinkingBudget, activeConversation],
   );
 
   return (

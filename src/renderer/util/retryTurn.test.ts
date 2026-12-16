@@ -34,4 +34,14 @@ describe('retryableMessage', () => {
     expect(retryableMessage([msg('u1', 'user')], true)).toBeNull();
     expect(retryableMessage([], false)).toBeNull();
   });
+
+  it("is the app's check label when its style check or fix-up failed", () => {
+    const label = msg('u2', 'user', '[Auto-audit: 04-return]');
+    const note = msg('a2', 'assistant', "[Style check didn't finish for 04-return: it timed out after 10 minutes. Try again runs it again.]");
+    expect(retryableMessage([msg('u1', 'user'), msg('a1', 'assistant'), label, note], false)).toBe(label);
+    const fixLabel = msg('u3', 'user', '[Auto-fix: 3 violations in 04-return]');
+    const fixNote = msg('a3', 'assistant', "[Fix-up didn't finish for 04-return: it timed out after 10 minutes. Try again runs the check and fix-up again.]");
+    expect(retryableMessage([label, msg('a2', 'assistant', '[Audit complete: 3 violations — moderate]'), fixLabel, fixNote], false)).toBe(fixLabel);
+  });
 });
+

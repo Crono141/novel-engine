@@ -127,6 +127,20 @@ describe('auditChapter', () => {
     expect(contents[1]).toBe('[Audit complete: 1 violation — moderate]');
   });
 
+  it('says in the chat when the check fails, so the author can try again', async () => {
+    const conversation = makeConversation(db, { bookSlug: 'book', agentName: 'Verity' });
+    provider.scriptNext([
+      { type: 'textDelta', text: 'No JSON here.' },
+      { type: 'done', inputTokens: 1, outputTokens: 1, thinkingTokens: 0, filesTouched: {} },
+    ]);
+
+    expect(await service.auditChapter({ bookSlug: 'book', chapterSlug: '02-two', conversationId: conversation.id })).toBeNull();
+
+    const contents = db.getMessages(conversation.id).map((m) => m.content);
+    expect(contents[0]).toBe('[Auto-audit: 02-two]');
+    expect(contents[1]).toMatch(/^\[Style check didn't finish for 02-two: .+\. Try again runs it again\.\]$/);
+  });
+
   it('returns null for a missing draft, a missing auditor prompt, or malformed JSON', async () => {
     expect(await service.auditChapter({ bookSlug: 'book', chapterSlug: '99-none' })).toBeNull();
     expect(provider.calls.length).toBe(0);
