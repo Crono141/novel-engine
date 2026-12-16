@@ -10,6 +10,7 @@ import {
   type ChapterLength,
   type OutlineChapter,
 } from '@domain/autoDraftPlan';
+import { needsFix } from '@domain/chapterCheck';
 import { usePipelineStore } from './pipelineStore';
 import { useViewStore } from './viewStore';
 import { useBookStore } from './bookStore';
@@ -23,13 +24,6 @@ const MAX_ITERATIONS = 150;
 /** Motif/phrase audit cadence — run a full ledger audit every N chapters. */
 const MOTIF_AUDIT_CADENCE = 3;
 
-/**
- * Determine whether the fix pass should run based on audit severity.
- * Fix on 'moderate' or 'heavy'. Skip on 'clean' or 'minor'.
- */
-function shouldFix(severity: string): boolean {
-  return severity === 'moderate' || severity === 'heavy';
-}
 
 /** Milliseconds to pause between chapters to let state settle. */
 const INTER_CHAPTER_DELAY_MS = 600;
@@ -513,7 +507,7 @@ export const useAutoDraftStore = create<AutoDraftState>((set, get) => ({
                   await useChatStore.getState().setActiveConversation(conversationId);
                 }
 
-                if (auditResult && shouldFix(auditResult.summary.severity)) {
+                if (auditResult && needsFix(auditResult.summary.severity)) {
                   if (!session()?.stopRequested) {
                     await waitForCliIdle(bookSlug);
 

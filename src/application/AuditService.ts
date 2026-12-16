@@ -18,6 +18,7 @@ import {
   MULTI_CALL_TARGET_WORDS_PER_BATCH,
 } from '@domain/constants';
 import { resolveThinkingBudget } from './thinkingBudget';
+import { checkFailedNote, checkFailureReason, fixFailedNote } from '@domain/chapterCheck';
 import { modelForAgent } from '@domain/agentModels';
 
 /**
@@ -138,7 +139,8 @@ export class AuditService implements IAuditService {
       const { model: auditModel, maxTokens: auditMaxTokens } = await this.resolveAuditModel();
       console.log(`[AuditService] Spawning audit CLI for ${chapterSlug} (model: ${auditModel}, session: ${sessionId})`);
 
-      const AUDIT_TIMEOUT_MS = 120_000;
+      // Room for a local server to swap to the check's model and read a long chapter.
+      const AUDIT_TIMEOUT_MS = 600_000;
 
       onEvent({ type: 'callStart', agentName: 'Verity', model: auditModel, bookSlug });
       onEvent({ type: 'status', message: `Auditing ${chapterSlug} for voice/style violations…` });
@@ -200,6 +202,15 @@ export class AuditService implements IAuditService {
       return result;
     } catch (err) {
       console.warn(`[AuditService] Audit failed for ${chapterSlug}:`, err);
+      if (targetConversationId) {
+        // Say so in the chat; the note gets "Try again", which runs the check again.
+        this.db.saveMessage({
+          conversationId: targetConversationId,
+          role: 'assistant',
+          content: checkFailedNote(chapterSlug, checkFailureReason(err)),
+          thinking: '',
+        });
+      }
       return null;
     }
   }
@@ -247,7 +258,7 @@ export class AuditService implements IAuditService {
     let thinkingBuffer = '';
     const fixConversationId = `${conversationId}-fix`;
 
-    const FIX_TIMEOUT_MS = 300_000; // 5 minutes — fix pass uses tool use
+    const FIX_TIMEOUT_MS = 600_000; // 10 minutes — fix pass uses tool use, and a local server may swap models first
 
     // Emit callStart so CLI Activity panel tracks this call
     onEvent({ type: 'callStart', agentName: 'Verity', model: fixModel, bookSlug });
@@ -302,7 +313,18 @@ export class AuditService implements IAuditService {
       }, FIX_TIMEOUT_MS);
     });
 
-    await Promise.race([cliPromise, timeoutPromise]);
+    try {
+      await Promise.race([cliPromise, timeoutPromise]);
+    } catch (err) {
+      // Say so in the chat (Try again runs the check and fix-up again), then let the caller retry or skip.
+      this.db.saveMessage({
+        conversationId,
+        role: 'assistant',
+        content: fixFailedNote(chapterSlug, checkFailureReason(err)),
+        thinking: '',
+      });
+      throw err;
+    }
   }
 
   /**
