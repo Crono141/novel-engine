@@ -61,8 +61,9 @@ function CurrentPhaseCard({
         </button>
       )}
 
-      {/* Auto Draft may still be finishing while first-draft awaits confirmation */}
-      {action.isPending && action.isFirstDraft && action.autoDraftRunning && (
+      {/* Auto Draft may still be finishing while first-draft awaits confirmation,
+          or be paused on an error (Retry is the main button then) */}
+      {action.isFirstDraft && action.autoDraftRunning && (action.isPending || action.autoDraftPaused) && (
         <button className={`${SECONDARY_BTN_CLASS} mt-1.5`} onClick={action.stopAutoDraft}>
           {action.confirming === 'stop' ? 'Confirm stop?' : 'Stop Auto Draft'}
         </button>
