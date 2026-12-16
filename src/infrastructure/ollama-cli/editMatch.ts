@@ -8,6 +8,8 @@
  * that fails, points the model at the closest passage so it can retry.
  */
 
+import { latexSymbolsToUnicode } from '@domain/latexSymbols';
+
 /** One character of the normalized text and the original span it came from. */
 interface Mapped {
   text: string;
@@ -100,6 +102,17 @@ function occurrences(haystack: string, needle: string): number[] {
  * span in the original `content` to replace.
  */
 export function findEditTarget(content: string, oldString: string): EditMatch {
+  const match = matchOnce(content, oldString);
+  if (match.kind !== 'none') return match;
+  // Local models often type symbols as LaTeX ("$\rightarrow$") where the file
+  // has the plain character ("→"): try again with the symbols as plain text.
+  const plain = latexSymbolsToUnicode(oldString);
+  if (plain === oldString) return match;
+  const retry = matchOnce(content, plain);
+  return retry.kind === 'exact' ? { kind: 'loose', start: retry.start, end: retry.end } : retry;
+}
+
+function matchOnce(content: string, oldString: string): EditMatch {
   if (oldString.length === 0) return { kind: 'none' };
 
   const exact = occurrences(content, oldString);

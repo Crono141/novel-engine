@@ -7,7 +7,7 @@ import { WebSearcher } from './WebSearcher';
 import { BOOK_ARCHIVE_DIR, looseNameKey } from '@domain/bookPaths';
 import { closestPassage, findEditTarget, trimReplacementLikeOld } from './editMatch';
 import { latexSymbolsToUnicode } from '@domain/latexSymbols';
-import { REWRITE_REFUSED_REASON, evidenceLine, excerpt, failureReason, type RecordedChange } from '@domain/changeRecord';
+import { REWRITE_REFUSED_REASON, evidenceLine, excerpt, failureReason, unresolvedFailures, type RecordedChange } from '@domain/changeRecord';
 import { AGENT_TASK_STATUSES, taskListLines, type ChatTaskHost, type ChatTaskStatus } from '@domain/chatTasks';
 
 /**
@@ -304,7 +304,9 @@ export class ToolExecutor {
     this.log.push({ kind: 'edit', path: filePath, before: existing.slice(match.start, match.end), after: replacement });
 
     const looseNote = match.kind === 'loose'
-      ? 'Note: old_string did not match the file exactly (quotes, dashes or spacing differed); the closest exact passage was replaced.'
+      ? latexSymbolsToUnicode(oldString) !== oldString
+        ? 'Note: old_string had LaTeX symbols (such as $\\rightarrow$) where the file has plain characters (such as →); the passage was matched with them as plain characters. Copy symbols from the file as they are.'
+        : 'Note: old_string did not match the file exactly (quotes, dashes or spacing differed); the closest exact passage was replaced.'
       : undefined;
     return {
       toolName: 'Edit',
@@ -488,18 +490,35 @@ export class ToolExecutor {
     this.log.forEach((change, i) => {
       if (change.kind !== 'failed' && this.madeFor[i] === current.id) landed.push(evidenceLine(change));
     });
-    if (this.working === current.id) this.working = null;
     // What landed for it in earlier replies (kept while it was in progress) counts too.
     const earlier = current.status === 'in-progress' ? current.evidence : [];
     landed.unshift(...earlier);
+
+    // Done means its changes landed. A change made for it that failed (and wasn't
+    // made good), or nothing landed at all, keeps it in progress.
+    const stillOpen = (why: string): ToolResult => {
+      this.working = current.id;
+      if (current.status !== 'in-progress') host.update(number, { status: 'in-progress' });
+      return { toolName: 'TaskUpdate', isWrite: false, content: `Entry ${number} stays in progress: ${why}${listNow()}`, isError: true };
+    };
+    const failedHere = unresolvedFailures(this.log).filter((f) => this.madeFor[this.log.indexOf(f)] === current.id);
+    if (failedHere.length > 0) {
+      const what = failedHere.map((f) => `\`${f.path}\`${f.before !== undefined ? ` replacing "${excerpt(f.before, 80)}"` : ''} (${f.reason})`).join('; ');
+      return stillOpen(`a change made for it didn't land — ${what}. Read the file, copy the passage exactly as it is there, and make the change again; then mark the entry done. `
+        + 'If it can\'t be made, leave the entry in progress and tell the author in your reply.');
+    }
+    if (landed.length === 0 && !note) {
+      return stillOpen('no change has landed for it yet. Calls run in the order you send them: mark an entry done only after its change has landed. '
+        + 'If this entry needs no change, mark it done again with a note saying why.');
+    }
+    if (this.working === current.id) this.working = null;
     host.update(number, { status: 'done', evidence: landed, ...(note ? { note } : {}) });
     return {
       toolName: 'TaskUpdate',
       isWrite: false,
       content: (landed.length > 0
         ? `Entry ${number} is done. Landed: ${landed.join('; ')}`
-        : `Entry ${number} is marked done, but no change has landed for it, so it shows "no change recorded". `
-          + 'If this entry needed a change, mark it in progress, make the change with Edit, then mark it done again.') + listNow(),
+        : `Entry ${number} is done with no change (${note}).`) + listNow(),
       isError: false,
     };
   }

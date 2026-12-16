@@ -83,3 +83,17 @@ describe('dash spacing', () => {
     if (m.kind === 'loose') expect(text.slice(m.start, m.end)).toBe('Intro\n  - item one');
   });
 });
+
+describe('LaTeX symbols in old_string', () => {
+  it('match the plain characters in the file', () => {
+    const content = 'Symptom → Response → Surge.\nNext line.';
+    const match = findEditTarget(content, 'Symptom $\\rightarrow$ Response $\\rightarrow$ Surge.');
+    expect(match.kind).toBe('loose');
+    if (match.kind === 'loose') expect(content.slice(match.start, match.end)).toBe('Symptom → Response → Surge.');
+  });
+
+  it('still match exactly when the file itself has the LaTeX', () => {
+    expect(findEditTarget('From A $\\rightarrow$ B.', 'A $\\rightarrow$ B').kind).toBe('exact');
+  });
+});
+
