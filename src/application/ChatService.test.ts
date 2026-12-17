@@ -29,6 +29,7 @@ import {
   makeUsageRecorder,
 } from '../test/fakes';
 import { HOT_TAKE_SYNTHESIS_OPENING } from '@domain/hotTakeDiscussion';
+import { markupHandoff, placeComments } from '@domain/markup';
 
 const MODEL = DEFAULT_SETTINGS.model;
 
@@ -406,6 +407,55 @@ describe('task lists on the author\'s turns', () => {
     h.provider.scriptNext([{ type: 'done', inputTokens: 0, outputTokens: 0, thinkingTokens: 0, filesTouched: {} }]);
     await send(chat, { agentName: 'Verity', message: 'Rewrite chapter 2 from the train on.' });
     expect(h.provider.calls[2].allowChapterRewrite).toBe(true);
+  });
+});
+
+describe('markup sent from the Manuscript', () => {
+  const files = { 'chapters/01-one/draft.md': 'Chapter one text.', 'source/story-bible.md': 'BIBLE' };
+  const handoff = (mode: 'discuss' | 'revise'): string => markupHandoff({
+    chapterTitle: 'Ch 1 — One',
+    chapterPath: 'chapters/01-one/draft.md',
+    mode,
+    comments: placeComments('Chapter one text.', [{ id: 'a', note: 'Flat.', quote: 'one text', before: '', after: '', createdAt: '' }]),
+  });
+  const editsChapterAndBible = (): void => h.provider.setImpl(async (params) => {
+    await h.fs.writeFile('test-book', 'chapters/01-one/draft.md', 'REWRITTEN');
+    await h.fs.writeFile('test-book', 'source/story-bible.md', 'BIBLE + note');
+    params.onEvent({ type: 'toolUse', tool: { toolName: 'Edit', toolId: 'e1', filePath: 'chapters/01-one/draft.md', status: 'complete' } });
+    params.onEvent({ type: 'toolUse', tool: { toolName: 'Edit', toolId: 'e2', filePath: 'source/story-bible.md', status: 'complete' } });
+    params.onEvent({ type: 'textDelta', text: 'Done.' });
+    params.onEvent({ type: 'done', inputTokens: 0, outputTokens: 0, thinkingTokens: 0, filesTouched: { 'chapters/01-one/draft.md': 1, 'source/story-bible.md': 1 } });
+  });
+
+  it('to discuss: talk only; a change to the chapter or the backing docs is put back', async () => {
+    h = makeHarness({ fsFiles: files });
+    const chat = await newConversation('pipeline', 'Verity', 'first-draft');
+    editsChapterAndBible();
+    events = [];
+
+    await send(chat, { agentName: 'Verity', message: handoff('discuss') });
+
+    expect(h.provider.calls[0].verifyEdits).toBe(false);
+    expect(h.fs.files.get('test-book/chapters/01-one/draft.md')).toBe('Chapter one text.');
+    expect(h.fs.files.get('test-book/source/story-bible.md')).toBe('BIBLE');
+    const said = [
+      ...h.db.getMessages(chat).map((m) => m.content),
+      ...events.flatMap((e) => (e.type === 'warning' ? [e.message] : [])),
+    ].join('\n');
+    expect(said).toContain('a markup discussion must not touch');
+  });
+
+  it('to revise: an ordinary turn that may change the chapter and the backing docs (edits, not a rewrite)', async () => {
+    h = makeHarness({ fsFiles: files });
+    const chat = await newConversation('pipeline', 'Verity', 'first-draft');
+    editsChapterAndBible();
+
+    await send(chat, { agentName: 'Verity', message: handoff('revise') });
+
+    expect(h.provider.calls[0].verifyEdits).toBe(true);
+    expect(h.provider.calls[0].allowChapterRewrite).toBe(false);
+    expect(h.fs.files.get('test-book/chapters/01-one/draft.md')).toBe('REWRITTEN');
+    expect(h.fs.files.get('test-book/source/story-bible.md')).toBe('BIBLE + note');
   });
 });
 

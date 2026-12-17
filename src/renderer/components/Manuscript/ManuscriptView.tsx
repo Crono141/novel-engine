@@ -21,6 +21,9 @@ import { VersionHistoryModal } from '../common/VersionHistoryModal';
 import { ChapterRail, useChapterList } from './ChapterRail';
 import { remapChapterPath, structuralUndoKey, useChapterStructure } from './useChapterStructure';
 import { UnsavedTextBanner } from './UnsavedTextBanner';
+import { MarkupPanel } from './MarkupPanel';
+import { useMarkup } from './useMarkup';
+import { useMarkupStore } from '../../stores/markupStore';
 
 type ReaderScope = 'chapter' | 'book';
 /** Reader, the WYSIWYG Editor, or RAW (the Markdown source in a plain text box). */
@@ -349,6 +352,38 @@ export function ManuscriptView(): React.ReactElement {
     useViewStore.getState().navigate('workspace');
   };
 
+  // ── Markup: comments on the chapter, made while reading it whole ──────────
+  const [markupOn, setMarkupOn] = useState(false);
+  const markupAvailable = Boolean(
+    selectedChapter?.hasDraft && draftPath && ((mode === 'reader' && scope === 'chapter') || (mode === 'editor' && !fileOverride)),
+  );
+  const markupShowing = markupOn && markupAvailable;
+  const markup = useMarkup({ viewRef, bookSlug: activeSlug, chapterSlug: selectedSlug, showing: markupShowing });
+
+  /** Hand every comment to the Workspace chat: open the chapter there; the author picks Discuss or Revise. */
+  const sendMarkup = (): void => {
+    if (!selectedSlug || markup.count === 0) return;
+    useMarkupStore.getState().setPendingSend({ bookSlug: activeSlug, chapterSlug: selectedSlug, chapterTitle: passageTitle });
+    useChapterSelectionStore.getState().focusChapter(activeSlug, selectedSlug);
+    useWorkspaceStore.getState().setCompanionTab('chapter');
+    useViewStore.getState().navigate('workspace');
+  };
+
+  // Ctrl+Alt+M: comment on the selected passage (turning markup on).
+  const markupRef = useRef(markup);
+  markupRef.current = markup;
+  useEffect(() => {
+    if (currentView !== 'manuscript' || !markupAvailable) return;
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (!(e.ctrlKey || e.metaKey) || !e.altKey || e.key.toLowerCase() !== 'm') return;
+      e.preventDefault();
+      setMarkupOn(true);
+      markupRef.current.commentOnSelection();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [currentView, markupAvailable]);
+
   // ── Chapter restructuring (reorder/rename/insert/move/archive + undo) ─────
   const structure = useChapterStructure(activeSlug, {
     // Save the open editor first so nothing is written to a folder that's about to be renamed.
@@ -470,6 +505,21 @@ export function ManuscriptView(): React.ReactElement {
               Ask in Workspace
             </button>
           )}
+          {markupAvailable && (
+            <button
+              onClick={() => setMarkupOn((on) => !on)}
+              aria-pressed={markupOn}
+              title={markupOn ? 'Hide markup' : 'Markup: comment on passages as you read; send the comments to an agent'}
+              className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition-colors ${
+                markupOn
+                  ? 'border-ne-brass/50 bg-ne-brass/15 text-ne-brass'
+                  : 'border-ne-line bg-ne-bg2 text-ne-ink-dim hover:border-ne-brass/50 hover:text-ne-ink'
+              }`}
+            >
+              <Icon name="pencil" size={10} strokeWidth={2} />
+              Markup{markup.count > 0 ? ` · ${markup.count}` : ''}
+            </button>
+          )}
           <span className="ml-auto text-[11px] tabular-nums text-ne-ink-faint">
             {bodyIndex >= 0
               ? `Chapter ${bodyIndex + 1} of ${bodyChapters.length}`
@@ -495,8 +545,9 @@ export function ManuscriptView(): React.ReactElement {
           </button>
         </div>
 
-        {/* Body */}
-        <div ref={viewRef} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        {/* Body (and the markup beside it) */}
+        <div className="flex min-h-0 flex-1">
+        <div ref={viewRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {find.overlay}
         {mode === 'reader' && scope === 'chapter' && (
           <div data-scroll-root className="min-h-0 flex-1 overflow-y-auto px-10 py-12 pb-24">
@@ -558,6 +609,15 @@ export function ManuscriptView(): React.ReactElement {
           ) : (
             <div className="flex flex-1 items-center justify-center text-sm text-ne-ink-faint">Select a chapter to edit</div>
           ))}
+        </div>
+        {markupShowing && (
+          <MarkupPanel
+            markup={markup}
+            canComment={selectedPassage !== null}
+            onSend={sendMarkup}
+            onClose={() => setMarkupOn(false)}
+          />
+        )}
         </div>
       </div>
 

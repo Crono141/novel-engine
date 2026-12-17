@@ -68,6 +68,7 @@ import { announcesFileChange, claimsFileChange, hasLeakedToolCall, NO_FILES_CHAN
 import { modelForAgent } from '@domain/agentModels';
 import { HOT_TAKE_START_MESSAGE, deliveredHotTake, hotTakeDiscussion, hotTakeHandoff } from '@domain/hotTakeDiscussion';
 import { readerCoverNote } from '@domain/readerCover';
+import { markupHandoffMode } from '@domain/markup';
 import { asksForRewrite, formatTaskListForAgent } from '@domain/chatTasks';
 import { chatTaskHost } from './chatTaskHost';
 import { BOOK_REFERENCE_FILES, buildBookReference } from '@domain/bookReference';
@@ -444,6 +445,14 @@ export class ChatService implements IChatService {
         fileGuard = await ProtectedFileGuard.capture(this.fs, bookSlug, HOT_TAKE_PROTECTED_FILES, HOT_TAKE_PROTECTED_DIRS);
       }
 
+      // The author's markup sent "to discuss": talk only, no file changes.
+      const markupTalk = markupHandoffMode(message) === 'discuss';
+      if (markupTalk && !fileGuard) {
+        guardedSession = 'a markup discussion';
+        guardedArea = "your book's files";
+        fileGuard = await ProtectedFileGuard.capture(this.fs, bookSlug, HOT_TAKE_PROTECTED_FILES, HOT_TAKE_PROTECTED_DIRS);
+      }
+
       // Step 7d: Resolve series bible path (if book is part of a series)
       const seriesBiblePath = await this.series.getSeriesBiblePath(bookSlug);
 
@@ -757,7 +766,7 @@ export class ChatService implements IChatService {
         conversationId,
         // The author's own turn: an edit the reply meant to make must not be lost.
         // (Hot-take discussions and reviews make no edits, so their suggestions aren't chased.)
-        verifyEdits: !hotTakeTalk && !params.hotTakeReview,
+        verifyEdits: !hotTakeTalk && !params.hotTakeReview && !markupTalk,
         taskHost,
         // A polish goes through Edit; a whole chapter is written back only when the author asks for that.
         allowChapterRewrite: asksForRewrite(message),

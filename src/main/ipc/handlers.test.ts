@@ -386,6 +386,21 @@ describe('files + versions namespaces', () => {
     expect(clipboard.writeText).not.toHaveBeenCalled();
   });
 
+  it('markup is read and written beside the chapter, without a History entry; odd folder names are refused', async () => {
+    svc.fs.readFile.mockRejectedValueOnce(new Error('ENOENT'));
+    expect(await invoke('markup:load', 'book-a', '04-return')).toEqual({ comments: [] });
+    expect(svc.fs.readFile).toHaveBeenCalledWith('book-a', 'chapters/04-return/markup.json');
+
+    await invoke('markup:save', 'book-a', '04-return', { comments: [{ id: 'a', note: 'n', quote: 'q', before: '', after: '', createdAt: 't' }, { bogus: 1 }] });
+    const [, path, written] = svc.fs.writeFile.mock.calls.at(-1) as [string, string, string];
+    expect(path).toBe('chapters/04-return/markup.json');
+    expect(JSON.parse(written).comments).toEqual([{ id: 'a', note: 'n', quote: 'q', before: '', after: '', createdAt: 't' }]);
+    expect(svc.version.snapshotContent).not.toHaveBeenCalled();
+
+    await expect(Promise.resolve(invoke('markup:load', 'book-a', '../x'))).rejects.toThrow('Not a chapter folder');
+    await expect(Promise.resolve(invoke('markup:save', 'book-a', 'a/b', { comments: [] }))).rejects.toThrow('Not a chapter folder');
+  });
+
   it('service errors propagate to the caller as rejections', async () => {
     svc.fs.readFile.mockRejectedValue(new Error('File not found: notes.md in book "book-a"'));
     await expect(Promise.resolve(invoke('files:read', 'book-a', 'notes.md'))).rejects.toThrow(

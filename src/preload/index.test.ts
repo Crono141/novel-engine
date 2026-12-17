@@ -33,7 +33,7 @@ describe('bridge surface', () => {
       [
         'settings', 'agents', 'books', 'import', 'seriesImport', 'files', 'versions',
         'chat', 'chats', 'pipeline', 'build', 'catalog', 'pitches', 'pitchRoom', 'verity',
-        'hotTake', 'adhocRevision', 'usage', 'revision', 'motifLedger', 'context',
+        'markup', 'hotTake', 'adhocRevision', 'usage', 'revision', 'motifLedger', 'context',
         'shell', 'window', 'models', 'providers', 'series', 'findReplace', 'chapters',
         'dashboard', 'statistics', 'helper', 'query', 'updates', 'unsaved', 'tasks',
       ].sort()

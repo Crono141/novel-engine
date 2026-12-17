@@ -1,0 +1,121 @@
+import { describe, expect, it } from 'vitest';
+import {
+  isMarkupChapterSlug,
+  locateQuote,
+  markupHandoff,
+  markupHandoffMode,
+  markupPathFor,
+  parseMarkup,
+  placeComments,
+  readableText,
+  serializeMarkup,
+  type MarkupComment,
+} from './markup';
+
+const comment = (over: Partial<MarkupComment>): MarkupComment => ({
+  id: 'c', note: 'note', quote: '', before: '', after: '', createdAt: '2026-12-17T00:00:00Z', ...over,
+});
+
+describe('markup file', () => {
+  it('lives in the chapter folder', () => {
+    expect(markupPathFor('04-return')).toBe('chapters/04-return/markup.json');
+  });
+
+  it('only accepts plain chapter folder names', () => {
+    expect(isMarkupChapterSlug('04-return')).toBe(true);
+    expect(isMarkupChapterSlug('../x')).toBe(false);
+    expect(isMarkupChapterSlug('a/b')).toBe(false);
+    expect(isMarkupChapterSlug('.restructure')).toBe(false);
+    expect(isMarkupChapterSlug('')).toBe(false);
+  });
+
+  it('round-trips, and treats a damaged file as no comments', () => {
+    const markup = { comments: [comment({ id: 'a', quote: 'q', sentAt: 't', sentTo: 'Verity' })] };
+    expect(parseMarkup(serializeMarkup(markup))).toEqual(markup);
+    expect(parseMarkup('{oops')).toEqual({ comments: [] });
+    expect(parseMarkup(null)).toEqual({ comments: [] });
+    expect(parseMarkup('{"comments":[{"id":1},{"id":"b","note":"n"}]}').comments.map((c) => c.id)).toEqual(['b']);
+  });
+});
+
+describe('locateQuote', () => {
+  const text = 'He said no. She said no. Then the door opened.';
+
+  it('finds a passage, and picks the right one of a repeated phrase by its surroundings', () => {
+    expect(locateQuote(text, { quote: 'said no.', before: 'He ', after: ' She' })).toEqual([3, 11]);
+    expect(locateQuote(text, { quote: 'said no.', before: 'no. She ', after: ' Then' })).toEqual([16, 24]);
+  });
+
+  it('ignores differences in line breaks and spacing', () => {
+    expect(locateQuote(text, { quote: 'no.\n\nThen  the', before: '', after: '' })).toEqual([21, 33]);
+  });
+
+  it('returns null when the passage was rewritten, or for a whole-chapter note', () => {
+    expect(locateQuote(text, { quote: 'the window opened', before: '', after: '' })).toBeNull();
+    expect(locateQuote(text, { quote: '', before: '', after: '' })).toBeNull();
+  });
+});
+
+describe('placeComments', () => {
+  it('puts whole-chapter notes first, then reading order, then changed passages', () => {
+    const text = 'Alpha beta. Gamma delta.';
+    const placed = placeComments(text, [
+      comment({ id: 'late', quote: 'Gamma' }),
+      comment({ id: 'gone', quote: 'Omega' }),
+      comment({ id: 'early', quote: 'Alpha' }),
+      comment({ id: 'whole' }),
+    ]);
+    expect(placed.map((p) => p.comment.id)).toEqual(['whole', 'early', 'late', 'gone']);
+    expect(placed.map((p) => p.changed)).toEqual([false, false, false, true]);
+  });
+});
+
+describe('readableText', () => {
+  it('drops Markdown marks so a passage read on screen is found in the file', () => {
+    const md = '# Ten\n\nShe *never* said\nit.\n\n> **Run,** she wrote.\n\n[low]{.underline} \\*star\\*';
+    expect(readableText(md)).toBe('Ten She never said it. Run, she wrote. low *star*');
+  });
+});
+
+describe('markupHandoff', () => {
+  const placed = placeComments('One two three. Four five.', [
+    comment({ id: 'a', quote: 'Four five.', note: 'Too\nflat.' }),
+    comment({ id: 'b', note: 'Mara is older than Jon.' }),
+    comment({ id: 'c', quote: 'Six seven', note: 'Cut?' }),
+  ]);
+
+  it('numbers every comment with its passage, and flags passages that changed', () => {
+    const message = markupHandoff({ chapterTitle: 'Ch 4 — Return', chapterPath: 'chapters/04-return/draft.md', comments: placed, mode: 'revise' });
+    expect(message).toContain('Markup on Ch 4 — Return: 3 comments, to revise. (Sent by the app.)');
+    expect(message).toContain('1. On the whole chapter: Mara is older than Jon.');
+    expect(message).toContain('2. On "Four five.": Too flat.');
+    expect(message).toMatch(/3\. On "Six seven" \(this passage has changed[^)]*\): Cut\?/);
+    expect(message).toContain('backing docs');
+    expect(message).toContain('just a reminder for me');
+    expect(message).not.toContain("Don't change any files");
+  });
+
+  it('a discussion changes nothing', () => {
+    const message = markupHandoff({ chapterTitle: 'Ch 4', chapterPath: 'p', comments: placed.slice(0, 1), mode: 'discuss' });
+    expect(message).toContain('1 comment, to discuss.');
+    expect(message).toContain("Don't change any files yet.");
+  });
+
+  it('shortens a very long passage', () => {
+    const long = 'word '.repeat(200).trim();
+    const message = markupHandoff({
+      chapterTitle: 'Ch 1', chapterPath: 'p', mode: 'revise',
+      comments: placeComments(long, [comment({ quote: long })]),
+    });
+    expect(message).toContain(' … ');
+    expect(message.length).toBeLessThan(long.length + 2000);
+  });
+
+  it('is recognised again from the message, with its kind', () => {
+    const revise = markupHandoff({ chapterTitle: 'Ch 4', chapterPath: 'p', comments: placed, mode: 'revise' });
+    const discuss = markupHandoff({ chapterTitle: 'Ch 4', chapterPath: 'p', comments: placed, mode: 'discuss' });
+    expect(markupHandoffMode(revise)).toBe('revise');
+    expect(markupHandoffMode(discuss)).toBe('discuss');
+    expect(markupHandoffMode('Markup on Ch 4 is great')).toBeNull();
+  });
+});

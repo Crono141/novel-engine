@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { structuredPatch } from 'diff';
 import type { IDatabaseService, IFileSystemService, IVersionService } from '@domain/interfaces';
+import { isMarkupPath } from '@domain/markup';
 import type {
   ChapterEditStatus,
   DiffHunk,
@@ -378,6 +379,8 @@ export class VersionService implements IVersionService {
   private isVersionable(filePath: string): boolean {
     // App bookkeeping in the archive folder (index, restructure journal) isn't writing.
     if (/(^|\/)_archive\/\.[^/]+$/.test(filePath.replace(/\\/g, '/'))) return false;
+    // The author's markup (comments beside a chapter) isn't writing either.
+    if (isMarkupPath(filePath)) return false;
     const ext = filePath.slice(filePath.lastIndexOf('.'));
     return VERSIONABLE_EXTENSIONS.has(ext.toLowerCase());
   }
