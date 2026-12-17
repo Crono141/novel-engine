@@ -3,7 +3,8 @@
  * as they show in the chat: the app posts a label ("[Auto-audit: 04-x]",
  * "[Auto-fix: 3 violations in 04-x]"), then the result — or, when a pass
  * fails, a note saying so. A failed pass gets "Try again", which runs the
- * check again for that chapter (it is not sent to the agent as a message).
+ * check again for that chapter and lists the findings — nothing is fixed until
+ * the author says what to fix (it is not sent to the agent as a message).
  */
 
 /** Whether a style check finds enough to fix. */
@@ -21,7 +22,7 @@ export function checkFailedNote(chapterSlug: string, reason: string): string {
 
 /** The chat note for a fix-up pass that failed. */
 export function fixFailedNote(chapterSlug: string, reason: string): string {
-  return `${FIX_FAILED} for ${chapterSlug}: ${reason}. Try again runs the check and fix-up again.]`;
+  return `${FIX_FAILED} for ${chapterSlug}: ${reason}. Try again runs the check again and lists what it finds.]`;
 }
 
 /** A note the app left when a check or fix-up failed. */

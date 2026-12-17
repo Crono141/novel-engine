@@ -444,7 +444,7 @@ export class AuditService implements IAuditService {
     try {
       await Promise.race([cliPromise, timeoutPromise]);
     } catch (err) {
-      // Say so in the chat (Try again runs the check and fix-up again), then let the caller retry or skip.
+      // Say so in the chat (Try again runs the check again and lists the findings), then let the caller retry or skip.
       this.db.saveMessage({
         conversationId,
         role: 'assistant',
