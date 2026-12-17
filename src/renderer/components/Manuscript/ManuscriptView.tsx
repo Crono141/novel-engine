@@ -358,7 +358,14 @@ export function ManuscriptView(): React.ReactElement {
     selectedChapter?.hasDraft && draftPath && ((mode === 'reader' && scope === 'chapter') || (mode === 'editor' && !fileOverride)),
   );
   const markupShowing = markupOn && markupAvailable;
-  const markup = useMarkup({ viewRef, bookSlug: activeSlug, chapterSlug: selectedSlug, showing: markupShowing });
+  const markup = useMarkup({
+    viewRef,
+    bookSlug: activeSlug,
+    chapterSlug: selectedSlug,
+    showing: markupShowing,
+    shortcut: currentView === 'manuscript' && markupAvailable,
+    turnOn: () => setMarkupOn(true),
+  });
 
   /** Hand every comment to the Workspace chat: open the chapter there; the author picks Discuss or Revise. */
   const sendMarkup = (): void => {
@@ -368,21 +375,6 @@ export function ManuscriptView(): React.ReactElement {
     useWorkspaceStore.getState().setCompanionTab('chapter');
     useViewStore.getState().navigate('workspace');
   };
-
-  // Ctrl+Alt+M: comment on the selected passage (turning markup on).
-  const markupRef = useRef(markup);
-  markupRef.current = markup;
-  useEffect(() => {
-    if (currentView !== 'manuscript' || !markupAvailable) return;
-    const onKeyDown = (e: KeyboardEvent): void => {
-      if (!(e.ctrlKey || e.metaKey) || !e.altKey || e.key.toLowerCase() !== 'm') return;
-      e.preventDefault();
-      setMarkupOn(true);
-      markupRef.current.commentOnSelection();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [currentView, markupAvailable]);
 
   // ── Chapter restructuring (reorder/rename/insert/move/archive + undo) ─────
   const structure = useChapterStructure(activeSlug, {

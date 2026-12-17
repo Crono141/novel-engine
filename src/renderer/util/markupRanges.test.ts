@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { locateQuote } from '@domain/markup';
-import { proseText, quoteAt, rangeFor, spanOfRange } from './markupRanges';
+import { MARKUP_ACTIVE, MARKUP_HIGHLIGHT, paintMarkup, proseText, quoteAt, rangeFor, spanOfRange } from './markupRanges';
 
 function root(html: string): HTMLElement {
   const el = document.createElement('div');
@@ -44,5 +44,27 @@ describe('proseText', () => {
     selection.setStart(a, 4);
     selection.setEnd(b, 5);
     expect(quoteAt(prose, spanOfRange(prose, selection)!).quote).toBe('two. Three');
+  });
+});
+
+describe('paintMarkup', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("combines the Manuscript's and the Workspace's highlights; clearing one leaves the other", () => {
+    const registry = new Map<string, { ranges: Range[] }>();
+    vi.stubGlobal('CSS', { highlights: registry });
+    vi.stubGlobal('Highlight', class { ranges: Range[]; constructor(...ranges: Range[]) { this.ranges = ranges; } });
+    const [a, b, c] = [document.createRange(), document.createRange(), document.createRange()];
+
+    paintMarkup('manuscript', [a], null);
+    paintMarkup('workspace', [b, c], c);
+    expect(registry.get(MARKUP_HIGHLIGHT)?.ranges).toEqual([a, b]);
+    expect(registry.get(MARKUP_ACTIVE)?.ranges).toEqual([c]);
+
+    paintMarkup('workspace', [], null);
+    expect(registry.get(MARKUP_HIGHLIGHT)?.ranges).toEqual([a]);
+    expect(registry.has(MARKUP_ACTIVE)).toBe(false);
+    paintMarkup('manuscript', [], null);
+    expect(registry.size).toBe(0);
   });
 });
