@@ -162,12 +162,14 @@ describe('ChatPane', () => {
     });
 
     expect(await screen.findByText('Markup on Ch 1 — One')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Note to go with the markup' }), { target: { value: 'Comment 2 matters most.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Revise' }));
 
     await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
     const [message, budget] = sendMessage.mock.calls[0] as unknown as [string, number];
     expect(budget).toBe(10000);
     expect(message).toContain('Markup on Ch 1 — One: 2 comments, to revise.');
+    expect(message).toContain('> Comment 2 matters most.');
     expect(message).toContain('1. On the whole chapter: Mara is older than Jon.');
     expect(message).toContain('2. On "said no.": Louder.');
     expect(message).not.toContain('has changed');

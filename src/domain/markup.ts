@@ -198,8 +198,11 @@ export function markupHandoff(params: {
   chapterPath: string;
   comments: PlacedComment[];
   mode: MarkupMode;
+  /** What the author wrote to go with the markup (optional). */
+  authorNote?: string;
 }): string {
   const { chapterTitle, chapterPath, comments, mode } = params;
+  const authorNote = params.authorNote?.trim() ?? '';
   const count = comments.length;
   const lines: string[] = [
     `Markup on ${chapterTitle}: ${count} comment${count === 1 ? '' : 's'}, to ${mode}. (Sent by the app.)`,
@@ -207,6 +210,9 @@ export function markupHandoff(params: {
     `I read the whole chapter (\`${chapterPath}\`) and left these comments.`,
     '',
   ];
+  if (authorNote) {
+    lines.push('My note with the markup (read it first, and follow it where it says how to handle the comments):', '', ...authorNote.split('\n').map((l) => (l ? `> ${l}` : '>')), '', 'The comments:', '');
+  }
   comments.forEach(({ comment, changed }, i) => {
     const note = comment.note.trim().replace(/\n+/g, ' ');
     if (!comment.quote.trim()) {

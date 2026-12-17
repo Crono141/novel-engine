@@ -7,7 +7,7 @@ import { useMarkupStore } from '../../stores/markupStore';
  * comments as sent to `agentName`. Every comment goes; they stay until the
  * author clears them. Returns null if there's nothing to send.
  */
-export async function prepareMarkupSend(mode: MarkupMode, agentName: string): Promise<string | null> {
+export async function prepareMarkupSend(mode: MarkupMode, agentName: string, authorNote = ''): Promise<string | null> {
   const store = useMarkupStore.getState();
   const pending = store.pendingSend;
   if (!pending) return null;
@@ -21,6 +21,7 @@ export async function prepareMarkupSend(mode: MarkupMode, agentName: string): Pr
     chapterPath,
     comments: placeComments(readableText(markdown), comments),
     mode,
+    authorNote,
   });
   const sentAt = new Date().toISOString();
   await store.save(pending.bookSlug, pending.chapterSlug, comments.map((c) => ({ ...c, sentAt, sentTo: agentName })));
@@ -39,16 +40,19 @@ export function MarkupSendCard({
 }: {
   agentName: string;
   disabled: boolean;
-  onSend: (mode: MarkupMode) => Promise<void>;
+  onSend: (mode: MarkupMode, authorNote: string) => Promise<void>;
 }): React.ReactElement | null {
   const pending = useMarkupStore((s) => s.pendingSend);
   const count = useMarkupStore((s) => (pending ? s.byChapter[`${pending.bookSlug}\u0000${pending.chapterSlug}`]?.length ?? 0 : 0));
   const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState('');
   if (!pending) return null;
 
   const send = (mode: MarkupMode): void => {
     setBusy(true);
-    void onSend(mode).finally(() => setBusy(false));
+    void onSend(mode, note)
+      .then(() => setNote(''))
+      .finally(() => setBusy(false));
   };
 
   return (
@@ -69,6 +73,14 @@ export function MarkupSendCard({
           ✕
         </button>
       </div>
+      <textarea
+        aria-label="Note to go with the markup"
+        value={note}
+        rows={2}
+        placeholder={`Anything to go with it? (optional) e.g. "Focus on the pacing notes"`}
+        onChange={(e) => setNote(e.target.value)}
+        className="mt-2 w-full resize-y rounded-md border border-ne-line bg-ne-bg0 px-2 py-1.5 text-[12px] leading-snug text-ne-ink outline-none placeholder:text-ne-ink-faint focus:border-ne-brass/60"
+      />
       <div className="mt-2 flex gap-2">
         <button
           onClick={() => send('discuss')}

@@ -111,6 +111,19 @@ describe('markupHandoff', () => {
     expect(message.length).toBeLessThan(long.length + 2000);
   });
 
+  it("carries the author's own note first, quoted, and is still recognised", () => {
+    const message = markupHandoff({
+      chapterTitle: 'Ch 4', chapterPath: 'p', comments: placed, mode: 'discuss',
+      authorNote: '  Only 2 and 3 matter.\nLeave the rest.  ',
+    });
+    expect(message).toContain('My note with the markup (read it first');
+    expect(message).toContain('> Only 2 and 3 matter.\n> Leave the rest.');
+    expect(message.indexOf('Only 2 and 3')).toBeLessThan(message.indexOf('1. On the whole chapter'));
+    expect(markupHandoffMode(message)).toBe('discuss');
+    // No note: no empty section.
+    expect(markupHandoff({ chapterTitle: 'Ch 4', chapterPath: 'p', comments: placed, mode: 'discuss', authorNote: '  ' })).not.toContain('My note');
+  });
+
   it('is recognised again from the message, with its kind', () => {
     const revise = markupHandoff({ chapterTitle: 'Ch 4', chapterPath: 'p', comments: placed, mode: 'revise' });
     const discuss = markupHandoff({ chapterTitle: 'Ch 4', chapterPath: 'p', comments: placed, mode: 'discuss' });

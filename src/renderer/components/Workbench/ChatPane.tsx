@@ -312,9 +312,9 @@ export function ChatPane({ phase }: { phase: PipelinePhase | null }): React.Reac
   // Markup sent from the Manuscript: every comment goes to this chat's agent, to discuss or to revise.
   const pendingMarkup = useMarkupStore((s) => s.pendingSend);
   const handleMarkupSend = useCallback(
-    async (mode: MarkupMode) => {
+    async (mode: MarkupMode, authorNote: string) => {
       if (!activeConversation) return;
-      const message = await prepareMarkupSend(mode, activeConversation.agentName);
+      const message = await prepareMarkupSend(mode, activeConversation.agentName, authorNote);
       if (message) void sendMessage(message, thinkingBudget);
     },
     [activeConversation, sendMessage, thinkingBudget],
