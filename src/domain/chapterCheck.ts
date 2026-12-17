@@ -48,6 +48,10 @@ export function checkFailureReason(err: unknown): string {
     return `it timed out after ${s >= 120 ? `${Math.round(s / 60)} minutes` : `${s} seconds`}`;
   }
   if (/not valid JSON|no JSON|could not parse/i.test(message)) return "its reply couldn't be read as a check result";
+  if (/kept thinking/i.test(message)) return 'it kept thinking without writing the report';
+  if (/closed the connection|dropped the connection/i.test(message)) return 'the model server closed the connection partway through';
+  if (/not reachable|ECONNREFUSED/i.test(message)) return "the model server couldn't be reached";
+  if (/timed out while processing|stopped responding/i.test(message)) return 'the model server stopped responding';
   const first = message.split('\n')[0].trim();
   return first.length > 120 ? `${first.slice(0, 119)}…` : first || 'it failed';
 }

@@ -171,6 +171,67 @@ describe('auditChapter', () => {
     expect(contents[1]).toMatch(/^\[Style check didn't finish for 02-two: .+\. Try again runs it again\.\]$/);
   });
 
+  it('asks once more with thinking off when the first try comes back unreadable', async () => {
+    const conversation = makeConversation(db, { bookSlug: 'book', agentName: 'Verity' });
+    provider.scriptNext([
+      { type: 'thinkingDelta', text: 'Looking at the chapter…' },
+      { type: 'textDelta', text: '{"chapter": "02-two", "violations": [' },
+      { type: 'done', inputTokens: 1, outputTokens: 1, thinkingTokens: 0, filesTouched: {} },
+    ]);
+    provider.scriptNext([
+      { type: 'textDelta', text: JSON.stringify(AUDIT_RESULT) },
+      { type: 'done', inputTokens: 1, outputTokens: 1, thinkingTokens: 0, filesTouched: {} },
+    ]);
+
+    const result = await service.auditChapter({ bookSlug: 'book', chapterSlug: '02-two', conversationId: conversation.id, onEvent: (e) => events.push(e) });
+
+    expect(result).toEqual(AUDIT_RESULT);
+    expect(provider.calls.map((c) => c.thinkingBudget)).toEqual([8000, 0]);
+    expect(events.some((e) => e.type === 'status' && e.message.includes('asking once more'))).toBe(true);
+    expect(db.getMessages(conversation.id).map((m) => m.content)[1]).toBe('[Audit complete: 1 violation — moderate]');
+  });
+
+  it('names a broken connection, and keeps what each try wrote on the failure note', async () => {
+    const conversation = makeConversation(db, { bookSlug: 'book', agentName: 'Verity' });
+    const dropped = 'llama-server closed the connection partway through the reply. The server may have restarted.';
+    provider.scriptNext([
+      { type: 'thinkingDelta', text: 'Scanning scene one for editorial narration…' },
+      { type: 'error', message: dropped },
+    ]);
+    provider.scriptNext([{ type: 'error', message: dropped }]);
+
+    expect(await service.auditChapter({ bookSlug: 'book', chapterSlug: '02-two', conversationId: conversation.id })).toBeNull();
+
+    const note = db.getMessages(conversation.id)[1];
+    expect(note.content).toBe(
+      "[Style check didn't finish for 02-two: the model server closed the connection partway through, twice. Try again runs it again.]",
+    );
+    expect(note.thinking).toContain('First try (the model server closed the connection partway through)');
+    expect(note.thinking).toContain('Scanning scene one for editorial narration…');
+    expect(note.thinking).toContain('Second try');
+    expect(note.thinking).toContain('Nothing came back.');
+    expect(usageRecords).toHaveLength(0);
+  });
+
+  it('stops a runaway think and asks again with thinking off', async () => {
+    provider.setImpl(async (params) => {
+      if (params.thinkingBudget) {
+        // Thinks far past the budget and never writes the report.
+        for (let i = 0; i < 100; i++) params.onEvent({ type: 'thinkingDelta', text: 'Wait, let me re-check that line. '.repeat(20) });
+        params.onEvent({ type: 'done', inputTokens: 0, outputTokens: 0, thinkingTokens: 0, filesTouched: {} });
+        return;
+      }
+      params.onEvent({ type: 'textDelta', text: JSON.stringify(AUDIT_RESULT) });
+      params.onEvent({ type: 'done', inputTokens: 1, outputTokens: 1, thinkingTokens: 0, filesTouched: {} });
+    });
+
+    const result = await service.auditChapter({ bookSlug: 'book', chapterSlug: '02-two', onEvent: (e) => events.push(e) });
+
+    expect(result).toEqual(AUDIT_RESULT);
+    expect(provider.abortStream).toHaveBeenCalledTimes(1);
+    expect(events.some((e) => e.type === 'status' && e.message.includes('kept thinking without writing the report'))).toBe(true);
+  });
+
   it('returns null for a missing draft, a missing auditor prompt, or malformed JSON', async () => {
     expect(await service.auditChapter({ bookSlug: 'book', chapterSlug: '99-none' })).toBeNull();
     expect(provider.calls.length).toBe(0);
