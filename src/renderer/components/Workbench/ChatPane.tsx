@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { chapterCheckLabel, styleCheckChapter } from '@domain/chapterCheck';
-import { chapterToCheck, rerunChapterCheck, runStyleCheck } from '../../util/chapterCheck';
+import { chapterToCheck, runStyleCheck } from '../../util/chapterCheck';
 import { AGENT_REGISTRY, HOT_TAKE_REVIEW_ACTION, STORY_PLANNING_QUICK_ACTIONS, STYLE_CHECK_ACTION } from '@domain/constants';
 import type { Conversation, CreativeAgentName, Message, PipelinePhase } from '@domain/types';
 import { openStoryPlanningSession } from '../../actions/agentActions';
@@ -284,11 +284,11 @@ export function ChatPane({ phase }: { phase: PipelinePhase | null }): React.Reac
         return;
       }
       // The app's own style-check label, sent (or pasted) as a message: run the
-      // check for that chapter instead of sending the label to the agent.
+      // check for that chapter and list the findings (nothing is fixed unasked).
       const checkedChapter = chapterCheckLabel(content);
       if (checkedChapter) {
         const conversation = useChatStore.getState().activeConversation;
-        if (activeSlug && conversation) await rerunChapterCheck(activeSlug, checkedChapter, conversation.id);
+        if (activeSlug && conversation) await runStyleCheck(activeSlug, checkedChapter, conversation.id);
         return;
       }
       // A passage selected in the chapter pane goes with the message.
@@ -318,7 +318,8 @@ export function ChatPane({ phase }: { phase: PipelinePhase | null }): React.Reac
       }
       const checkedChapter = chapterCheckLabel(message.content);
       if (checkedChapter && activeConversation) {
-        void rerunChapterCheck(activeConversation.bookSlug, checkedChapter, activeConversation.id);
+        // An Auto Draft check or fix-up note: list the findings; the author picks what to fix.
+        void runStyleCheck(activeConversation.bookSlug, checkedChapter, activeConversation.id);
         return;
       }
       void sendMessage(message.content, defaultThinkingBudget, message.attachment ?? undefined);
