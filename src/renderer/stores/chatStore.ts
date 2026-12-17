@@ -541,8 +541,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
     onDone: () => {
       clearRecoveryPoll();
       stopDeltaFlushTimer();
-      const { activeConversation, toolActivity } = useChatStore.getState();
+      const { activeConversation, toolActivity, _activeCallId: doneCallId } = useChatStore.getState();
       const doneConversationId = activeConversation?.id ?? null;
+      // Another stream attached while the reload was in flight (the style check's
+      // fix-up starts the moment the check ends): leave it showing.
+      const takenOver = (): boolean => useChatStore.getState()._activeCallId !== doneCallId;
 
       if (doneConversationId) {
         const currentToolActivity = toolActivity;
@@ -552,7 +555,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           window.novelEngine.usage.byConversation(doneConversationId),
         ]).then(([messages, usage]) => {
           const stillActive = useChatStore.getState().activeConversation?.id === doneConversationId;
-          if (!stillActive) return;
+          if (!stillActive || takenOver()) return;
 
           const lastAssistantMessage = messages.filter((m) => m.role === 'assistant').pop();
           const updatedToolActivity: Record<string, string[]> = {};
@@ -580,7 +583,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           }));
         }).catch((error) => {
           console.error('Failed to reload messages after done:', error);
-          if (useChatStore.getState().activeConversation?.id === doneConversationId) {
+          if (useChatStore.getState().activeConversation?.id === doneConversationId && !takenOver()) {
             const { streamBuffer, thinkingBuffer } = useChatStore.getState();
             const fallbackMessages: Message[] = [];
             if (streamBuffer || thinkingBuffer) {

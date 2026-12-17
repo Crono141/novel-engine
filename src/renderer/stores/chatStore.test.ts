@@ -374,6 +374,30 @@ describe('chatStore', () => {
       expect(state._activeCallId).toBeNull();
     });
 
+    it("done's reload leaves a stream that attached meanwhile showing (the fix-up after a style check)", async () => {
+      useChatStore.getState().initStreamListener();
+      useChatStore.setState({ activeConversation: convA, messages: [] });
+      useChatStore.getState().attachToExternalStream('call-audit', 'conv-a', '[Auto-audit: 04-x]');
+      let release: (v: ReturnType<typeof makeMessage>[]) => void = () => {};
+      mock.chat.getMessages.mockReturnValue(new Promise((r) => { release = r; }));
+      mock.usage.byConversation.mockResolvedValue([]);
+
+      emit({ type: 'done', inputTokens: 1, outputTokens: 1, thinkingTokens: 0, filesTouched: {}, callId: 'call-audit' });
+      // The check ends and the fix-up starts before the reload comes back.
+      useChatStore.getState().attachToExternalStream('call-fix', 'conv-a', '[Auto-fix: 3 violations in 04-x]');
+      release([makeMessage({ id: 'audit-result', conversationId: 'conv-a' })]);
+      await new Promise((r) => setTimeout(r, 0));
+
+      const state = useChatStore.getState();
+      expect(state._activeCallId).toBe('call-fix');
+      expect(state.isStreaming).toBe(true);
+      expect(state.messages.at(-1)).toMatchObject({ role: 'user', content: '[Auto-fix: 3 violations in 04-x]' });
+
+      emit({ type: 'thinkingDelta', text: 'Fixing item 1…', callId: 'call-fix' });
+      _flushDeltasForTesting();
+      expect(useChatStore.getState().thinkingBuffer).toContain('Fixing item 1');
+    });
+
     it('error events append an error message and reset the streaming state', () => {
       useChatStore.getState().initStreamListener();
       useChatStore.setState({
