@@ -16,6 +16,8 @@ export async function rerunChapterCheck(bookSlug: string, chapterSlug: string, c
     if (result && needsFix(result.summary.severity)) {
       const fixCallId = crypto.randomUUID();
       if (watching()) {
+        // Show the check's result before the fix-up starts streaming beneath it.
+        await useChatStore.getState().setActiveConversation(conversationId);
         const n = result.summary.total;
         useChatStore.getState().attachToExternalStream(fixCallId, conversationId, `[Auto-fix: ${n} violation${n === 1 ? '' : 's'} in ${chapterSlug}]`);
       }

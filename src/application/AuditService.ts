@@ -23,6 +23,9 @@ import { resolveThinkingBudget } from './thinkingBudget';
 import { checkFailedNote, checkFailureReason, fixFailedNote, formatStyleCheck, styleCheckLabel } from '@domain/chapterCheck';
 import { modelForAgent } from '@domain/agentModels';
 
+/** Shown in the chat in place of the check's JSON while the report is written. */
+export const WRITING_UP_LINE = 'Writing up the findings…';
+
 /** Long text cut to its start and end, for a failure note (the end shows where it went wrong). */
 function clip(text: string, head = 2_000, tail = 6_000): string {
   if (text.length <= head + tail) return text;
@@ -148,8 +151,23 @@ export class AuditService implements IAuditService {
       onEvent({ type: 'callStart', agentName: 'Verity', model: auditModel, bookSlug });
       onEvent({ type: 'status', message: `Auditing ${chapterSlug} for voice/style violations…` });
 
+      // The report streams in as JSON, which means nothing to the author: show one
+      // line while it's written. The readable result replaces it when the check ends.
+      let writingShown = false;
+      const shown = (event: StreamEvent): void => {
+        if (event.type === 'textDelta') {
+          if (!writingShown) {
+            writingShown = true;
+            onEvent({ type: 'textDelta', text: WRITING_UP_LINE });
+          }
+          return;
+        }
+        onEvent(event);
+      };
+
       const attempt = (thinkingBudget: number) => this.runAuditAttempt({
-        bookSlug, chapterSlug, auditorPrompt, userMessage, thinkingBudget, onEvent,
+        bookSlug, chapterSlug, auditorPrompt, userMessage, thinkingBudget,
+        onEvent: shown,
         model: auditModel,
         maxTokens: auditMaxTokens,
         usageConversationId: targetConversationId,
