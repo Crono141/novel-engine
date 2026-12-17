@@ -15,6 +15,9 @@ import { useChapterSelectionStore } from '../../../stores/chapterSelectionStore'
 import { UnsavedTextBanner } from '../../Manuscript/UnsavedTextBanner';
 import { useChapterFind } from '../../Editor/useChapterFind';
 import { FindReplaceModal } from '../../Files/FindReplaceModal';
+import { MarkupPanel } from '../../Manuscript/MarkupPanel';
+import { useMarkup } from '../../Manuscript/useMarkup';
+import { useMarkupStore } from '../../../stores/markupStore';
 
 type Mode = 'reader' | 'editor' | 'raw';
 const MODES: { id: Mode; label: string }[] = [
@@ -195,6 +198,40 @@ export function ChapterTab(): React.ReactElement {
     selected ? `chapters/${selected}/draft.md` : null,
   );
 
+  // ── Markup: the same comments as in the Manuscript, beside the chat ──────
+  const currentView = useViewStore((s) => s.currentView);
+  const companionTab = useWorkspaceStore((s) => s.companionTab);
+  const [markupOn, setMarkupOn] = useState(false);
+  const markupAvailable = Boolean(selected && !error && mode !== 'raw');
+  const markup = useMarkup({
+    viewRef,
+    bookSlug: activeSlug,
+    chapterSlug: selected,
+    showing: markupOn && markupAvailable,
+    shortcut: currentView === 'workspace' && companionTab === 'chapter' && markupAvailable,
+    turnOn: () => setMarkupOn(true),
+    // The passage was for the comment, not for the next chat message.
+    onCommentAdded: () => {
+      useChapterSelectionStore.getState().clear();
+      showHeldHighlight(null);
+    },
+  });
+  /** The comments go to the chat beside: the card above its input offers Discuss or Revise. */
+  const sendMarkup = (): void => {
+    if (!selected || markup.count === 0) return;
+    useMarkupStore.getState().setPendingSend({ bookSlug: activeSlug, chapterSlug: selected, chapterTitle: chapterLabel(selected) });
+  };
+  // Comments beside the text when the pane is wide enough, else under it.
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => setWide(entry.contentRect.width >= 720));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [chapters.length]);
+
   if (chapters.length === 0) {
     return (
       <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-ne-ink-faint">
@@ -268,7 +305,8 @@ export function ChapterTab(): React.ReactElement {
 
       {/* No notice for a held passage: it stays highlighted in the chapter while
           the writer types, and a plain click in the chapter lets it go. */}
-      <div ref={viewRef} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div ref={bodyRef} className={`flex min-h-0 flex-1 ${wide ? 'flex-row' : 'flex-col'}`}>
+      <div ref={viewRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {find.overlay}
       {mode !== 'reader' && selected && activeSlug ? (
         <BookFileEditor
@@ -303,10 +341,38 @@ export function ChapterTab(): React.ReactElement {
         </div>
       )}
       </div>
+      {markupOn && markupAvailable && (
+        <MarkupPanel
+          markup={markup}
+          placement={wide ? 'side' : 'bottom'}
+          canComment={held !== null}
+          onSend={sendMarkup}
+          onClose={() => setMarkupOn(false)}
+          sendLabel="Send to chat…"
+          sendTitle="Put every comment in the chat beside, to discuss or to revise"
+        />
+      )}
+      </div>
 
       {/* Chats about this chapter + jump to the manuscript view */}
       {selected && (
         <div className="flex shrink-0 items-center justify-end gap-4 border-t border-ne-line-soft px-4 py-1.5">
+          {markupAvailable && (
+            <button
+              onClick={() => setMarkupOn((on) => !on)}
+              aria-pressed={markupOn}
+              title={markupOn ? 'Hide markup' : 'Markup: comment on passages as you read; send the comments to the chat'}
+              className={`mr-auto flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
+                markupOn
+                  ? 'border-ne-brass/50 bg-ne-brass/15 text-ne-brass'
+                  : 'border-ne-line bg-ne-bg2 text-ne-ink-dim hover:border-ne-brass/50 hover:text-ne-ink'
+              }`}
+            >
+              <Icon name="pencil" size={10} strokeWidth={2} />
+              Markup{markup.count > 0 ? ` · ${markup.count}` : ''}
+            </button>
+          )}
+
           {chapterChatCount > 0 && (
             <button
               onClick={() => {

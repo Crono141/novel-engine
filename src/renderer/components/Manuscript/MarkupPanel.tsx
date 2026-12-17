@@ -164,8 +164,15 @@ export function MarkupPanel({
   canComment,
   onSend,
   onClose,
+  placement = 'side',
+  sendLabel = 'Send…',
+  sendTitle = 'Send every comment to the chat open in the Workspace, to discuss or to revise',
 }: {
   markup: MarkupApi;
+  /** Beside the text, or under it (a narrow pane). */
+  placement?: 'side' | 'bottom';
+  sendLabel?: string;
+  sendTitle?: string;
   /** A passage is selected in the chapter. */
   canComment: boolean;
   onSend: () => void;
@@ -175,7 +182,12 @@ export function MarkupPanel({
   const { placed, draft, count } = markup;
 
   return (
-    <aside aria-label="Markup" className="flex w-[300px] shrink-0 flex-col border-l border-ne-line-soft bg-ne-bg0">
+    <aside
+      aria-label="Markup"
+      className={`flex shrink-0 flex-col bg-ne-bg0 ${
+        placement === 'side' ? 'w-[300px] border-l border-ne-line-soft' : 'h-[42%] min-h-[180px] border-t border-ne-line-soft'
+      }`}
+    >
       <div className="flex shrink-0 items-center gap-2 border-b border-ne-line-soft px-3 py-2.5">
         <span className="text-[12px] font-semibold text-ne-ink">Markup</span>
         <span className="text-[11px] tabular-nums text-ne-ink-faint">
@@ -208,11 +220,11 @@ export function MarkupPanel({
         <button
           onClick={onSend}
           disabled={count === 0}
-          title="Send every comment to the chat open in the Workspace, to discuss or to revise"
+          title={sendTitle}
           className="ml-auto flex items-center gap-1 rounded-md border border-ne-line px-2 py-1 text-[11px] text-ne-ink-dim transition-colors hover:border-ne-brass/50 hover:text-ne-ink disabled:opacity-40"
         >
           <Icon name="send" size={10} strokeWidth={2} />
-          Send…
+          {sendLabel}
         </button>
       </div>
 

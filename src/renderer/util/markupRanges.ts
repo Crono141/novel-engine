@@ -86,14 +86,28 @@ export function quoteAt(prose: ProseText, [start, end]: [number, number]): { quo
 type HighlightRegistry = { set: (name: string, h: unknown) => void; delete: (name: string) => void };
 type HighlightCtor = new (...ranges: Range[]) => unknown;
 
-/** Show the commented passages (CSS Custom Highlight API), the active one stronger; no ranges clears them. */
-export function paintMarkup(ranges: Range[], active: Range | null): void {
+/** Each view's highlights (the Manuscript and the Workspace both show markup, and stay mounted). */
+const painted = new Map<string, { ranges: Range[]; active: Range | null }>();
+
+/**
+ * Show one view's commented passages (CSS Custom Highlight API), the active
+ * one stronger; no ranges clears that view's. Views are combined, so one
+ * view repainting never wipes out another's.
+ */
+export function paintMarkup(owner: string, ranges: Range[], active: Range | null): void {
+  if (ranges.length === 0 && !active) painted.delete(owner);
+  else painted.set(owner, { ranges, active });
   const registry = (globalThis.CSS as unknown as { highlights?: HighlightRegistry } | undefined)?.highlights;
   const Highlight = (globalThis as unknown as { Highlight?: HighlightCtor }).Highlight;
   if (!registry || !Highlight) return;
-  const rest = ranges.filter((r) => r !== active);
+  const rest: Range[] = [];
+  const actives: Range[] = [];
+  for (const view of painted.values()) {
+    for (const r of view.ranges) if (r !== view.active) rest.push(r);
+    if (view.active) actives.push(view.active);
+  }
   if (rest.length > 0) registry.set(MARKUP_HIGHLIGHT, new Highlight(...rest));
   else registry.delete(MARKUP_HIGHLIGHT);
-  if (active) registry.set(MARKUP_ACTIVE, new Highlight(active));
+  if (actives.length > 0) registry.set(MARKUP_ACTIVE, new Highlight(...actives));
   else registry.delete(MARKUP_ACTIVE);
 }

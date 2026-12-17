@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { placeComments, type MarkupComment, type PlacedComment } from '@domain/markup';
 import { useChapterComments, useMarkupStore } from '../../stores/markupStore';
 import { paintMarkup, proseText, quoteAt, rangeFor, spanOfRange, type ProseText } from '../../util/markupRanges';
@@ -35,8 +35,15 @@ export function useMarkup(params: {
   bookSlug: string;
   chapterSlug: string | null;
   showing: boolean;
+  /** Ctrl+Alt+M comments on the selection while this is true (the view is on screen and can show markup). */
+  shortcut?: boolean;
+  /** Turn the view's markup on (the shortcut was used while it was off). */
+  turnOn?: () => void;
+  /** A comment was added (the passage it was on was selected; the view may let that selection go). */
+  onCommentAdded?: () => void;
 }): MarkupApi {
   const { viewRef, bookSlug, chapterSlug, showing } = params;
+  const owner = useId();
   const comments = useChapterComments(bookSlug, chapterSlug);
   const [placed, setPlaced] = useState<PlacedComment[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -66,7 +73,7 @@ export function useMarkup(params: {
       proseRef.current = null;
       rangesRef.current = new Map();
       setPlaced(placeComments('', list).map((p) => ({ ...p, changed: false })));
-      paintMarkup([], null);
+      paintMarkup(owner, [], null);
       return;
     }
     const text = proseText(prose);
@@ -80,13 +87,13 @@ export function useMarkup(params: {
     rangesRef.current = ranges;
     setPlaced(next);
     if (!showing) {
-      paintMarkup([], null);
+      paintMarkup(owner, [], null);
       return;
     }
     const draftRange = draftRef.current?.range ?? null;
     const active = draftRange ?? (activeRef.current ? ranges.get(activeRef.current) ?? null : null);
-    paintMarkup([...ranges.values(), ...(draftRange ? [draftRange] : [])], active);
-  }, [comments, root, showing]);
+    paintMarkup(owner, [...ranges.values(), ...(draftRange ? [draftRange] : [])], active);
+  }, [comments, root, showing, owner]);
 
   useEffect(() => {
     repaint();
@@ -112,7 +119,7 @@ export function useMarkup(params: {
     };
   }, [viewRef, repaint, root]);
 
-  useEffect(() => () => paintMarkup([], null), []);
+  useEffect(() => () => paintMarkup(owner, [], null), [owner]);
 
   // A click on a commented passage shows its comment.
   useEffect(() => {
@@ -154,6 +161,26 @@ export function useMarkup(params: {
     return true;
   }, [root]);
 
+  // Ctrl+Alt+M: comment on the selected passage (turning markup on).
+  const commentRef = useRef(commentOnSelection);
+  commentRef.current = commentOnSelection;
+  const turnOnRef = useRef(params.turnOn);
+  turnOnRef.current = params.turnOn;
+  useEffect(() => {
+    if (!params.shortcut) return;
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (!(e.ctrlKey || e.metaKey) || !e.altKey || e.key.toLowerCase() !== 'm') return;
+      e.preventDefault();
+      turnOnRef.current?.();
+      commentRef.current();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [params.shortcut]);
+
+  const onAddedRef = useRef(params.onCommentAdded);
+  onAddedRef.current = params.onCommentAdded;
+
   const reveal = useCallback((id: string) => {
     setActiveId(id);
     const range = rangesRef.current.get(id);
@@ -188,7 +215,10 @@ export function useMarkup(params: {
         createdAt: new Date().toISOString(),
       };
       setDraft(null);
-      window.getSelection()?.removeAllRanges();
+      if (d.quote) {
+        window.getSelection()?.removeAllRanges();
+        onAddedRef.current?.();
+      }
       await save([...list, comment]);
       setActiveId(comment.id);
     },
