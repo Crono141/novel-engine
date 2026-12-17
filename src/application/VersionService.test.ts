@@ -215,4 +215,10 @@ describe('history follows moves', () => {
   it('never versions the archive index', async () => {
     expect(await service.snapshotContent('book', '_archive/.archive-index.json', '{}', 'agent')).toBeNull();
   });
+
+  it("never versions a chapter's markup (the author's comments)", async () => {
+    expect(await service.snapshotContent('book', 'chapters/04-return/markup.json', '{}', 'agent')).toBeNull();
+    expect(await service.snapshotContent('book', 'chapters\\04-return\\markup.json', '{}', 'user')).toBeNull();
+    expect(await service.snapshotContent('book', 'source/markup.json', '{}', 'user')).not.toBeNull();
+  });
 });

@@ -70,6 +70,7 @@ import type { ChapterSection } from '@domain/chapterLayout';
 import type { ConversationSummary } from '@domain/compaction';
 import type { BookTag, ChatListEntry, ChatMetaPatch } from '@domain/chatLibrary';
 import type { ChatTask, ChatTaskEdit } from '@domain/chatTasks';
+import type { ChapterMarkup } from '@domain/markup';
 
 const api = {
   // Settings
@@ -403,6 +404,14 @@ const api = {
         : ipcRenderer.invoke('verity:fixChapter', bookSlug, chapterSlug, conversationId, callId),
     runMotifAudit: (bookSlug: string, callId?: string): Promise<void> =>
       ipcRenderer.invoke('verity:runMotifAudit', bookSlug, callId),
+  },
+
+  // Markup: the author's comments on a chapter (chapters/NN-slug/markup.json)
+  markup: {
+    load: (bookSlug: string, chapterSlug: string): Promise<ChapterMarkup> =>
+      ipcRenderer.invoke('markup:load', bookSlug, chapterSlug),
+    save: (bookSlug: string, chapterSlug: string, markup: ChapterMarkup): Promise<void> =>
+      ipcRenderer.invoke('markup:save', bookSlug, chapterSlug, markup),
   },
 
   // Hot Take

@@ -12,6 +12,7 @@ import { resetStoresBeforeEach } from '../../../test/resetStores';
 import { makeAppSettings, makeConversation, makeMessage } from '../../../test/novelEngineMock';
 import { useChapterSelectionStore } from '../../stores/chapterSelectionStore';
 import { useChatLibraryStore } from '../../stores/chatLibraryStore';
+import { useMarkupStore } from '../../stores/markupStore';
 
 resetStoresBeforeEach(
   useBookStore,
@@ -21,6 +22,7 @@ resetStoresBeforeEach(
   useWorkspaceStore,
   useChapterSelectionStore,
   useChatLibraryStore,
+  useMarkupStore,
 );
 
 beforeAll(() => {
@@ -137,6 +139,57 @@ describe('ChatPane', () => {
     expect(useChapterSelectionStore.getState().sent).toBe(held);
     await act(async () => replyArrives());
     expect(useChapterSelectionStore.getState().sent).toBeNull();
+  });
+
+  it('markup from the Manuscript: Revise sends every comment to this chat\'s agent and marks them sent', async () => {
+    const sendMessage = vi.fn(async () => undefined);
+    const save = vi.fn(async () => undefined);
+    const comments = [
+      { id: 'a', note: 'Louder.', quote: 'said no.', before: 'She ', after: '', createdAt: '' },
+      { id: 'b', note: 'Mara is older than Jon.', quote: '', before: '', after: '', createdAt: '' },
+    ];
+    renderApp(<ChatPane phase={SCAFFOLD} />, {
+      stores: [
+        [useBookStore, { activeSlug: 'book-a' }],
+        [useSettingsStore, { settings: makeAppSettings() }],
+        [useChatStore, { conversations: [scaffoldConv()], activeConversation: scaffoldConv(), sendMessage }],
+        [useMarkupStore, { pendingSend: { bookSlug: 'book-a', chapterSlug: '01-one', chapterTitle: 'Ch 1 — One' } }],
+      ],
+      bridge: {
+        markup: { load: vi.fn(async () => ({ comments })), save },
+        files: { read: vi.fn(async () => 'He said no.\n\nShe *said* no.') },
+      },
+    });
+
+    expect(await screen.findByText('Markup on Ch 1 — One')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Note to go with the markup' }), { target: { value: 'Comment 2 matters most.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Revise' }));
+
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+    const [message, budget] = sendMessage.mock.calls[0] as unknown as [string, number];
+    expect(budget).toBe(10000);
+    expect(message).toContain('Markup on Ch 1 — One: 2 comments, to revise.');
+    expect(message).toContain('> Comment 2 matters most.');
+    expect(message).toContain('1. On the whole chapter: Mara is older than Jon.');
+    expect(message).toContain('2. On "said no.": Louder.');
+    expect(message).not.toContain('has changed');
+    expect(save).toHaveBeenCalledWith('book-a', '01-one', {
+      comments: comments.map((c) => expect.objectContaining({ id: c.id, sentTo: 'Verity', sentAt: expect.any(String) })),
+    });
+    expect(useMarkupStore.getState().pendingSend).toBeNull();
+    expect(screen.queryByText('Markup on Ch 1 — One')).not.toBeInTheDocument();
+  });
+
+  it('markup waiting for another book is not offered here', () => {
+    renderApp(<ChatPane phase={SCAFFOLD} />, {
+      stores: [
+        [useBookStore, { activeSlug: 'book-a' }],
+        [useSettingsStore, { settings: makeAppSettings() }],
+        [useChatStore, { conversations: [scaffoldConv()], activeConversation: scaffoldConv() }],
+        [useMarkupStore, { pendingSend: { bookSlug: 'book-b', chapterSlug: '01-one', chapterTitle: 'Ch 1' } }],
+      ],
+    });
+    expect(screen.queryByRole('button', { name: 'Revise' })).not.toBeInTheDocument();
   });
 
   it('auto-activates the most recent phase conversation while the workspace is active', async () => {

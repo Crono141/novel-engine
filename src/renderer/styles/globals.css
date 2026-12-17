@@ -127,6 +127,16 @@
   background-color: rgba(201, 162, 92, 0.32);
 }
 
+/* Markup: every commented passage, and the one whose comment is open (or being written). */
+::highlight(markup) {
+  background-color: rgba(108, 166, 224, 0.18);
+  text-decoration: underline rgba(108, 166, 224, 0.75) 1.5px;
+  text-underline-offset: 3px;
+}
+::highlight(markup-active) {
+  background-color: rgba(108, 166, 224, 0.42);
+}
+
 /* The editor's header ribbon slides down over the text, and back up before the Reader returns. */
 @keyframes ne-ribbon-in { from { transform: translateY(-100%); } to { transform: translateY(0); } }
 @keyframes ne-ribbon-out { from { transform: translateY(0); } to { transform: translateY(-100%); } }

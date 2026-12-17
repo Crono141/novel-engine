@@ -19,6 +19,9 @@ import { chapterTagLabel, dropdownSections, type ChatListEntry } from '@domain/c
 import { chatWhen } from '../../util/chatTime';
 import { runBookTurnUntilCallEnds } from '../../stores/bookTurnStore';
 import { useChapterSelectionStore } from '../../stores/chapterSelectionStore';
+import { MarkupSendCard, prepareMarkupSend } from './MarkupSendCard';
+import { useMarkupStore } from '../../stores/markupStore';
+import type { MarkupMode } from '@domain/markup';
 
 function shortRelativeTime(isoDate: string): string {
   const diff = Date.now() - new Date(isoDate).getTime();
@@ -306,6 +309,17 @@ export function ChatPane({ phase }: { phase: PipelinePhase | null }): React.Reac
     [sendMessage, thinkingBudget, defaultThinkingBudget, activeSlug],
   );
 
+  // Markup sent from the Manuscript: every comment goes to this chat's agent, to discuss or to revise.
+  const pendingMarkup = useMarkupStore((s) => s.pendingSend);
+  const handleMarkupSend = useCallback(
+    async (mode: MarkupMode, authorNote: string) => {
+      if (!activeConversation) return;
+      const message = await prepareMarkupSend(mode, activeConversation.agentName, authorNote);
+      if (message) void sendMessage(message, thinkingBudget);
+    },
+    [activeConversation, sendMessage, thinkingBudget],
+  );
+
   // "Try again" on the writer's last message after an interrupted turn: send
   // it again as-is, with the passage it carried (not whatever is selected now).
   const handleRetry = useCallback(
@@ -393,6 +407,13 @@ export function ChatPane({ phase }: { phase: PipelinePhase | null }): React.Reac
             </div>
           ) : (
             <MessageList hideStreaming={isReadOnly} onRetry={isReadOnly ? undefined : handleRetry} />
+          )}
+          {pendingMarkup && pendingMarkup.bookSlug === activeSlug && !isReadOnly && (
+            <MarkupSendCard
+              agentName={activeConversation.agentName}
+              disabled={isStreaming}
+              onSend={handleMarkupSend}
+            />
           )}
           <ChatInput
             onSend={(content) => void handleSend(content)}

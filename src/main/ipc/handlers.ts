@@ -72,6 +72,7 @@ import type { ChapterSection } from '@domain/chapterLayout';
 import type { NotificationManager } from '../notifications';
 import { HOT_TAKE_START_MESSAGE } from '@domain/hotTakeDiscussion';
 import { isChatTaskStatus, type ChatTaskEdit } from '@domain/chatTasks';
+import { isMarkupChapterSlug, markupPathFor, parseMarkup, serializeMarkup, type ChapterMarkup } from '@domain/markup';
 
 /**
  * Check whether a BrowserWindow's webContents is still alive and sendable.
@@ -411,6 +412,21 @@ export function registerIpcHandlers(services: {
     await services.version.snapshotContent(bookSlug, path, content, 'user').catch((err) => {
       console.warn('[versions] Auto-snapshot failed:', err);
     });
+  });
+
+  // === Markup (the author's comments on a chapter; kept out of History) ===
+
+  handle('markup:load', async (_, bookSlug: string, chapterSlug: string): Promise<ChapterMarkup> => {
+    if (!isMarkupChapterSlug(chapterSlug)) throw new Error('Not a chapter folder');
+    const json = await services.fs.readFile(bookSlug, markupPathFor(chapterSlug)).catch(() => null);
+    return parseMarkup(json);
+  });
+
+  handle('markup:save', async (_, bookSlug: string, chapterSlug: string, markup: ChapterMarkup) => {
+    if (!isMarkupChapterSlug(chapterSlug)) throw new Error('Not a chapter folder');
+    // Through the parser, so only well-formed comments are written.
+    const clean = parseMarkup(JSON.stringify(markup ?? { comments: [] }));
+    await services.fs.writeFile(bookSlug, markupPathFor(chapterSlug), serializeMarkup(clean));
   });
 
   handle('files:exists', (_, bookSlug: string, path: string) =>
