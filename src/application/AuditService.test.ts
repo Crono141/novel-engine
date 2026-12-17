@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IAgentService } from '@domain/interfaces';
 import type { AuditResult, StreamEvent } from '@domain/types';
 import { CLAUDE_CLI_PROVIDER_ID, DEFAULT_SETTINGS, VERITY_AUDIT_MAX_TOKENS } from '@domain/constants';
-import { AuditService } from './AuditService';
+import { AuditService, WRITING_UP_LINE } from './AuditService';
 import { makeConversation, makeDb } from '../test/db';
 import {
   makeFakeAgents,
@@ -102,6 +102,22 @@ describe('auditChapter', () => {
 
     expect(usageRecords[0]).toMatchObject({ inputTokens: 50, outputTokens: 20, model: DEFAULT_SETTINGS.secondaryModel });
     expect(events.some((e) => e.type === 'status' && e.message.includes('Auditing 02-two'))).toBe(true);
+  });
+
+  it('shows one line in the chat while the report is written, not the raw JSON', async () => {
+    const json = JSON.stringify(AUDIT_RESULT);
+    provider.scriptNext([
+      { type: 'thinkingDelta', text: 'Reading scene one…' },
+      { type: 'textDelta', text: json.slice(0, 20) },
+      { type: 'textDelta', text: json.slice(20) },
+      { type: 'done', inputTokens: 1, outputTokens: 1, thinkingTokens: 0, filesTouched: {} },
+    ]);
+
+    expect(await service.auditChapter({ bookSlug: 'book', chapterSlug: '02-two', onEvent: (e) => events.push(e) })).toEqual(AUDIT_RESULT);
+
+    const texts = events.filter((e) => e.type === 'textDelta').map((e) => (e as { text: string }).text);
+    expect(texts).toEqual([WRITING_UP_LINE]);
+    expect(events.some((e) => e.type === 'thinkingDelta')).toBe(true);
   });
 
   it('says plainly when nothing is flagged, so the model does not go looking', async () => {
