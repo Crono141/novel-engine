@@ -749,6 +749,32 @@ describe('end-of-reply edit check (verifyEdits)', () => {
     expect(shownText()).toContain('Here is the plan.');
   });
 
+  it('cuts off a request that falls into a loop, runs none of it, and ends the reply saying so', async () => {
+    const looping = JSON.stringify({ file_path: CHAPTER, old_string: 'Okay, Hana.', new_string: 'Okay, Hana. La' }).slice(0, -2)
+      + ' la la la...'.repeat(400);
+    const chunks = Array.from({ length: 20 }, (_, i) => toolCallDelta(0, i === 0 ? 'Edit' : undefined, looping.slice(i * 250, (i + 1) * 250)));
+    stubFetch([() => rawStreamResponse([sseBody([...chunks, finishChunk()])]), text('never asked')]);
+    await send({ verifyEdits: true });
+    expect(fetchCalls.filter((c) => c.url.endsWith('/v1/chat/completions'))).toHaveLength(1);
+    expect(shownText()).toContain('The model got stuck repeating itself, so the app stopped this reply.');
+    expect(events.some((e) => e.type === 'toolUse')).toBe(false);
+    expect(await readFile(path.join(booksDir, 'my-book', CHAPTER), 'utf-8')).toBe('"Not yet," I said.\n');
+    expect(events.at(-1)?.type).toBe('done');
+  });
+
+  it('after work, asks it to go on from where it is, not to start over', async () => {
+    stubFetch([
+      () => rawStreamResponse([sseBody([toolCallDelta(0, 'Read', JSON.stringify({ file_path: CHAPTER })), finishChunk()])]),
+      text(''),
+      text('I tightened the ending.'),
+    ]);
+    await send({ verifyEdits: true });
+    const nudge = String((chatBody(2).messages as Json[]).at(-1)?.content);
+    expect(nudge).toContain('Go on from where you are');
+    expect(nudge).toContain("don't redo it or start over");
+    expect(nudge).not.toContain('put the steps on the task list and start');
+  });
+
   it('says so when the agent writes its own change list', async () => {
     stubFetch([text('All done!\n\n**Changes made in this reply** (recorded by Novel Engine)\n- ch1: polished')]);
     await send({ verifyEdits: true });

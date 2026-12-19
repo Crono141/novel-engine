@@ -5,7 +5,7 @@ import { OLLAMA_TOOLS, TASK_TOOLS, WRITE_TOOLS, type OllamaToolDefinition } from
 import { BashEmulator } from './BashEmulator';
 import { WebSearcher } from './WebSearcher';
 import { BOOK_ARCHIVE_DIR, looseNameKey } from '@domain/bookPaths';
-import { ALREADY_MADE_PREFIX, alreadyMade, closestPassage, findEditTarget, trimReplacementLikeOld } from './editMatch';
+import { ALREADY_MADE_PREFIX, alreadyMade, closestPassage, findEditTarget, copyDifferences, doubledParagraphs, trimReplacementLikeOld } from './editMatch';
 import { latexSymbolsToUnicode } from '@domain/latexSymbols';
 import { REWRITE_REFUSED_REASON, evidenceLine, excerpt, failureReason, makesGood, unresolvedFailures, type RecordedChange } from '@domain/changeRecord';
 import { AGENT_TASK_STATUSES, taskListLines, type ChatTaskHost, type ChatTaskStatus } from '@domain/chatTasks';
@@ -335,15 +335,17 @@ export class ToolExecutor {
         };
       }
       const near = closestPassage(existing, oldString);
+      const differs = copyDifferences(existing, oldString);
       return failed(near
-        ? `Edit failed: old_string not found in ${filePath}. The closest passage in the file is:\n\n${near}\n\n` +
+        ? `Edit failed: old_string not found in ${filePath}.${differs ? ` ${differs}` : ''} The closest passage in the file is:\n\n${near}\n\n` +
           'Copy old_string exactly from the file text above (or Read the file again), then retry the Edit.'
+          + (oldString.length > 1500 ? ' A long passage is hard to copy exactly: change a smaller part of it at a time.' : '')
         : `Edit failed: old_string not found in ${filePath}. Read the file again and copy old_string exactly from it.`);
     }
     if (match.kind === 'multiple') {
       return failed(`Edit failed: old_string appears multiple times in ${filePath}. Provide more context to make it unique.`);
     }
-    const replacement = match.kind === 'loose' ? trimReplacementLikeOld(oldString, newString) : newString;
+    const replacement = match.kind === 'loose' || match.kind === 'near' ? trimReplacementLikeOld(oldString, newString) : newString;
     const updated = existing.slice(0, match.start) + replacement + existing.slice(match.end);
     await this.rememberOriginal(target);
     await fs.writeFile(absPath, updated, 'utf-8');
@@ -353,12 +355,21 @@ export class ToolExecutor {
       ? latexSymbolsToUnicode(oldString) !== oldString
         ? 'Note: old_string had LaTeX symbols (such as $\\rightarrow$) where the file has plain characters (such as →); the passage was matched with them as plain characters. Copy symbols from the file as they are.'
         : 'Note: old_string did not match the file exactly (quotes, dashes or spacing differed); the closest exact passage was replaced.'
+      : match.kind === 'near'
+        ? `Note: old_string was not an exact copy of the file (${match.differences} word${match.differences === 1 ? '' : 's'} differed); `
+          + 'the passage in the file from its first words to its last was replaced. Next time, copy the passage exactly, or change a smaller part at a time.'
+        : undefined;
+    const doubled = doubledParagraphs(existing, updated, replacement);
+    const doubledNote = doubled.length > 0
+      ? `Note: the file now has ${doubled.map((p) => `"${excerpt(p, 80)}"`).join(' and ')} twice, close together. `
+        + 'Your new text may run on past the end (or start before the start) of the text it replaced, repeating what was already next to it. '
+        + 'If the repeat isn\'t meant, remove one copy with another Edit.'
       : undefined;
     return {
       toolName: 'Edit',
       filePath,
       isWrite: true,
-      content: [target.note, `Successfully edited ${filePath}`, looseNote, latexNote?.note].filter(Boolean).join('\n'),
+      content: [target.note, `Successfully edited ${filePath}`, looseNote, doubledNote, latexNote?.note].filter(Boolean).join('\n'),
       isError: false,
     };
   }

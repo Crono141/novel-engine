@@ -49,6 +49,17 @@ const MAX_LANDED_SHOWN = 3;
 /** Done entries shown in full in the agent's instructions; older ones are summed up. */
 const MAX_DONE_SHOWN = 12;
 
+/**
+ * A done entry's note as the agent sees it: its own words, without the app's
+ * "didn't land: …" list (that is for the author — the agent saw those results
+ * when they happened, and a long list of failures on a finished entry only
+ * pulls it back to work that is done).
+ */
+function agentsNote(note: string | null): string | null {
+  const own = (note ?? '').replace(/(?:^|\s—\s)didn't land: [\s\S]*$/, '').trim();
+  return own || null;
+}
+
 const MARK: Record<ChatTaskStatus, string> = { open: '[ ]', 'in-progress': '[>]', done: '[x]', dropped: '[-]' };
 
 /**
@@ -68,13 +79,15 @@ export function formatTaskListForAgent(tasks: ChatTask[], canUseTools: boolean):
       if (folded.has(i)) return;
       let line = `${i + 1}. ${MARK[task.status]} ${task.text}`;
       if (task.status === 'done') {
-        line += task.evidence.length > 0 ? ` — done; landed: ${landedSummary(task.evidence)}` : ' — marked done, but no change was recorded';
+        // What landed is in the replies themselves; here a done is just done.
+        line += task.evidence.length > 0 ? ' — done' : ' — marked done, but no change was recorded';
       } else if (task.status === 'dropped') {
         line += ` — dropped${task.createdBy === 'author' || task.note ? ' by the author' : ''}${task.note ? ` (${task.note})` : ''}; do not do it`;
       } else if (task.status === 'in-progress') {
         line += task.evidence.length > 0 ? ` — in progress; landed so far: ${landedSummary(task.evidence)}` : ' — in progress';
       }
-      if (task.note && task.status === 'done') line += ` (note: ${task.note})`;
+      const note = task.status === 'done' ? agentsNote(task.note) : null;
+      if (note) line += ` (note: ${note})`;
       lines.push(line);
     });
   }

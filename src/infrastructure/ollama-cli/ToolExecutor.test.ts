@@ -152,6 +152,43 @@ describe('ToolExecutor dispatch + sandbox', () => {
     expect(await fs.readFile(path.join(tempDir, 'draft.md'), 'utf-8')).toBe('She said "goodbye" and left.\nHe stayed.\n');
   });
 
+  it('Edit replaces a long passage copied with a word missing, and says so', async () => {
+    const passage = Array.from({ length: 6 }, (_, i) => `Line ${i + 1} of the lab scene, where the light falls on the bench and the jars wait in their rows (row ${i + 1}).`).join('\n\n');
+    await fs.writeFile(path.join(tempDir, 'draft.md'), `Opening.\n\n${passage}\n\nClosing.\n`, 'utf-8');
+    const ok = await call('Edit', {
+      file_path: 'draft.md',
+      old_string: passage.replace('Line 4 of the lab scene', 'Line 4 of lab scene'),
+      new_string: 'The lab scene, rewritten.',
+    });
+    expect(ok).toMatchObject({ isError: false, isWrite: true, content: expect.stringContaining('1 word differed') });
+    expect(await fs.readFile(path.join(tempDir, 'draft.md'), 'utf-8')).toBe('Opening.\n\nThe lab scene, rewritten.\n\nClosing.\n');
+  });
+
+  it('a failed long Edit says where the copy differs from the file', async () => {
+    const passage = Array.from({ length: 6 }, (_, i) => `Line ${i + 1} of the lab scene, where the light falls on the bench and the jars wait in their rows (row ${i + 1}).`).join('\n\n');
+    await fs.writeFile(path.join(tempDir, 'draft.md'), `Opening.\n\n${passage}\n\nClosing.\n`, 'utf-8');
+    const failed = await call('Edit', {
+      file_path: 'draft.md',
+      old_string: passage.replace(/the jars wait in their rows/g, 'the bottles stand in lines'),
+      new_string: 'x',
+    });
+    expect(failed).toMatchObject({ isError: true, isWrite: false });
+    expect(failed.content).toContain('the file has "jars wait" where yours has "bottles stand"');
+  });
+
+  it('Edit says when its new text runs on and doubles the paragraph next to it', async () => {
+    const closing = '"Okay, Hana. We\'ll go out and compare notes."';
+    await fs.writeFile(path.join(tempDir, 'draft.md'), `"Let me show you," she said.\n\nI wasn't sure what to think.\n\n${closing}\n`, 'utf-8');
+    const ok = await call('Edit', {
+      file_path: 'draft.md',
+      old_string: '"Let me show you," she said.',
+      new_string: `"Let me show you how," she said.\n\n${closing}`,
+    });
+    expect(ok).toMatchObject({ isError: false, isWrite: true });
+    expect(ok.content).toContain(`Note: the file now has "${closing}" twice, close together.`);
+    expect(ok.content).toContain('remove one copy with another Edit');
+  });
+
   it('a failed Edit is not a write and shows the closest passage', async () => {
     await fs.writeFile(
       path.join(tempDir, 'draft.md'),
