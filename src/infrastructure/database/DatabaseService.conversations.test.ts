@@ -104,6 +104,28 @@ describe('conversations', () => {
 });
 
 describe('messages', () => {
+  it('keeps a reply\'s transcript apart from the messages, and deletes it with its chat', () => {
+    const conv = makeConversation(db);
+    const transcript = [{ role: 'assistant' as const, content: 'Done.' }];
+    const reply = makeMessage(db, conv.id, { role: 'assistant', content: 'Done.', transcript });
+    makeMessage(db, conv.id, { role: 'assistant', content: 'No transcript.' });
+
+    expect(db.getMessages(conv.id).map((m) => m.transcript)).toEqual([undefined, undefined]);
+    expect([...db.getTranscripts(conv.id)]).toEqual([[reply.id, transcript]]);
+
+    db.deleteConversation(conv.id);
+    expect(db.getTranscripts(conv.id).size).toBe(0);
+    const left = db['db'].prepare('SELECT COUNT(*) AS n FROM message_transcripts').get() as { n: number };
+    expect(left.n).toBe(0);
+  });
+
+  it('lists messages saved in the same second in the order they were saved', () => {
+    const conv = makeConversation(db);
+    const contents = ['one', 'two', 'three', 'four', 'five'];
+    for (const content of contents) makeMessage(db, conv.id, { role: 'assistant', content });
+    expect(db.getMessages(conv.id).map((m) => m.content)).toEqual(contents);
+  });
+
   it('keeps the passage a message was sent with', () => {
     const conv = makeConversation(db);
     const attachment = {

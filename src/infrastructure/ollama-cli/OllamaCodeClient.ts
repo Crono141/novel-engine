@@ -20,6 +20,7 @@ import { Agent as UndiciAgent } from 'undici';
 import { separateTextAcrossTools } from './textAcrossTools';
 import { formatChangeRecord, ownChangeListNote, writesOwnChangeList, type PastToolCall } from '@domain/changeRecord';
 import type { ChatTaskHost } from '@domain/chatTasks';
+import { transcriptFromServer, transcriptToServer, type ServerMessage, type TranscriptEntry } from '@domain/transcript';
 
 /**
  * Custom undici dispatcher with no body timeout.
@@ -277,7 +278,7 @@ export class OllamaCodeClient implements IModelProvider {
   async sendMessage(params: {
     model: string;
     systemPrompt: string;
-    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[] }[];
+    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[]; transcript?: TranscriptEntry[] }[];
     maxTokens: number;
     thinkingBudget?: number;
     maxTurns?: number;
@@ -371,6 +372,8 @@ export class OllamaCodeClient implements IModelProvider {
 
     // Build message array for the Ollama /api/chat endpoint
     const apiMessages = this.buildChatMessages(systemPrompt, messages);
+    // Where this reply starts: what's added after it is the reply's transcript.
+    const replyStart = apiMessages.length;
 
     // Look up model context window (and capabilities) before building the request
     const rawContextWindow = await this.getModelContextWindow(model);
@@ -399,6 +402,15 @@ export class OllamaCodeClient implements IModelProvider {
       const record = formatChangeRecord(toolExecutor.record());
       if (writesOwnChangeList(totalText)) wrappedOnEvent({ type: 'textDelta', text: `\n\n${ownChangeListNote(record !== null)}` });
       if (record) wrappedOnEvent({ type: 'textDelta', text: `\n\n---\n\n${record}` });
+    };
+    // The reply as it happened (its messages, tool calls and results), saved
+    // with it so later turns see the work as it was (see @domain/transcript).
+    let transcriptEmitted = false;
+    const emitTranscript = (): void => {
+      if (transcriptEmitted || !conversationId) return;
+      transcriptEmitted = true;
+      const entries = transcriptFromOllama(apiMessages.slice(replyStart));
+      if (entries.length > 0) params.onEvent({ type: 'transcript', entries });
     };
     const repeatGuard = new RepeatGuard();
     let stopForRepeats = false;
@@ -548,6 +560,8 @@ export class OllamaCodeClient implements IModelProvider {
               apiMessages.push({ role: 'user', content: check });
               continue;
             }
+            // The reply's last words close its transcript.
+            apiMessages.push({ role: 'assistant', content: turnResult.contentText });
             exitReason = 'natural';
             console.log(`[OllamaCodeClient] No tool calls — agent loop complete after ${turn + 1} turn(s)`);
             break;
@@ -697,6 +711,7 @@ export class OllamaCodeClient implements IModelProvider {
       );
 
       emitChangeRecord();
+      emitTranscript();
       if (!doneEmitted) {
         const thinkingTokens = Math.ceil(totalThinkingText.length / CHARS_PER_TOKEN);
         wrappedOnEvent({
@@ -715,6 +730,7 @@ export class OllamaCodeClient implements IModelProvider {
 
       if (err instanceof Error && err.name === 'AbortError') {
         emitChangeRecord();
+        emitTranscript();
         // User-initiated abort — close gracefully
         wrappedOnEvent({ type: 'blockEnd', blockType: 'text' });
         if (!doneEmitted) {
@@ -728,6 +744,7 @@ export class OllamaCodeClient implements IModelProvider {
         }
       } else {
         emitChangeRecord();
+        emitTranscript();
         const message = err instanceof Error ? err.message : String(err);
         // Check for timeout errors (undici HeadersTimeoutError / BodyTimeoutError)
         const causeCode = (err as { cause?: { code?: string } })?.cause?.code;
@@ -1182,7 +1199,7 @@ export class OllamaCodeClient implements IModelProvider {
    */
   private buildChatMessages(
     systemPrompt: string,
-    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[] }[],
+    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[]; transcript?: TranscriptEntry[] }[],
   ): OllamaMessage[] {
     const apiMessages: OllamaMessage[] = [];
 
@@ -1191,6 +1208,11 @@ export class OllamaCodeClient implements IModelProvider {
     }
 
     for (const msg of messages) {
+      // An earlier reply as it happened: its messages, tool calls and results.
+      if (msg.role === 'assistant' && msg.transcript?.length) {
+        apiMessages.push(...transcriptToOllama(msg.transcript));
+        continue;
+      }
       // An earlier reply's edits, as the tool calls they were (rebuilt from its
       // change record), so the model sees that work is done through tools.
       if (msg.role === 'assistant' && msg.toolCalls?.length) {
@@ -1219,6 +1241,42 @@ type OllamaMessage = {
   content: string;
   tool_calls?: OllamaToolCall[];
 };
+
+/**
+ * A reply's transcript from Ollama's messages. Ollama's tool calls carry no
+ * ids (results follow their calls in order), so ids are given here.
+ */
+export function transcriptFromOllama(messages: OllamaMessage[]): TranscriptEntry[] {
+  let n = 0;
+  const waiting: string[] = [];
+  const server: ServerMessage[] = messages.map((m) => {
+    if (m.role === 'assistant' && m.tool_calls?.length) {
+      const calls = m.tool_calls.map((c) => {
+        const id = `call_${++n}`;
+        waiting.push(id);
+        return { id, type: 'function' as const, function: { name: c.function.name, arguments: JSON.stringify(c.function.arguments ?? {}) } };
+      });
+      return { role: 'assistant', content: m.content, tool_calls: calls };
+    }
+    if (m.role === 'tool') return { role: 'tool', content: m.content, tool_call_id: waiting.shift() ?? `call_${++n}` };
+    return { role: m.role, content: m.content };
+  });
+  return transcriptFromServer(server);
+}
+
+/** A transcript as Ollama messages (tool results follow their calls in order). */
+export function transcriptToOllama(entries: TranscriptEntry[]): OllamaMessage[] {
+  return transcriptToServer(entries).map((m) => {
+    if (m.tool_calls?.length) {
+      return {
+        role: 'assistant',
+        content: m.content ?? '',
+        tool_calls: m.tool_calls.map((c) => ({ function: { name: c.function.name, arguments: JSON.parse(c.function.arguments) as Record<string, unknown> } })),
+      };
+    }
+    return { role: m.role, content: m.content ?? '' };
+  });
+}
 
 /** Result of streaming a single agent-loop turn. */
 type TurnResult = {

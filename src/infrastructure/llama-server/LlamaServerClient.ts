@@ -18,6 +18,7 @@ import { Agent as UndiciAgent } from 'undici';
 import { separateTextAcrossTools } from '../ollama-cli/textAcrossTools';
 import { formatChangeRecord, ownChangeListNote, writesOwnChangeList, type PastToolCall } from '@domain/changeRecord';
 import type { ChatTaskHost } from '@domain/chatTasks';
+import { transcriptFromServer, transcriptToServer, type TranscriptEntry } from '@domain/transcript';
 
 /**
  * Custom undici dispatcher with no body timeout.
@@ -296,7 +297,7 @@ export class LlamaServerClient implements IModelProvider {
   async sendMessage(params: {
     model: string;
     systemPrompt: string;
-    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[] }[];
+    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[]; transcript?: TranscriptEntry[] }[];
     maxTokens: number;
     thinkingBudget?: number;
     maxTurns?: number;
@@ -385,6 +386,8 @@ export class LlamaServerClient implements IModelProvider {
 
     // Build OpenAI-format messages
     const apiMessages: OpenAIMessage[] = this.buildChatMessages(systemPrompt, messages);
+    // Where this reply starts: what's added after it is the reply's transcript.
+    const replyStart = apiMessages.length;
 
     // Resolve working directory for tool execution
     const bookDir = bookSlug
@@ -404,6 +407,15 @@ export class LlamaServerClient implements IModelProvider {
       const record = formatChangeRecord(toolExecutor.record());
       if (writesOwnChangeList(totalText)) wrappedOnEvent({ type: 'textDelta', text: `\n\n${ownChangeListNote(record !== null)}` });
       if (record) wrappedOnEvent({ type: 'textDelta', text: `\n\n---\n\n${record}` });
+    };
+    // The reply as it happened (its messages, tool calls and results), saved
+    // with it so later turns see the work as it was (see @domain/transcript).
+    let transcriptEmitted = false;
+    const emitTranscript = (): void => {
+      if (transcriptEmitted || !conversationId) return;
+      transcriptEmitted = true;
+      const entries = transcriptFromServer(apiMessages.slice(replyStart));
+      if (entries.length > 0) params.onEvent({ type: 'transcript', entries });
     };
     const repeatGuard = new RepeatGuard();
     let stopForRepeats = false;
@@ -541,6 +553,8 @@ export class LlamaServerClient implements IModelProvider {
             apiMessages.push({ role: 'user', content: check });
             continue;
           }
+          // The reply's last words close its transcript.
+          if (turnResult.contentText.trim()) apiMessages.push({ role: 'assistant', content: turnResult.contentText });
           exitReason = 'natural';
           console.log(
             `[LlamaServerClient] No tool calls \u2014 agent loop complete after ${turn + 1} turn(s)`,
@@ -666,6 +680,7 @@ export class LlamaServerClient implements IModelProvider {
       );
 
       emitChangeRecord();
+      emitTranscript();
       if (!doneEmitted) {
         const thinkingTokens = Math.ceil(totalThinkingText.length / CHARS_PER_TOKEN);
         wrappedOnEvent({
@@ -683,6 +698,7 @@ export class LlamaServerClient implements IModelProvider {
 
       if (err instanceof Error && err.name === 'AbortError') {
         emitChangeRecord();
+        emitTranscript();
         wrappedOnEvent({ type: 'blockEnd', blockType: 'text' });
         if (!doneEmitted) {
           wrappedOnEvent({
@@ -695,6 +711,7 @@ export class LlamaServerClient implements IModelProvider {
         }
       } else {
         emitChangeRecord();
+        emitTranscript();
         const message = err instanceof Error ? err.message : String(err);
         const causeCode = (err as { cause?: { code?: string } })?.cause?.code;
         const isTimeout = causeCode === 'UND_ERR_HEADERS_TIMEOUT'
@@ -1162,7 +1179,7 @@ export class LlamaServerClient implements IModelProvider {
    */
   private buildChatMessages(
     systemPrompt: string,
-    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[] }[],
+    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[]; transcript?: TranscriptEntry[] }[],
   ): OpenAIMessage[] {
     const apiMessages: OpenAIMessage[] = [];
 
@@ -1171,6 +1188,11 @@ export class LlamaServerClient implements IModelProvider {
     }
 
     for (const msg of messages) {
+      // An earlier reply as it happened: its messages, tool calls and results.
+      if (msg.role === 'assistant' && msg.transcript?.length) {
+        apiMessages.push(...transcriptToServer(msg.transcript));
+        continue;
+      }
       // An earlier reply's edits, as the tool calls they were (rebuilt from its
       // change record), so the model sees that work is done through tools.
       if (msg.role === 'assistant' && msg.toolCalls?.length) {

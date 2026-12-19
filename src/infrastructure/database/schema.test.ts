@@ -33,6 +33,7 @@ describe('initializeSchema', () => {
       'conversation_tags',
       'conversations',
       'file_versions',
+      'message_transcripts',
       'messages',
       'schema_version',
       'stream_events',

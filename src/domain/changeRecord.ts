@@ -10,6 +10,8 @@
  * author) the facts.
  */
 
+import type { TranscriptEntry } from './transcript';
+
 export type RecordedChange =
   /** An edit that ran: `before` was replaced with `after`. */
   | { kind: 'edit'; path: string; before: string; after: string }
@@ -135,7 +137,7 @@ export function evidenceLine(change: Exclude<RecordedChange, { kind: 'failed' }>
 export type PastToolCall = { name: string; arguments: Record<string, unknown>; result: string };
 
 /** A message as sent to a provider: an earlier reply can carry the tool calls it made. */
-export type HistoryMessage = { role: 'user' | 'assistant'; content: string; toolCalls?: PastToolCall[] };
+export type HistoryMessage = { role: 'user' | 'assistant'; content: string; toolCalls?: PastToolCall[]; transcript?: TranscriptEntry[] };
 
 /** Whether reply text contains a change list the agent wrote itself (only the app writes the record). */
 export function writesOwnChangeList(text: string): boolean {

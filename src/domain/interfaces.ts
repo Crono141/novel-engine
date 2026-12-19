@@ -95,6 +95,7 @@ import type {
 import type { ChatTask, ChatTaskEdit } from './chatTasks';
 import type { ChatTaskHost } from './chatTasks';
 import type { PastToolCall } from './changeRecord';
+import type { TranscriptEntry } from './transcript';
 
 export interface ISettingsService {
   load(): Promise<AppSettings>;
@@ -147,6 +148,8 @@ export interface IDatabaseService {
   // Messages
   saveMessage(msg: Omit<Message, 'id' | 'timestamp'>): Message;
   getMessages(conversationId: string): Message[];
+  /** The saved transcripts of a conversation's replies (local models), by message id. */
+  getTranscripts(conversationId: string): Map<string, TranscriptEntry[]>;
   /** Store a summary of a conversation's earlier messages (compaction); the newest one is the one used. */
   saveConversationSummary(summary: Omit<ConversationSummary, 'id' | 'createdAt'>): ConversationSummary;
   /** The newest summary of a conversation's earlier messages, if it has been compacted. */
@@ -340,7 +343,7 @@ export interface IClaudeClient {
   sendMessage(params: {
     model: string;
     systemPrompt: string;
-    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[] }[];
+    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[]; transcript?: TranscriptEntry[] }[];
     maxTokens: number;
     thinkingBudget?: number;
     maxTurns?: number;           // CLI --max-turns (default 30)
@@ -390,7 +393,7 @@ export interface IModelProvider {
   sendMessage(params: {
     model: string;
     systemPrompt: string;
-    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[] }[];
+    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[]; transcript?: TranscriptEntry[] }[];
     maxTokens: number;
     thinkingBudget?: number;
     maxTurns?: number;
@@ -483,7 +486,7 @@ export interface IProviderRegistry {
   sendMessage(params: {
     model: string;
     systemPrompt: string;
-    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[] }[];
+    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[]; transcript?: TranscriptEntry[] }[];
     maxTokens: number;
     thinkingBudget?: number;
     maxTurns?: number;

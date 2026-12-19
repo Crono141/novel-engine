@@ -273,3 +273,43 @@ describe('stopped by the writer (#53)', () => {
     expect(db.getMessages(conversationId).at(-1)?.content).toBe('Full reply.');
   });
 });
+
+describe('a local model\'s transcript', () => {
+  const entries = [
+    { role: 'assistant' as const, content: '', toolCalls: [{ id: 'c1', name: 'Edit', arguments: { file_path: 'a.md', old_string: 'x', new_string: 'y' } }] },
+    { role: 'tool' as const, toolCallId: 'c1', name: 'Edit', content: 'Successfully edited a.md' },
+    { role: 'assistant' as const, content: 'Done.' },
+  ];
+
+  it('is saved with the reply and not passed on', () => {
+    const stream = start();
+    stream.onEvent({ type: 'textDelta', text: 'Done.' });
+    stream.onEvent({ type: 'transcript', entries });
+    stream.onEvent(doneEvent());
+
+    expect(forwarded.some((e) => e.type === 'transcript')).toBe(false);
+    const reply = db.getMessages(conversationId).at(-1)!;
+    expect(reply.content).toBe('Done.');
+    expect(db.getTranscripts(conversationId).get(reply.id)).toEqual(entries);
+  });
+
+  it('keeps the app\'s notes and says it was cut off when the reply errors', () => {
+    const stream = start();
+    stream.onEvent({ type: 'textDelta', text: 'Working.\n\n> **Novel Engine:** Verity changed source/story-bible.md, which a markup discussion must not touch. The earlier version has been put back.\n\n' });
+    stream.onEvent({ type: 'transcript', entries });
+    stream.onEvent({ type: 'error', message: 'connection dropped' });
+
+    const reply = db.getMessages(conversationId).at(-1)!;
+    expect(db.getTranscripts(conversationId).get(reply.id)?.at(-1)).toEqual({
+      role: 'assistant',
+      content: `> **Novel Engine:** Verity changed source/story-bible.md, which a markup discussion must not touch. The earlier version has been put back.\n\n${INTERRUPTED_MARKER}`,
+    });
+  });
+
+  it('is not saved for a reply that had none', () => {
+    const stream = start();
+    stream.onEvent({ type: 'textDelta', text: 'Hello' });
+    stream.onEvent(doneEvent());
+    expect(db.getTranscripts(conversationId).size).toBe(0);
+  });
+});

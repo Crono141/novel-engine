@@ -153,6 +153,16 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE chat_tasks ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    version: 11,
+    description: 'Message transcripts: a local model\'s reply as it happened (tool calls and results), sent back in later turns',
+    sql: `
+      CREATE TABLE IF NOT EXISTS message_transcripts (
+        message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+        entries    TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 /**
