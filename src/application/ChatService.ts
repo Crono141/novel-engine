@@ -359,9 +359,14 @@ export class ChatService implements IChatService {
       // Step 6: Get conversation messages from DB. A message sent with a
       // selected passage reaches the agent with that passage before it (in
       // later turns too, so "this section" keeps its meaning).
-      const messages = (hotTakeTalk ?? this.db.getMessages(conversationId)).map((m) =>
-        m.role === 'user' && m.attachment ? { ...m, content: `${attachmentForAgent(m.attachment)}\n\n${m.content}` } : m,
-      );
+      // A local model's earlier replies go with their transcripts: the tool
+      // calls they made and what came back, as it happened.
+      const transcripts = this.db.getTranscripts(conversationId);
+      const messages = (hotTakeTalk ?? this.db.getMessages(conversationId)).map((m) => {
+        const transcript = m.role === 'assistant' ? transcripts.get(m.id) : undefined;
+        if (transcript) return { ...m, transcript };
+        return m.role === 'user' && m.attachment ? { ...m, content: `${attachmentForAgent(m.attachment)}\n\n${m.content}` } : m;
+      });
 
       // Step 7: Determine purpose-specific instructions (loaded from agent files)
       const isStoryPlanning = conversation?.purpose === 'story-planning';

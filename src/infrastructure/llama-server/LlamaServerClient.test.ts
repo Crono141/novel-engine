@@ -1,4 +1,4 @@
-import { readFile, mkdir } from 'node:fs/promises';
+import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IDatabaseService } from '@domain/interfaces';
@@ -119,7 +119,7 @@ describe('single-turn streaming', () => {
 
     await send();
 
-    expect(events.map((e) => e.type)).toEqual(['blockStart', 'textDelta', 'textDelta', 'blockEnd', 'done']);
+    expect(events.map((e) => e.type)).toEqual(['blockStart', 'textDelta', 'textDelta', 'blockEnd', 'transcript', 'done']);
     expect(events.at(-1)).toMatchObject({ inputTokens: 150, outputTokens: 42, filesTouched: {} });
 
     const body = chatBody();
@@ -203,6 +203,7 @@ describe('single-turn streaming', () => {
       'blockStart', // text
       'textDelta',
       'blockEnd',
+      'transcript', // the reply as it happened, saved with it
       'done',
     ]);
     const thinking = events.filter((e) => e.type === 'thinkingDelta').map((e) => e.text).join('');
@@ -254,6 +255,29 @@ describe('tool-call loop', () => {
     const toolMsg = messages.find((m) => m.role === 'tool');
     expect(toolMsg?.tool_call_id).toBe(assistant?.tool_calls?.[0].id);
     expect(toolMsg?.content).toContain('Successfully wrote');
+  });
+
+  it('ends with the reply\'s transcript: its tool calls, their results and its last words, the Read left out', async () => {
+    await writeFile(path.join(booksDir, 'my-book', 'notes.md'), `Opening line here. ${'word '.repeat(300)}`, 'utf-8');
+    stubFetch([
+      () => rawStreamResponse([sseBody([contentDelta('Reading.'), toolCallDelta(0, 'Read', JSON.stringify({ file_path: 'notes.md' })), finishChunk()])]),
+      () => rawStreamResponse([sseBody([toolCallDelta(0, 'Edit', JSON.stringify({ file_path: 'notes.md', old_string: 'Opening line here.', new_string: 'A better opening.' })), finishChunk()])]),
+      () => rawStreamResponse([sseBody([contentDelta('Fixed the opening.'), finishChunk()])]),
+    ]);
+
+    await send();
+
+    const types = events.map((e) => e.type);
+    expect(types.indexOf('transcript')).toBe(types.length - 2);
+    const transcript = events.find((e) => e.type === 'transcript');
+    if (transcript?.type !== 'transcript') throw new Error('no transcript');
+    const [read, readResult, edit, editResult, last] = transcript.entries;
+    expect(read).toMatchObject({ role: 'assistant', content: 'Reading.', toolCalls: [{ name: 'Read', arguments: { file_path: 'notes.md' } }] });
+    expect(readResult).toMatchObject({ role: 'tool', name: 'Read', content: expect.stringContaining('is left out here') });
+    expect(edit).toMatchObject({ role: 'assistant', toolCalls: [{ name: 'Edit', arguments: { old_string: 'Opening line here.', new_string: 'A better opening.' } }] });
+    expect(editResult).toMatchObject({ role: 'tool', name: 'Edit', content: expect.stringContaining('Successfully edited') });
+    expect(last).toEqual({ role: 'assistant', content: 'Fixed the opening.' });
+    expect(transcript.entries).toHaveLength(5);
   });
 
   it('a failed tool keeps the loop alive and surfaces status error', async () => {
@@ -352,7 +376,7 @@ describe('failures + lifecycle', () => {
     await send();
 
     expect(events.map((e) => e.type).filter((t) => t !== 'progressStage' && t !== 'thinkingSummary')).toEqual([
-      'blockStart', 'thinkingDelta', 'thinkingDelta', 'blockEnd', 'blockStart', 'textDelta', 'blockEnd', 'done',
+      'blockStart', 'thinkingDelta', 'thinkingDelta', 'blockEnd', 'blockStart', 'textDelta', 'blockEnd', 'transcript', 'done',
     ]);
     expect(events[0]).toEqual({ type: 'blockStart', blockType: 'thinking' });
     expect(events.filter((e) => e.type === 'thinkingDelta').map((e) => (e as { text: string }).text).join('')).toBe('Weighing options.');
@@ -368,7 +392,7 @@ describe('failures + lifecycle', () => {
 
     const types = events.map((e) => e.type).filter((t) => t !== 'progressStage' && t !== 'thinkingSummary');
     expect(types).toEqual([
-      'blockStart', 'thinkingDelta', 'thinkingDelta', 'blockEnd', 'status', 'blockStart', 'textDelta', 'blockEnd', 'done',
+      'blockStart', 'thinkingDelta', 'thinkingDelta', 'blockEnd', 'status', 'blockStart', 'textDelta', 'blockEnd', 'transcript', 'done',
     ]);
     expect(events.find((e) => e.type === 'status')).toMatchObject({ type: 'status', message: expect.stringContaining('dropped the connection') });
     expect(fetchCalls.filter((c) => c.url.endsWith('/v1/chat/completions'))).toHaveLength(2);
@@ -614,7 +638,7 @@ describe('end-of-reply edit check (verifyEdits)', () => {
 
   beforeEach(async () => {
     await mkdir(path.join(booksDir, 'my-book', 'chapters/01-start'), { recursive: true });
-    const { writeFile } = await import('node:fs/promises');
+
     await writeFile(path.join(booksDir, 'my-book', CHAPTER), '"Not yet," I said.\n', 'utf-8');
   });
 
@@ -698,12 +722,24 @@ describe('end-of-reply edit check (verifyEdits)', () => {
     expect(thinking).toContain('Planning it.');
   });
 
-  it('sends the agent back once when the reply would end with a task still in progress', async () => {
+  it('sends the agent back once when the reply would end with a task it started still in progress', async () => {
+    const tasks = [{ id: 't1', conversationId: 'c', position: 1, text: 'Trim the ending', status: 'open' as 'open' | 'in-progress', createdBy: 'agent' as const, note: null, evidence: [], archived: false, createdAt: '', updatedAt: '' }];
+    const host = { list: () => tasks, add: () => [], update: (_n: number, edit: { status?: 'open' | 'in-progress' }) => { if (edit.status) tasks[0].status = edit.status; return null; }, startNewList: () => undefined };
+    stubFetch([
+      () => rawStreamResponse([sseBody([toolCallDelta(0, 'TaskUpdate', JSON.stringify({ task: 1, status: 'in-progress' })), finishChunk()])]),
+      text('The polish is complete.'),
+      text('The list is up to date.'),
+    ]);
+    await send({ verifyEdits: true, taskHost: host as never });
+    expect(String((chatBody(2).messages as Json[]).at(-1)?.content)).toContain('entry 1 ("Trim the ending") is still marked in progress');
+    expect(fetchCalls.filter((c) => c.url.endsWith('/v1/chat/completions'))).toHaveLength(3);
+  });
+
+  it('leaves an entry an earlier reply left in progress alone (the author may have asked for something else)', async () => {
     const tasks = [{ id: 't1', conversationId: 'c', position: 1, text: 'Trim the ending', status: 'in-progress' as const, createdBy: 'agent' as const, note: null, evidence: [], archived: false, createdAt: '', updatedAt: '' }];
-    stubFetch([text('The polish is complete.'), text('The list is up to date.')]);
+    stubFetch([text('Here is what I think of the title.')]);
     await send({ verifyEdits: true, taskHost: { list: () => tasks, add: () => [], update: () => null, startNewList: () => undefined } });
-    expect(String((chatBody(1).messages as Json[]).at(-1)?.content)).toContain('entry 1 ("Trim the ending") is still marked in progress');
-    expect(fetchCalls.filter((c) => c.url.endsWith('/v1/chat/completions'))).toHaveLength(2);
+    expect(fetchCalls.filter((c) => c.url.endsWith('/v1/chat/completions'))).toHaveLength(1);
   });
 
   it('asks once for an answer when a reply comes back empty', async () => {
@@ -742,6 +778,33 @@ describe('end-of-reply edit check (verifyEdits)', () => {
     await send();
     const plain = (chatBody(1).tools as { function: { name: string } }[]).map((t) => t.function.name);
     expect(plain).not.toContain('TaskUpdate');
+  });
+
+  it("sends an earlier reply with a transcript as it happened, instead of rebuilding it from the record", async () => {
+    stubFetch([text('ok')]);
+    await send({
+      messages: [
+        { role: 'user', content: 'Polish chapter 1.' },
+        {
+          role: 'assistant',
+          content: 'Tightened.\n\n---\n\n**Changes made in this reply** (recorded by Novel Engine)\n- `x`: "a" → "b" (1 → 1 words)',
+          transcript: [
+            { role: 'assistant', content: 'Tightening.', toolCalls: [{ id: 'call_7', name: 'Edit', arguments: { file_path: CHAPTER, old_string: 'a', new_string: 'b' } }] },
+            { role: 'tool', toolCallId: 'call_7', name: 'Edit', content: `Successfully edited ${CHAPTER}` },
+            { role: 'assistant', content: 'Tightened.' },
+          ],
+        },
+        { role: 'user', content: 'Now chapter 2.' },
+      ],
+    });
+    const messages = chatBody(0).messages as Json[];
+    expect(messages.slice(1)).toEqual([
+      { role: 'user', content: 'Polish chapter 1.' },
+      { role: 'assistant', content: 'Tightening.', tool_calls: [{ id: 'call_7', type: 'function', function: { name: 'Edit', arguments: JSON.stringify({ file_path: CHAPTER, old_string: 'a', new_string: 'b' }) } }] },
+      { role: 'tool', tool_call_id: 'call_7', content: `Successfully edited ${CHAPTER}` },
+      { role: 'assistant', content: 'Tightened.' },
+      { role: 'user', content: 'Now chapter 2.' },
+    ]);
   });
 
   it('is off unless asked for (pipeline steps, summaries, titles), and so is the record', async () => {

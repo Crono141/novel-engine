@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Message, ProjectManifest } from '@domain/types';
-import { ContextBuilder } from './ContextBuilder';
+import { ContextBuilder, localModelReminder } from './ContextBuilder';
 
 function makeManifest(files: { path: string; wordCount: number }[] = []): ProjectManifest {
   return {
@@ -251,7 +251,7 @@ describe('earlier work and the task list (local models)', () => {
     ]);
     expect(result.systemPrompt).toContain('What you changed is in your tool calls');
     expect(result.systemPrompt).not.toContain('Changes made in this reply');
-    expect(result.conversationMessages[2].content).toContain('describing a change in a reply does not make it');
+    expect(result.conversationMessages[2].content).toContain('a change whose call succeeded is made, so do not redo it');
   });
 
   it('keeps the record in the words for providers without tool history (Claude)', () => {
@@ -278,6 +278,7 @@ describe('earlier work and the task list (local models)', () => {
         makeMessage('assistant', '> **Novel Engine:** No files were changed in this turn. The reply above describes a change, but no Write or Edit call succeeded — ask the agent to make the change with its tools.'),
         makeMessage('user', 'Yes, please proceed.'),
       ],
+      taskList: '## Task list for this chat (kept by Novel Engine)',
     });
     expect(result.conversationMessages.map((m) => m.content.slice(0, 40))).toEqual([
       'Polish chapter 2.',
@@ -285,6 +286,16 @@ describe('earlier work and the task list (local models)', () => {
       'Yes, please proceed.\n\n(Note from the app',
     ]);
     expect(result.conversationMessages[2].content).toContain('put the steps on the task list with TaskAdd, then work through them one at a time');
+  });
+
+  it('keeps the note beside the newest message short, and leaves the task list out of it when there is none (Auto Draft)', () => {
+    const messages = [makeMessage('user', 'Write chapter 3.'), makeMessage('assistant', 'Done.'), makeMessage('user', 'Write chapter 4.')];
+    const note = (taskList?: string): string => builder.build({ agentName: 'Verity', agentSystemPrompt: 'V', manifest: makeManifest(), toolHistory: true, messages, taskList })
+      .conversationMessages.at(-1)!.content.slice('Write chapter 4.\n\n'.length);
+    expect(note()).toBe(localModelReminder(false));
+    expect(note()).not.toContain('TaskAdd');
+    expect(note('## Task list')).toContain('TaskAdd');
+    expect(note('## Task list').length).toBeLessThan(700);
   });
 });
 
@@ -312,5 +323,36 @@ describe('an older markup on the same chapter', () => {
     }
     // The stored messages are untouched.
     expect(messages[0].content).toContain('the first set');
+  });
+});
+
+describe('an earlier reply with its transcript (local models)', () => {
+  const transcript = [
+    { role: 'assistant' as const, content: 'Fixing.', toolCalls: [{ id: 'c1', name: 'Edit', arguments: { file_path: 'chapters/01/draft.md', old_string: 'a', new_string: 'b' } }] },
+    { role: 'tool' as const, toolCallId: 'c1', name: 'Edit', content: 'Successfully edited chapters/01/draft.md' },
+    { role: 'assistant' as const, content: 'Fixed.' },
+  ];
+  const record = 'Fixed.\n\n---\n\n**Changes made in this reply** (recorded by Novel Engine)\n- `chapters/01/draft.md`: "a" → "b" (1 → 1 words)';
+  const messages = (): Message[] => [
+    makeMessage('user', 'Fix chapter 1.'),
+    { ...makeMessage('assistant', record), transcript },
+    makeMessage('user', 'Thanks. Now chapter 2.'),
+  ];
+
+  it('goes to the model with its transcript, not rebuilt from its change record', () => {
+    const sent = new ContextBuilder().build({ agentName: 'Verity', agentSystemPrompt: 'V', manifest: makeManifest(), messages: messages(), toolHistory: true }).conversationMessages;
+    expect(sent[1]).toEqual({ role: 'assistant', content: record, transcript });
+  });
+
+  it('goes as plain text to a provider that takes no tool history', () => {
+    const sent = new ContextBuilder().build({ agentName: 'Verity', agentSystemPrompt: 'V', manifest: makeManifest(), messages: messages() }).conversationMessages;
+    expect(sent[1]).toEqual({ role: 'assistant', content: record });
+  });
+
+  it('is measured by its transcript when fitting the history in', () => {
+    const big = [{ role: 'assistant' as const, content: 'x'.repeat(40_000) }];
+    const long: Message[] = [makeMessage('user', 'Hi'), { ...makeMessage('assistant', 'short'), transcript: big }, makeMessage('user', 'Again')];
+    const kept = new ContextBuilder().compactConversation(long, 2_000);
+    expect(kept.some((m) => m.content === 'short')).toBe(false);
   });
 });

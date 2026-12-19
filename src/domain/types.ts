@@ -1,3 +1,4 @@
+import type { TranscriptEntry } from './transcript';
 import type { MessageAttachment, SelectedPassage } from './selectedPassage';
 import type { PastToolCall } from './changeRecord';
 // === Agent ===
@@ -137,6 +138,12 @@ export type Message = {
   model?: string | null;
   /** The passage the writer had selected when sending this message, if any. */
   attachment?: MessageAttachment | null;
+  /**
+   * A local model's reply as it happened — its tool calls and their results
+   * (see @domain/transcript). Saved with the reply; loaded only to build the
+   * model's context, not with the chat's messages.
+   */
+  transcript?: TranscriptEntry[];
 };
 
 /**
@@ -312,7 +319,9 @@ export type StreamEvent =
   | { type: 'warning'; message: string }
   | { type: 'error'; message: string; isMaxTurns?: boolean; /** Cost the provider reported for the failed run, if any (the Claude CLI reports one even when a run stops at its turn limit). */ costUsd?: number }
   | { type: 'multiCallProgress'; step: number; totalSteps: number; label: string }
-  | { type: 'maxTurnsResume'; attempt: number; newMaxTurns: number };
+  | { type: 'maxTurnsResume'; attempt: number; newMaxTurns: number }
+  /** A local model's reply as it happened, sent just before it ends (saved with the reply; not shown). */
+  | { type: 'transcript'; entries: TranscriptEntry[] };
 
 /**
  * Snapshot of an in-progress CLI stream, exposed via IPC so the renderer
@@ -770,7 +779,7 @@ export type SendMessageParams = {
 
 export type AssembledContext = {
   systemPrompt: string;                                    // agent prompt + manifest + guidance
-  conversationMessages: { role: MessageRole; content: string; toolCalls?: PastToolCall[] }[];
+  conversationMessages: { role: MessageRole; content: string; toolCalls?: PastToolCall[]; transcript?: TranscriptEntry[] }[];
   diagnostics: ContextDiagnostics;
 };
 

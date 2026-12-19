@@ -69,6 +69,8 @@ export class ToolExecutor {
   private working: string | null = null;
   /** Entries this reply added (it should work them before it ends). */
   private readonly added = new Set<string>();
+  /** Entries this reply marked in progress (the ones it is working on). */
+  private readonly startedHere = new Set<string>();
   /** Entries whose "done" was held back once in this reply (a second "done" is taken). */
   private readonly heldDone = new Set<string>();
   /** The reply has changed an entry's state (it is working an existing list, not starting a new one). */
@@ -411,8 +413,12 @@ export class ToolExecutor {
    */
   openEntries(): { number: number; text: string; started: boolean }[] {
     if (!this.taskHost) return [];
+    // Only what this reply took on: an entry left in progress in an earlier
+    // reply isn't this reply's to finish (the author may have asked for
+    // something else) — chasing it sent the agent back to old work.
+    const workedHere = new Set([...this.added, ...this.startedHere, ...this.madeFor.filter((id): id is string => id !== null)]);
     return this.taskHost.list().flatMap((t, i): { number: number; text: string; started: boolean }[] => {
-      if (t.status === 'in-progress') return [{ number: i + 1, text: t.text, started: true }];
+      if (t.status === 'in-progress' && workedHere.has(t.id)) return [{ number: i + 1, text: t.text, started: true }];
       if (t.status === 'open' && this.added.has(t.id)) return [{ number: i + 1, text: t.text, started: false }];
       return [];
     });
@@ -533,7 +539,10 @@ export class ToolExecutor {
     }
     const listNow = (): string => this.listNow(host);
     if (status !== 'done') {
-      if (status === 'in-progress') this.working = current.id;
+      if (status === 'in-progress') {
+        this.working = current.id;
+        this.startedHere.add(current.id);
+      }
       host.update(number, { status: status as ChatTaskStatus, ...(note ? { note } : {}) });
       return { toolName: 'TaskUpdate', isWrite: false, content: `Entry ${number} is now ${status}.${listNow()}`, isError: false };
     }

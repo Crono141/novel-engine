@@ -176,6 +176,49 @@ describe('AutoTurnResumer', () => {
     }
   });
 
+  it('resumes a local model with what it already did, and passes on one transcript for the whole reply', async () => {
+    const events: StreamEvent[] = [];
+    const firstAttempt = [
+      { role: 'assistant' as const, content: '', toolCalls: [{ id: 'c1', name: 'Edit', arguments: { file_path: 'a.md', old_string: 'x', new_string: 'y' } }] },
+      { role: 'tool' as const, toolCallId: 'c1', name: 'Edit', content: 'Successfully edited a.md' },
+    ];
+    const secondAttempt = [{ role: 'assistant' as const, content: 'All done.' }];
+    const sent: { messages: unknown[] }[] = [];
+    const inner = makeMockRegistry({});
+    (inner.sendMessage as ReturnType<typeof vi.fn>).mockImplementation(async (params: { messages: unknown[]; onEvent: (e: StreamEvent) => void }) => {
+      sent.push({ messages: params.messages });
+      if (sent.length === 1) {
+        params.onEvent({ type: 'textDelta', text: 'partial' });
+        params.onEvent({ type: 'transcript', entries: firstAttempt });
+        params.onEvent({ type: 'done', inputTokens: 1, outputTokens: 1, thinkingTokens: 0, filesTouched: { 'a.md': 1 }, isMaxTurns: true });
+        return;
+      }
+      params.onEvent({ type: 'textDelta', text: 'All done.' });
+      params.onEvent({ type: 'transcript', entries: secondAttempt });
+      params.onEvent({ type: 'done', inputTokens: 1, outputTokens: 1, thinkingTokens: 0, filesTouched: {} });
+    });
+
+    await new AutoTurnResumer(inner).sendMessage({
+      model: 'm', systemPrompt: 's', messages: [{ role: 'user', content: 'do work' }], maxTokens: 10, maxTurns: 30, conversationId: 'conv-1',
+      onEvent: (e) => events.push(e),
+    });
+
+    // The second attempt sees the first as it happened, then the request to go on.
+    expect(sent[1].messages).toEqual([
+      { role: 'user', content: 'do work' },
+      { role: 'assistant', content: 'partial', transcript: firstAttempt },
+      { role: 'user', content: 'Continue where you left off. You had more work to do.' },
+    ]);
+    // One transcript is passed on, just before done: both attempts, with the request between.
+    const types = events.map((e) => e.type);
+    expect(types.filter((t) => t === 'transcript')).toHaveLength(1);
+    expect(types.indexOf('transcript')).toBe(types.indexOf('done') - 1);
+    expect(events.find((e) => e.type === 'transcript')).toEqual({
+      type: 'transcript',
+      entries: [...firstAttempt, { role: 'user', content: 'Continue where you left off. You had more work to do.' }, ...secondAttempt],
+    });
+  });
+
   it('forwards genuine errors (non-maxTurns) without resuming', async () => {
     const events: StreamEvent[] = [];
     const inner = makeMockRegistry({

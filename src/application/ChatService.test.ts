@@ -410,6 +410,28 @@ describe('task lists on the author\'s turns', () => {
   });
 });
 
+describe('a local model\'s earlier replies', () => {
+  it('reach the next turn as they happened: the tool calls and results saved with the reply', async () => {
+    h = makeHarness({ providerId: LLAMA_SERVER_PROVIDER_ID });
+    const chat = await newConversation('pipeline', 'Verity', 'first-draft');
+    const transcript = [
+      { role: 'assistant' as const, content: '', toolCalls: [{ id: 'c1', name: 'Edit', arguments: { file_path: 'chapters/01-one/draft.md', old_string: 'a', new_string: 'b' } }] },
+      { role: 'tool' as const, toolCallId: 'c1', name: 'Edit', content: 'Successfully edited chapters/01-one/draft.md' },
+      { role: 'assistant' as const, content: 'Tightened.' },
+    ];
+    h.provider.setImpl(async (params) => {
+      params.onEvent({ type: 'textDelta', text: 'Tightened.' });
+      params.onEvent({ type: 'transcript', entries: transcript });
+      params.onEvent({ type: 'done', inputTokens: 0, outputTokens: 0, thinkingTokens: 0, filesTouched: {} });
+    });
+    await send(chat, { agentName: 'Verity', message: 'Tighten chapter 1.' });
+    await send(chat, { agentName: 'Verity', message: 'Now chapter 2.' });
+
+    const reply = h.provider.calls[1].messages.find((m) => m.role === 'assistant');
+    expect(reply).toMatchObject({ content: 'Tightened.', transcript });
+  });
+});
+
 describe('markup sent from the Manuscript', () => {
   const files = { 'chapters/01-one/draft.md': 'Chapter one text.', 'source/story-bible.md': 'BIBLE' };
   const handoff = (mode: 'discuss' | 'revise'): string => markupHandoff({

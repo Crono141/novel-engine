@@ -27,6 +27,7 @@ import type {
 } from '@domain/types';
 import { initializeSchema } from './schema';
 import type { ChatTask, ChatTaskEdit } from '@domain/chatTasks';
+import { parseTranscript, type TranscriptEntry } from '@domain/transcript';
 
 /** Prefix for version rows set aside because another file moved onto their path. */
 const SUPERSEDED_PREFIX = '~superseded-';
@@ -113,7 +114,7 @@ export class DatabaseService implements IDatabaseService {
 
     this.stmtGetMessages = this.db.prepare(`
       SELECT id, conversation_id, role, content, thinking, model, attachment, timestamp
-      FROM messages WHERE conversation_id = ? ORDER BY timestamp ASC
+      FROM messages WHERE conversation_id = ? ORDER BY timestamp ASC, rowid ASC
     `);
 
     this.stmtUpdateConversationTimestamp = this.db.prepare(`
@@ -543,6 +544,11 @@ export class DatabaseService implements IDatabaseService {
       msg.attachment ? JSON.stringify(msg.attachment) : null,
     );
 
+    // A local model's reply as it happened, for later turns.
+    if (msg.transcript?.length) {
+      this.db.prepare('INSERT INTO message_transcripts (message_id, entries) VALUES (?, ?)').run(id, JSON.stringify(msg.transcript));
+    }
+
     // Update parent conversation's updated_at
     this.stmtUpdateConversationTimestamp.run(msg.conversationId);
 
@@ -568,6 +574,18 @@ export class DatabaseService implements IDatabaseService {
   getMessages(conversationId: string): Message[] {
     const rows = this.stmtGetMessages.all(conversationId) as MessageRow[];
     return rows.map(mapMessageRow);
+  }
+
+  getTranscripts(conversationId: string): Map<string, TranscriptEntry[]> {
+    const rows = this.db.prepare(
+      'SELECT t.message_id, t.entries FROM message_transcripts t JOIN messages m ON m.id = t.message_id WHERE m.conversation_id = ?',
+    ).all(conversationId) as { message_id: string; entries: string }[];
+    const out = new Map<string, TranscriptEntry[]>();
+    for (const row of rows) {
+      const entries = parseTranscript(row.entries);
+      if (entries) out.set(row.message_id, entries);
+    }
+    return out;
   }
 
   // === Conversation summaries (compaction) ===

@@ -95,6 +95,7 @@ describe('single-turn text responses', () => {
       'textDelta',
       'textDelta',
       'blockEnd',
+      'transcript', // the reply as it happened, saved with it
       'done',
     ]);
 
@@ -563,5 +564,25 @@ describe('context sizing (local Ollama)', () => {
     await send(client);
     const body = chatBody(calls.find((c) => c.url.endsWith('/api/chat'))!);
     expect((body.options as { num_ctx: number }).num_ctx).toBe(8_192);
+  });
+});
+
+describe('transcripts with Ollama', () => {
+  it('pairs results with their calls in order, and goes back as Ollama messages', async () => {
+    const { transcriptFromOllama, transcriptToOllama } = await import('./OllamaCodeClient');
+    const ollama = [
+      { role: 'assistant', content: 'Two edits.', tool_calls: [
+        { function: { name: 'Edit', arguments: { file_path: 'a.md', old_string: 'x', new_string: 'y' } } },
+        { function: { name: 'Edit', arguments: { file_path: 'a.md', old_string: 'p', new_string: 'q' } } },
+      ] },
+      { role: 'tool', content: 'Successfully edited a.md' },
+      { role: 'tool', content: 'Edit failed: old_string not found in a.md.' },
+      { role: 'assistant', content: 'One landed.' },
+    ];
+    const entries = transcriptFromOllama(ollama);
+    expect(entries.map((e) => e.role)).toEqual(['assistant', 'tool', 'tool', 'assistant']);
+    expect(entries[1]).toMatchObject({ name: 'Edit', content: 'Successfully edited a.md' });
+    expect(entries[2]).toMatchObject({ name: 'Edit', content: expect.stringContaining('not found') });
+    expect(transcriptToOllama(entries)).toEqual(ollama);
   });
 });

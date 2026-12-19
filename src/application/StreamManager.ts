@@ -1,5 +1,6 @@
 import type { IDatabaseService, IUsageService } from '@domain/interfaces';
 import type { ActiveStreamInfo, AgentName, FileTouchMap, ProgressStage, StreamEvent } from '@domain/types';
+import { closeTranscript, type TranscriptEntry } from '@domain/transcript';
 import { INTERRUPTED_BEFORE_REPLY, INTERRUPTED_MARKER, STOPPED_BEFORE_REPLY, STOPPED_MARKER } from '@domain/constants';
 
 /**
@@ -100,6 +101,8 @@ export class StreamManager {
     let responseBuffer = '';
     let thinkingBuffer = '';
     let changedFiles: string[] = [];
+    // A local model's reply as it happened, saved with it (see @domain/transcript).
+    let transcript: TranscriptEntry[] | undefined;
 
     // Pending async hook — tracked so we can await it before forwarding
     // the terminal event (done/error) to the caller. This ensures
@@ -125,6 +128,7 @@ export class StreamManager {
         content: responseBuffer.trim() ? `${responseBuffer.trimEnd()}\n\n${STOPPED_MARKER}` : STOPPED_BEFORE_REPLY,
         thinking: thinkingBuffer,
         model,
+        transcript: closeTranscript(transcript, responseBuffer, STOPPED_MARKER),
       });
       if (done && done.inputTokens + done.outputTokens > 0) {
         this.usage.recordUsage({
@@ -151,6 +155,11 @@ export class StreamManager {
     // The event handler that the caller passes to claude.sendMessage()
     const streamOnEvent = (event: StreamEvent): void => {
       if (finished) return; // a stopped or failed turn has ended; ignore stragglers
+      // Kept for saving with the reply; nothing to show.
+      if (event.type === 'transcript') {
+        transcript = event.entries;
+        return;
+      }
       if (this.stopped.has(conversationId) && (event.type === 'done' || event.type === 'error')) {
         finishStopped(event.type === 'done' ? event : null);
         return;
@@ -196,6 +205,7 @@ export class StreamManager {
           content: responseBuffer,
           thinking: thinkingBuffer,
           model,
+          transcript: closeTranscript(transcript, responseBuffer),
         });
 
         // Record token usage
@@ -241,6 +251,7 @@ export class StreamManager {
               : INTERRUPTED_BEFORE_REPLY,
             thinking: thinkingBuffer,
             model,
+            transcript: closeTranscript(transcript, responseBuffer, INTERRUPTED_MARKER),
           });
         }
         this.db.endStreamSession(sessionId, 'idle', stream?.filesTouched ?? {});

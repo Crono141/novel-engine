@@ -23,6 +23,7 @@ import { summaryForAgent } from '@domain/compaction';
 import { CHANGE_RECORD_HEADING, ownChangeListNote, splitChangeRecord, type PastToolCall } from '@domain/changeRecord';
 import { NO_FILES_CHANGED_NOTE } from '@domain/fileChangeClaims';
 import { foldEarlierMarkups } from '@domain/markup';
+import { transcriptText, type TranscriptEntry } from '@domain/transcript';
 
 /**
  * ContextBuilder — Builds a lean system prompt with a file manifest
@@ -74,13 +75,32 @@ export const EARLIER_READS_REMINDER =
 const EARLIER_WORK_REMINDER_RECORD =
   ` Plans from earlier in the conversation may already be done (see "${CHANGE_RECORD_HEADING}" under your replies) or dropped by the author — do not go back to them unless the author asks.)`;
 
-/** How earlier work shows in the history: as the tool calls themselves (local models). */
-const EARLIER_WORK_REMINDER_TOOLS =
-  ' What you changed in earlier replies is in your earlier Edit and Write calls and on the task list — a change exists only if its call succeeded; describing a change in a reply does not make it. '
-  + 'If the author wants to plan or discuss, answer and propose — change nothing and leave the task list alone. '
-  + 'If the author asks you to make changes (a direct request, or "go" after planning), put the steps on the task list with TaskAdd, then work through them one at a time — '
-  + 'in progress, Edit, done — and tell the author what you changed at the end. '
-  + 'Plans from earlier in the conversation may already be done or dropped by the author — do not go back to them unless the author asks.)';
+/**
+ * The note beside the author's newest message for local models, whose history
+ * shows their earlier replies as they happened (tool calls and results). Kept
+ * short: the history itself says what was done, and a Read left out of it
+ * says to read again.
+ */
+export function localModelReminder(hasTaskList: boolean): string {
+  return '(Note from the app, not the author: answer this message. Your earlier replies are above as they happened — a change whose call succeeded is made, '
+    + 'so do not redo it, and do not go back to earlier plans unless the author asks. Files may have changed since you last read them: Read a file before you quote it or change it. '
+    + 'Change files only when the author asks for the change; if they want ideas or to talk it through, answer and propose.'
+    + (hasTaskList ? ' For changes, put the steps on the task list with TaskAdd, then work through them one at a time — in progress, Edit, done.' : '')
+    + ')';
+}
+
+/** A message of the conversation as it goes to the model (an earlier reply can carry its transcript). */
+type HistoryItem = { role: MessageRole; content: string; transcript?: TranscriptEntry[] };
+
+/** The parts of a message the model's history needs. */
+function historyItem(m: HistoryItem): HistoryItem {
+  return m.transcript?.length ? { role: m.role, content: m.content, transcript: m.transcript } : { role: m.role, content: m.content };
+}
+
+/** The text a message puts in front of the model: its transcript when it has one. */
+function sentText(m: HistoryItem): string {
+  return m.transcript?.length ? transcriptText(m.transcript) : m.content;
+}
 
 /** Stands in for an earlier reply that described changes it never made. */
 export const EMPTY_CLAIM_PLACEHOLDER =
@@ -94,8 +114,8 @@ const NO_FILES_NOTE_START = `> **Novel Engine:** ${NO_FILES_CHANGED_NOTE.slice(0
  * changed) are replaced by a one-line placeholder: left in, their narration is
  * a template the model copies — describing work instead of doing it.
  */
-function withoutEmptyClaims(history: { role: MessageRole; content: string }[]): { role: MessageRole; content: string }[] {
-  const out: { role: MessageRole; content: string }[] = [];
+function withoutEmptyClaims(history: HistoryItem[]): HistoryItem[] {
+  const out: HistoryItem[] = [];
   for (let i = 0; i < history.length; i++) {
     const message = history[i];
     const next = history[i + 1];
@@ -112,8 +132,9 @@ function withoutEmptyClaims(history: { role: MessageRole; content: string }[]): 
 }
 
 /** An earlier reply with its change record turned into the tool calls it stands for. */
-function withToolCalls(message: { role: MessageRole; content: string }): { role: MessageRole; content: string; toolCalls?: PastToolCall[] } {
-  if (message.role !== 'assistant') return message;
+function withToolCalls(message: HistoryItem): HistoryItem & { toolCalls?: PastToolCall[] } {
+  // A reply with its transcript goes as it happened; nothing to rebuild.
+  if (message.role !== 'assistant' || message.transcript?.length) return message;
   const { text, toolCalls } = splitChangeRecord(message.content);
   return toolCalls.length > 0 ? { role: message.role, content: text, toolCalls } : { role: message.role, content: text };
 }
@@ -121,11 +142,11 @@ function withToolCalls(message: { role: MessageRole; content: string }): { role:
 function withEarlierReadsReminder<M extends { role: MessageRole; content: string }>(
   history: M[],
   hasEarlierReplies: boolean,
-  earlierWork: string = EARLIER_WORK_REMINDER_RECORD,
+  reminder: string = EARLIER_READS_REMINDER + EARLIER_WORK_REMINDER_RECORD,
 ): M[] {
   const last = history[history.length - 1];
   if (!hasEarlierReplies || !last || last.role !== 'user') return history;
-  return [...history.slice(0, -1), { ...last, content: `${last.content}\n\n${EARLIER_READS_REMINDER}${earlierWork}` }];
+  return [...history.slice(0, -1), { ...last, content: `${last.content}\n\n${reminder}` }];
 }
 
 export class ContextBuilder {
@@ -209,9 +230,9 @@ export class ContextBuilder {
     // 6. Conversation history: the summary (if compacted) + what fits
     const { history, dropped } = this.historyFor(messages, turnBudgetTokens, earlierSummary);
     const conversationMessages = withEarlierReadsReminder(
-      params.toolHistory ? withoutEmptyClaims(history).map(withToolCalls) : history,
+      params.toolHistory ? withoutEmptyClaims(history).map(withToolCalls) : history.map(({ role, content }) => ({ role, content })),
       messages.length > 1 || !!earlierSummary,
-      params.toolHistory ? EARLIER_WORK_REMINDER_TOOLS : EARLIER_WORK_REMINDER_RECORD,
+      params.toolHistory ? localModelReminder(Boolean(params.taskList)) : EARLIER_READS_REMINDER + EARLIER_WORK_REMINDER_RECORD,
     );
 
     // 7. Build diagnostics
@@ -224,7 +245,7 @@ export class ContextBuilder {
       conversationTurnsDropped: dropped,
       turnBudgetTokens,
       manifestTokenEstimate: manifestTokens,
-      contextTokens: systemPromptTokens + conversationMessages.reduce((sum, m) => sum + this.tokenEstimator.estimate(m.content), 0),
+      contextTokens: systemPromptTokens + conversationMessages.reduce((sum, m) => sum + this.tokenEstimator.estimate(sentText(m)), 0),
       contextWindowTokens: effectiveMaxTokens,
     };
 
@@ -361,7 +382,7 @@ Key file paths:
     messages: Message[],
     turnBudgetTokens?: number,
     summary?: { content: string; messagesCovered: number },
-  ): { history: { role: MessageRole; content: string }[]; dropped: number } {
+  ): { history: HistoryItem[]; dropped: number } {
     const lead = summary ? summaryForAgent(summary.content, summary.messagesCovered) : [];
     // An older markup on a chapter gives way to the newest one (see foldEarlierMarkups).
     messages = foldEarlierMarkups(messages);
@@ -378,12 +399,12 @@ Key file paths:
     const noteReserve = 200;
     let remaining = turnBudgetTokens - leadTokens - noteReserve;
 
-    const kept: { role: MessageRole; content: string }[] = [];
+    const kept: HistoryItem[] = [];
     for (let i = messages.length - 1; i >= 0; i--) {
-      const cost = this.tokenEstimator.estimate(messages[i].content);
+      const cost = this.tokenEstimator.estimate(sentText(messages[i]));
       if (cost > remaining) break;
       remaining -= cost;
-      kept.unshift({ role: messages[i].role, content: messages[i].content });
+      kept.unshift(historyItem(messages[i]));
     }
     // The agent needs at least the message it's answering.
     if (kept.length === 0) {
@@ -414,12 +435,12 @@ Key file paths:
    */
   private compactByFixedRules(
     messages: Message[],
-  ): { role: MessageRole; content: string }[] {
+  ): HistoryItem[] {
     const totalTurns = messages.length;
 
     // Short conversations: keep everything
     if (totalTurns <= 20) {
-      return messages.map((m) => ({ role: m.role, content: m.content }));
+      return messages.map(historyItem);
     }
 
     // Medium conversations: keep last 8 turns with a note
@@ -436,7 +457,7 @@ Key file paths:
           role: 'assistant' as MessageRole,
           content: 'Understood. Continuing from our recent conversation.',
         },
-        ...recent.map((m) => ({ role: m.role, content: m.content })),
+        ...recent.map(historyItem),
       ];
     }
 
@@ -453,7 +474,7 @@ Key file paths:
         role: 'assistant' as MessageRole,
         content: 'Understood. Continuing with the recent context.',
       },
-      ...recent.map((m) => ({ role: m.role, content: m.content })),
+      ...recent.map(historyItem),
     ];
   }
 }

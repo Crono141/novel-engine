@@ -15,6 +15,7 @@ import type {
 } from '@domain/types';
 import type { PastToolCall } from '@domain/changeRecord';
 import type { ChatTaskHost } from '@domain/chatTasks';
+import type { TranscriptEntry } from '@domain/transcript';
 
 /** Extra turns added to the budget on each resume attempt. */
 const AUTO_RESUME_EXTRA_TURNS = 10;
@@ -62,7 +63,7 @@ export class AutoTurnResumer implements IProviderRegistry {
   async sendMessage(params: {
     model: string;
     systemPrompt: string;
-    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[] }[];
+    messages: { role: MessageRole; content: string; toolCalls?: PastToolCall[]; transcript?: TranscriptEntry[] }[];
     maxTokens: number;
     thinkingBudget?: number;
     maxTurns?: number;
@@ -98,6 +99,14 @@ export class AutoTurnResumer implements IProviderRegistry {
 
     let doneEmitted = false;
 
+    // The reply's transcript across attempts (a local model's tool calls and
+    // results), sent on once, just before the reply ends.
+    const replyTranscript: TranscriptEntry[] = [];
+    const forwardTranscript = (last: TranscriptEntry[] | null = null): void => {
+      const entries = [...replyTranscript, ...(last ?? [])];
+      if (entries.length > 0) params.onEvent({ type: 'transcript', entries });
+    };
+
     while (true) {
       attempt++;
 
@@ -110,6 +119,7 @@ export class AutoTurnResumer implements IProviderRegistry {
           message: `Reached max resume attempts (${MAX_RESUME_ATTEMPTS}) — the task is taking too many turns. Stop and retry with a different prompt.`,
         });
         if (!doneEmitted) {
+          forwardTranscript();
           params.onEvent({
             type: 'done',
             inputTokens: totalInputTokens,
@@ -137,8 +147,13 @@ export class AutoTurnResumer implements IProviderRegistry {
       let attemptThinkingTokens = 0;
       let attemptCostUsd: number | undefined;
       let attemptFilesTouched: FileTouchMap = {};
+      let attemptTranscript: TranscriptEntry[] | null = null;
 
       const wrappedOnEvent = (event: StreamEvent): void => {
+        if (event.type === 'transcript') {
+          attemptTranscript = event.entries;
+          return;
+        }
         if (event.type === 'textDelta') {
           partialText += event.text;
         } else if (event.type === 'thinkingDelta') {
@@ -184,6 +199,7 @@ export class AutoTurnResumer implements IProviderRegistry {
       } catch (err) {
         if (!maxTurnsExhausted) {
           if (terminalEvent) {
+            forwardTranscript(attemptTranscript);
             params.onEvent(terminalEvent);
           }
           throw err;
@@ -199,6 +215,7 @@ export class AutoTurnResumer implements IProviderRegistry {
             if (attemptCostUsd !== undefined) totalCostUsd = (totalCostUsd ?? 0) + attemptCostUsd;
             allFilesTouched = { ...allFilesTouched, ...attemptFilesTouched };
 
+            forwardTranscript(attemptTranscript);
             params.onEvent({
               type: 'done',
               inputTokens: totalInputTokens,
@@ -209,6 +226,7 @@ export class AutoTurnResumer implements IProviderRegistry {
             });
             doneEmitted = true;
           } else {
+            forwardTranscript(attemptTranscript);
             params.onEvent(terminalEvent);
           }
         }
@@ -220,6 +238,9 @@ export class AutoTurnResumer implements IProviderRegistry {
       totalThinkingTokens += attemptThinkingTokens;
       if (attemptCostUsd !== undefined) totalCostUsd = (totalCostUsd ?? 0) + attemptCostUsd;
       allFilesTouched = { ...allFilesTouched, ...attemptFilesTouched };
+      // TS can't see the callback's assignment: read it through a cast.
+      const thisAttempt = attemptTranscript as TranscriptEntry[] | null;
+      if (thisAttempt) replyTranscript.push(...thisAttempt);
 
       // ── No-progress detection ──────────────────────────────────
       const currentFilesTouchedCount = Object.keys(allFilesTouched).length;
@@ -246,6 +267,7 @@ export class AutoTurnResumer implements IProviderRegistry {
           message: `No progress across ${consecutiveNoProgressAttempts} resume attempts (no new text, no new files) — the model may be stuck. Stop and retry with a different prompt.`,
         });
         if (!doneEmitted) {
+          forwardTranscript();
           params.onEvent({
             type: 'done',
             inputTokens: totalInputTokens,
@@ -266,7 +288,16 @@ export class AutoTurnResumer implements IProviderRegistry {
         `partialText=${partialText.length} chars`,
       );
 
-      if (partialText.trim()) {
+      if (thisAttempt?.length) {
+        // A local model: the attempt as it happened, its tool calls and results
+        // included — the next attempt sees exactly what it already did.
+        currentMessages = [
+          ...currentMessages,
+          { role: 'assistant' as MessageRole, content: partialText, transcript: thisAttempt },
+          { role: 'user' as MessageRole, content: RESUME_INSTRUCTION },
+        ];
+        replyTranscript.push({ role: 'user', content: RESUME_INSTRUCTION });
+      } else if (partialText.trim()) {
         currentMessages = [
           ...currentMessages,
           { role: 'assistant' as MessageRole, content: partialText },
