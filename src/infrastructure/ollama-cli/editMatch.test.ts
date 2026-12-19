@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { closestPassage, findEditTarget, trimReplacementLikeOld } from './editMatch';
+import { closestPassage, copyDifferences, findEditTarget, trimReplacementLikeOld } from './editMatch';
 
 describe('findEditTarget', () => {
   it('prefers an exact match', () => {
@@ -97,3 +97,47 @@ describe('LaTeX symbols in old_string', () => {
   });
 });
 
+
+describe('a long passage copied almost exactly', () => {
+  // About 120 words: the size of passage a local model replaces whole and can't copy exactly.
+  const sentence = (n: number): string => `Sentence ${n} walks the corridor past the lab where the light falls on the bench and the jars wait in rows (row ${n}).`;
+  const passage = Array.from({ length: 6 }, (_, i) => sentence(i + 1)).join(' ');
+  const file = `Before it all.\n\n${passage}\n\nAfter it all.\n`;
+
+  it('is found when a word or two differ, and the whole passage in the file is the span', () => {
+    const copy = passage.replace('Sentence 3 walks the corridor', 'Sentence 3 walks corridor');
+    const m = findEditTarget(file, copy);
+    expect(m).toMatchObject({ kind: 'near', differences: 1 });
+    if (m.kind === 'near') expect(file.slice(m.start, m.end)).toBe(passage);
+  });
+
+  it('is not found when too much differs', () => {
+    const copy = passage.replace(/the jars wait in rows/g, 'the bottles stand in lines');
+    expect(findEditTarget(file, copy).kind).toBe('none');
+  });
+
+  it('is not found for a short passage, or when its first words are in the file twice', () => {
+    expect(findEditTarget(file, sentence(3).replace('the corridor', 'corridor')).kind).toBe('none');
+    const twice = `${passage}\n\n${passage.slice(0, 80)}\n`;
+    expect(findEditTarget(twice, passage.replace('Sentence 3 walks the', 'Sentence 3 walks')).kind).toBe('none');
+  });
+
+  it('lists where a failed copy differs from the file: a dropped word, a paragraph left out', () => {
+    const extra = 'A paragraph the author added by hand.';
+    const withExtra = file.replace(sentence(4), `${extra} ${sentence(4)}`);
+    const copy = passage.replace('Sentence 2 walks the corridor', 'Sentence 2 walks corridor');
+    const hint = copyDifferences(withExtra, copy);
+    expect(hint).toContain("isn't an exact copy of it. Where they differ:");
+    expect(hint).toContain('(1) after "…1). Sentence 2 walks", the file has "the", which yours leaves out');
+    expect(hint).toContain(`(2) after "…in rows (row 3).", the file has "${extra}", which yours leaves out`);
+    expect(hint).not.toContain('(3)');
+    expect(copyDifferences(file, 'Nothing like it at all, not anywhere in the file, not one word of it here, nor there, nor anywhere.')).toBeNull();
+  });
+
+  it('counts the differences it leaves out, and shows words the copy has that the file does not', () => {
+    const copy = passage.replace(/the light falls/g, 'the light softly falls');
+    const hint = copyDifferences(file, copy);
+    expect(hint).toContain('Where they differ (and 3 more):');
+    expect(hint).toContain('(1) after "…lab where the light", yours has "softly", which the file doesn\'t');
+  });
+});

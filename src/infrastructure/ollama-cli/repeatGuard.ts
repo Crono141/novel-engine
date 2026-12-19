@@ -40,3 +40,31 @@ function stableStringify(value: unknown): string {
   const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b));
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`).join(',')}}`;
 }
+
+/** How much of a stream's end is checked for a loop. */
+const LOOP_WINDOW = 1200;
+/** The longest repeating unit looked for. */
+const LOOP_MAX_UNIT = 200;
+
+/**
+ * Whether generated text has fallen into a loop: its last stretch is one
+ * short piece over and over (" la la la... la la la..."). A model deep in a
+ * long context sometimes does this inside a tool call and keeps going until
+ * its token limit — many minutes on local hardware — and nothing it writes
+ * from there is any use. Prose never repeats exactly like this.
+ */
+export function isStuckRepeating(text: string): boolean {
+  if (text.length < LOOP_WINDOW) return false;
+  const tail = text.slice(-LOOP_WINDOW);
+  for (let unit = 1; unit <= LOOP_MAX_UNIT; unit++) {
+    let k = unit;
+    while (k < tail.length && tail[k] === tail[k - unit]) k++;
+    if (k === tail.length) return true;
+  }
+  return false;
+}
+
+/** What the author sees when a reply was stopped for looping. */
+export const STUCK_NOTE = '> **Novel Engine:** The model got stuck repeating itself, so the app stopped this reply. '
+  + 'What it was writing when it got stuck was thrown away, not saved or run; changes it made before that are in place. '
+  + 'Send your message again, or start a new chat if it keeps happening.';

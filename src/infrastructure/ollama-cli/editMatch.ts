@@ -80,6 +80,8 @@ function normalize(s: string): Mapped {
 export type EditMatch =
   | { kind: 'exact'; start: number; end: number }
   | { kind: 'loose'; start: number; end: number }
+  /** A long passage copied almost exactly: a word or two differ (`differences` words). */
+  | { kind: 'near'; start: number; end: number; differences: number }
   | { kind: 'multiple'; count: number }
   | { kind: 'none' };
 
@@ -124,11 +126,136 @@ function matchOnce(content: string, oldString: string): EditMatch {
   const hay = normalize(content);
   const loose = occurrences(hay.text, needle);
   if (loose.length > 1) return { kind: 'multiple', count: loose.length };
-  if (loose.length === 0) return { kind: 'none' };
+  if (loose.length === 0) return nearMatch(hay, needle) ?? { kind: 'none' };
 
   const first = loose[0];
   const last = first + needle.length - 1;
   return { kind: 'loose', start: hay.spans[first][0], end: hay.spans[last][1] };
+}
+
+/** Only passages at least this long (normalized) get a near match: a long copy is rarely exact. */
+const NEAR_MIN_CHARS = 300;
+/** Its first and last this-many characters must each be in the file exactly once. */
+const ANCHOR_CHARS = 60;
+/** At most this share of its words may differ (at least one word is allowed). */
+const NEAR_MAX_WORD_SHARE = 0.01;
+
+/**
+ * A long passage copied almost exactly — a local model copying 600 words
+ * drops or changes a word or two, and the edit fails however often it retries.
+ * When the passage's first and last words each appear once in the file, in
+ * order, and what lies between differs by only a few words, that span is the
+ * passage the model meant.
+ */
+function nearMatch(hay: Mapped, needle: string): EditMatch | null {
+  if (needle.length < NEAR_MIN_CHARS) return null;
+  const head = occurrences(hay.text, needle.slice(0, ANCHOR_CHARS));
+  const tail = occurrences(hay.text, needle.slice(-ANCHOR_CHARS));
+  if (head.length !== 1 || tail.length !== 1) return null;
+  const from = head[0];
+  const to = tail[0] + ANCHOR_CHARS;
+  if (tail[0] < from + ANCHOR_CHARS) return null;
+  const span = hay.text.slice(from, to);
+  if (Math.abs(span.length - needle.length) > needle.length * 0.05) return null;
+  const want = needle.split(/\s+/);
+  const allowed = Math.max(1, Math.floor(want.length * NEAR_MAX_WORD_SHARE));
+  const differences = wordDistance(span.split(/\s+/), want, allowed);
+  if (differences > allowed) return null;
+  if (differences === 0) return { kind: 'loose', start: hay.spans[from][0], end: hay.spans[to - 1][1] };
+  return { kind: 'near', start: hay.spans[from][0], end: hay.spans[to - 1][1], differences };
+}
+
+/** Word-level edit distance, giving up (returning limit + 1) once it must exceed `limit`. */
+function wordDistance(a: string[], b: string[], limit: number): number {
+  if (Math.abs(a.length - b.length) > limit) return limit + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (row[j] < best) best = row[j];
+    }
+    if (best > limit) return limit + 1;
+    prev = row;
+  }
+  return prev[b.length];
+}
+
+/** Copies longer than this (in words) aren't compared word by word. */
+const MAX_DIFF_WORDS = 2000;
+
+/** Differences listed for a failed copy. */
+const MAX_DIFFERENCES_SHOWN = 3;
+
+/**
+ * Where a failed old_string differs from the file, for the model: its first
+ * words are in the file once, but further on the two part ways — a word
+ * dropped, a paragraph the author added that the model didn't copy. A long
+ * passage's hint can't show all of it, and a retry that fixes one slip hits
+ * the next; this lists the spots.
+ */
+export function copyDifferences(content: string, oldString: string): string | null {
+  const needle = normalize(oldString.trim()).text;
+  if (needle.length < ANCHOR_CHARS * 2) return null;
+  const hay = normalize(content).text;
+  const head = occurrences(hay, needle.slice(0, 40));
+  if (head.length !== 1) return null;
+  const want = needle.split(/\s+/);
+  if (want.length > MAX_DIFF_WORDS) return null;
+  // The file from the passage's first words on, a little longer than the copy.
+  const have = hay.slice(head[0]).split(/\s+/).slice(0, Math.ceil(want.length * 1.5) + 20);
+  const hunks = wordDiff(have, want);
+  if (hunks.length === 0) return null;
+  const quote = (words: string[]): string => {
+    const t = words.join(' ');
+    return t.length > 120 ? `${t.slice(0, 117)}…` : t;
+  };
+  const lines = hunks.slice(0, MAX_DIFFERENCES_SHOWN).map((h, n) => {
+    const at = h.before.length > 0 ? `after "…${quote(h.before)}", ` : '';
+    const where = h.file.length > 0 && h.copy.length > 0
+      ? `the file has "${quote(h.file)}" where yours has "${quote(h.copy)}"`
+      : h.file.length > 0
+        ? `the file has "${quote(h.file)}", which yours leaves out`
+        : `yours has "${quote(h.copy)}", which the file doesn't`;
+    return `(${n + 1}) ${at}${where}`;
+  });
+  const more = hunks.length > MAX_DIFFERENCES_SHOWN ? ` (and ${hunks.length - MAX_DIFFERENCES_SHOWN} more)` : '';
+  return `Your old_string starts as in the file but isn't an exact copy of it. Where they differ${more}: ${lines.join('; ')}.`;
+}
+
+/** Where a copy (`copy`) differs from the file's words (`file`), ignoring file words past the copy's end. */
+function wordDiff(file: string[], copy: string[]): Array<{ before: string[]; file: string[]; copy: string[] }> {
+  // Longest common subsequence, then walk it.
+  const n = file.length;
+  const m = copy.length;
+  const lcs = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      lcs[i][j] = file[i] === copy[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+    }
+  }
+  const hunks: Array<{ before: string[]; file: string[]; copy: string[] }> = [];
+  let i = 0;
+  let j = 0;
+  let current: { before: string[]; file: string[]; copy: string[] } | null = null;
+  const close = (): void => {
+    if (current) hunks.push(current);
+    current = null;
+  };
+  while (j < m) {
+    if (i < n && file[i] === copy[j]) {
+      close();
+      i++;
+      j++;
+    } else {
+      current ??= { before: copy.slice(Math.max(0, j - 4), j), file: [], copy: [] };
+      if (i < n && lcs[i + 1][j] >= lcs[i][j + 1]) current.file.push(file[i++]);
+      else current.copy.push(copy[j++]);
+    }
+  }
+  close();
+  return hunks;
 }
 
 /**

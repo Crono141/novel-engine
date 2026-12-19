@@ -10,7 +10,7 @@ import type { ToolResult } from '../ollama-cli/ToolExecutor';
 import { EditCheck } from '../ollama-cli/EditCheck';
 import { stripLeakedToolCallMarkers } from '@domain/fileChangeClaims';
 import { leakedThinkingSplitter } from '@domain/leakedThinking';
-import { RepeatGuard, repeatedCallMessage } from '../ollama-cli/repeatGuard';
+import { RepeatGuard, STUCK_NOTE, isStuckRepeating, repeatedCallMessage } from '../ollama-cli/repeatGuard';
 import { compactToolHistory } from '../ollama-cli/contextCompactor';
 import { OLLAMA_TOOLS, WRITE_TOOLS, type OllamaToolDefinition } from '../ollama-cli/tools';
 import type { OllamaToolCall } from '../ollama-cli/tools';
@@ -527,6 +527,15 @@ export class LlamaServerClient implements IModelProvider {
         totalInputTokens += turnResult.inputTokens;
         totalOutputTokens += turnResult.outputTokens;
 
+        // Looping: what it was writing is no use, and asking again in the same
+        // context tends to loop again. End the reply and say so.
+        if (turnResult.stuck) {
+          wrappedOnEvent({ type: 'textDelta', text: `\n\n${STUCK_NOTE}\n` });
+          totalText += `\n\n${STUCK_NOTE}\n`;
+          exitReason = 'natural';
+          break;
+        }
+
         console.log(
           `[LlamaServerClient] Turn ${turn + 1} done: ` +
           `thinking=${turnResult.thinkingText.length} chars, ` +
@@ -915,6 +924,19 @@ export class LlamaServerClient implements IModelProvider {
     const decoder = new TextDecoder();
     let buffer = '';
 
+    // A model that falls into a loop ("la la la…") keeps going until its token
+    // limit; check now and then, and cut it off.
+    let stuck = false;
+    let generated = 0;
+    let nextLoopCheck = LOOP_CHECK_EVERY;
+    const loopedNow = (added: number): boolean => {
+      generated += added;
+      if (generated < nextLoopCheck) return false;
+      nextLoopCheck = generated + LOOP_CHECK_EVERY;
+      return isStuckRepeating(thinkingText) || isStuckRepeating(contentText)
+        || [...toolCallAccumulator.values()].some((acc) => isStuckRepeating(acc.arguments));
+    };
+
     // Inactivity watchdog
     let inactivityWarned = false;
     let lastDataTime = Date.now();
@@ -934,7 +956,7 @@ export class LlamaServerClient implements IModelProvider {
     }, 15_000);
 
     try {
-      while (true) {
+      read: while (true) {
         const { done, value } = await reader.read();
         if (done) break;
 
@@ -1023,10 +1045,24 @@ export class LlamaServerClient implements IModelProvider {
             inputTokens = parsed.usage.prompt_tokens ?? 0;
             outputTokens = parsed.usage.completion_tokens ?? 0;
           }
+
+          const added = (delta?.tool_calls ?? []).reduce((n, tc) => n + (tc.function?.arguments?.length ?? 0), 0)
+            + (delta?.reasoning_content?.length ?? 0) + (delta?.content?.length ?? 0);
+          if (added > 0 && loopedNow(added)) {
+            stuck = true;
+            break read;
+          }
         }
       }
     } finally {
       clearInterval(inactivityTimer);
+    }
+
+    if (stuck) {
+      console.warn(`[LlamaServerClient] The model fell into a loop on turn ${turn}; cutting the request off`);
+      // Closing the stream closes the connection, which stops llama-server generating.
+      await reader.cancel().catch(() => undefined);
+      toolCallAccumulator.clear();
     }
 
     // Safety: close any open blocks
@@ -1055,7 +1091,7 @@ export class LlamaServerClient implements IModelProvider {
       outputTokens = Math.ceil((contentText.length + thinkingText.length) / CHARS_PER_TOKEN);
     }
 
-    return { thinkingText, contentText, inputTokens, outputTokens, toolCalls };
+    return { thinkingText, contentText, inputTokens, outputTokens, toolCalls, ...(stuck ? { stuck } : {}) };
   }
 
   /**
@@ -1238,7 +1274,12 @@ type TurnResult = {
   inputTokens: number;
   outputTokens: number;
   toolCalls: OllamaToolCall[];
+  /** The model fell into a loop and the request was cut off (its half-written calls are dropped). */
+  stuck?: boolean;
 };
+
+/** How often (in generated characters) a stream is checked for a loop. */
+const LOOP_CHECK_EVERY = 1000;
 
 /** Shape of an SSE chunk from OpenAI-compatible /v1/chat/completions. */
 interface OpenAIChatChunk {
