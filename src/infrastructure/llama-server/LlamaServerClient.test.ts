@@ -749,6 +749,19 @@ describe('end-of-reply edit check (verifyEdits)', () => {
     expect(shownText()).toContain('Here is the plan.');
   });
 
+  it('after work, asks it to go on from where it is, not to start over', async () => {
+    stubFetch([
+      () => rawStreamResponse([sseBody([toolCallDelta(0, 'Read', JSON.stringify({ file_path: CHAPTER })), finishChunk()])]),
+      text(''),
+      text('I tightened the ending.'),
+    ]);
+    await send({ verifyEdits: true });
+    const nudge = String((chatBody(2).messages as Json[]).at(-1)?.content);
+    expect(nudge).toContain('Go on from where you are');
+    expect(nudge).toContain("don't redo it or start over");
+    expect(nudge).not.toContain('put the steps on the task list and start');
+  });
+
   it('says so when the agent writes its own change list', async () => {
     stubFetch([text('All done!\n\n**Changes made in this reply** (recorded by Novel Engine)\n- ch1: polished')]);
     await send({ verifyEdits: true });

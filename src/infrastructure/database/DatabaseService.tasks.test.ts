@@ -65,8 +65,28 @@ describe('chat task lists', () => {
     host.startNewList();
     expect(db.getChatTasks('chat-a').map((t) => [t.text, t.archived])).toEqual([['done one', true], ['crossed out', true], ['still open', false]]);
     host.add(['new one']);
-    expect(host.list().map((t) => t.text)).toEqual(['still open', 'new one']);
-    expect(host.update(2, { status: 'in-progress' })?.text).toBe('new one');
+    expect(host.list().map((t) => t.text)).toEqual(['new one', 'still open']);
+    expect(host.update(1, { status: 'in-progress' })?.text).toBe('new one');
     expect(db.getChatTasks('chat-a').find((t) => t.text === 'done one')?.evidence).toEqual(['x']);
+  });
+
+  it("puts a new request's entries first: entries an earlier request left unfinished follow them, open again", () => {
+    db.addChatTasks('chat-a', ['old done', 'old started', 'old open'], 'agent');
+    const [done, started] = db.getChatTasks('chat-a');
+    db.updateChatTask(done.id, { status: 'done', evidence: ['x'] });
+    db.updateChatTask(started.id, { status: 'in-progress', evidence: ['half of it'] });
+    const host = chatTaskHost(db, 'chat-a');
+    host.startNewList();
+    const added = host.add(['new A', 'new B']);
+    expect(added.map((t) => t.text)).toEqual(['new A', 'new B']);
+    expect(host.list().map((t) => [t.text, t.status])).toEqual([
+      ['new A', 'open'], ['new B', 'open'], ['old started', 'open'], ['old open', 'open'],
+    ]);
+    // "Add my plan, start entry 1" in one breath starts the new plan, not old work.
+    expect(host.update(1, { status: 'in-progress' })?.text).toBe('new A');
+    expect(db.getChatTasks('chat-a').find((t) => t.text === 'old started')?.evidence).toEqual(['half of it']);
+    // Later additions in the same reply just go to the end.
+    host.add(['new C']);
+    expect(host.list().map((t) => t.text)).toEqual(['new A', 'new B', 'old started', 'old open', 'new C']);
   });
 });

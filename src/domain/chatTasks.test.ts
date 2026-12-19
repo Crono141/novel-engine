@@ -6,7 +6,7 @@ const task = (text: string, status: ChatTask['status'], extra: Partial<ChatTask>
 });
 
 describe('formatTaskListForAgent', () => {
-  it('shows each entry with its number, state, what landed, and dropped entries as do-not-do', () => {
+  it('shows each entry with its number and state, and dropped entries as do-not-do', () => {
     const text = formatTaskListForAgent([
       task('Ch 1 tense', 'done', { evidence: ['01: "goes" → "went"'] }),
       task('Ch 1 verbs', 'done'),
@@ -14,7 +14,7 @@ describe('formatTaskListForAgent', () => {
       task('Ch 2 pussy protocol', 'dropped', { createdBy: 'author', note: 'chapter 3 onward only' }),
       task('Ch 3 dream', 'open'),
     ], true);
-    expect(text).toContain('1. [x] Ch 1 tense — done; landed: 01: "goes" → "went"');
+    expect(text).toMatch(/^1\. \[x\] Ch 1 tense — done$/m);
     expect(text).toContain('2. [x] Ch 1 verbs — marked done, but no change was recorded');
     expect(text).toContain('3. [>] Ch 2 train — in progress');
     expect(text).toContain('4. [-] Ch 2 pussy protocol — dropped by the author (chapter 3 onward only); do not do it');
@@ -43,8 +43,18 @@ describe('a long task list', () => {
 });
 
 describe('what landed, in the agent\'s copy', () => {
-  it('lists the first three changes and counts the rest', () => {
-    const text = formatTaskListForAgent([task('Ch 1 polish', 'done', { evidence: ['a', 'b', 'c', 'd', 'e'] })], true);
-    expect(text).toContain('1. [x] Ch 1 polish — done; landed: a; b; c (+2 more)');
+  it('lists the first three changes so far for an entry in progress, and counts the rest', () => {
+    const text = formatTaskListForAgent([task('Ch 1 polish', 'in-progress', { evidence: ['a', 'b', 'c', 'd', 'e'] })], true);
+    expect(text).toContain('1. [>] Ch 1 polish — in progress; landed so far: a; b; c (+2 more)');
+  });
+
+  it("keeps a done entry short: the agent's own note, not the app's list of what didn't land", () => {
+    const text = formatTaskListForAgent([
+      task('Ch 4 scent', 'done', { evidence: ['a'], note: 'kept the pear' + " — didn't land: `chapters/04/draft.md` replacing \"x — y\" (the text it replaces wasn't found in the file)" }),
+      task('Ch 4 seating', 'done', { evidence: ['b'], note: "didn't land: `chapters/04/draft.md` replacing \"z\" (the text it replaces wasn't found in the file)" }),
+    ], true);
+    expect(text).toContain('1. [x] Ch 4 scent — done (note: kept the pear)\n');
+    expect(text).toMatch(/^2\. \[x\] Ch 4 seating — done$/m);
+    expect(text).not.toContain("didn't land");
   });
 });

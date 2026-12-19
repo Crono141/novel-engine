@@ -681,6 +681,16 @@ export class DatabaseService implements IDatabaseService {
       .run(conversationId).changes;
   }
 
+  moveChatTasksToEnd(conversationId: string, ids: string[]): void {
+    if (ids.length === 0) return;
+    const last = this.db.prepare('SELECT MAX(position) AS p FROM chat_tasks WHERE conversation_id = ?').get(conversationId) as { p: number | null };
+    let position = (last.p ?? 0) + 1;
+    const move = this.db.prepare('UPDATE chat_tasks SET position = ? WHERE id = ? AND conversation_id = ?');
+    this.db.transaction(() => {
+      for (const id of ids) move.run(position++, id, conversationId);
+    })();
+  }
+
   // === Usage ===
 
   recordUsage(record: Omit<UsageRecord, 'timestamp'>): void {

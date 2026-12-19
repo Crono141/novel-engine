@@ -541,7 +541,10 @@ export class LlamaServerClient implements IModelProvider {
             emptyNudged = true;
             console.warn(`[LlamaServerClient] Empty reply after turn ${turn + 1} — asking the model to answer`);
             wrappedOnEvent({ type: 'status', message: 'No answer came through — asking again…' });
-            apiMessages.push({ role: 'user', content: EMPTY_REPLY_NUDGE });
+            // Mid-work (tools already ran in this reply), "answer the author's message" reads
+            // as "start over": say carry on instead.
+            const worked = apiMessages.slice(replyStart).some((m) => m.role === 'tool');
+            apiMessages.push({ role: 'user', content: worked ? EMPTY_AFTER_WORK_NUDGE : EMPTY_REPLY_NUDGE });
             continue;
           }
           // Before finishing, make sure what the reply meant to change was saved.
@@ -1270,3 +1273,9 @@ interface OpenAIChatChunk {
 const EMPTY_REPLY_NUDGE =
   '(Note from Novel Engine, not the author: your reply came through empty — the author sees nothing. Answer the author\'s last message now, '
   + 'following your instructions; if it asks you to make changes, put the steps on the task list and start.)';
+
+/** The same, when the reply has already used its tools: go on from here, don't start over. */
+const EMPTY_AFTER_WORK_NUDGE =
+  '(Note from Novel Engine, not the author: you stopped without a word to the author. Go on from where you are: '
+  + 'if part of what the author asked for is still to do, do it now — what has already landed is done, so don\'t redo it or start over. '
+  + 'Then tell the author in a few sentences what you did.)';

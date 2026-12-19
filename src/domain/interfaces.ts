@@ -162,6 +162,8 @@ export interface IDatabaseService {
   updateChatTask(id: string, change: ChatTaskEdit & { evidence?: string[] }): ChatTask | null;
   /** Move a chat's finished entries (done or crossed out) to "Earlier"; returns how many moved. */
   archiveFinishedChatTasks(conversationId: string): number;
+  /** Put these entries (in this order) at the end of the chat's list. */
+  moveChatTasksToEnd(conversationId: string, ids: string[]): void;
 
   // Usage
   recordUsage(record: Omit<UsageRecord, 'timestamp'>): void;
