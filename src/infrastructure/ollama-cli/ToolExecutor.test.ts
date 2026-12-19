@@ -155,6 +155,7 @@ describe('ToolExecutor dispatch + sandbox', () => {
   it('Edit replaces a long passage copied with a word missing, and says so', async () => {
     const passage = Array.from({ length: 6 }, (_, i) => `Line ${i + 1} of the lab scene, where the light falls on the bench and the jars wait in their rows (row ${i + 1}).`).join('\n\n');
     await fs.writeFile(path.join(tempDir, 'draft.md'), `Opening.\n\n${passage}\n\nClosing.\n`, 'utf-8');
+    await call('Read', { file_path: 'draft.md' });
     const ok = await call('Edit', {
       file_path: 'draft.md',
       old_string: passage.replace('Line 4 of the lab scene', 'Line 4 of lab scene'),
@@ -162,6 +163,66 @@ describe('ToolExecutor dispatch + sandbox', () => {
     });
     expect(ok).toMatchObject({ isError: false, isWrite: true, content: expect.stringContaining('1 word differed') });
     expect(await fs.readFile(path.join(tempDir, 'draft.md'), 'utf-8')).toBe('Opening.\n\nThe lab scene, rewritten.\n\nClosing.\n');
+  });
+
+  it('a long passage a word off is not taken without a Read first; an exact copy is', async () => {
+    const passage = Array.from({ length: 6 }, (_, i) => `Line ${i + 1} of the lab scene, where the light falls on the bench and the jars wait in their rows (row ${i + 1}).`).join('\n\n');
+    const file = `Opening.\n\n${passage}\n\nClosing.\n`;
+    await fs.writeFile(path.join(tempDir, 'draft.md'), file, 'utf-8');
+    const refused = await call('Edit', {
+      file_path: 'draft.md',
+      old_string: passage.replace('Line 4 of the lab scene', 'Line 4 of lab scene'),
+      new_string: 'The lab scene, rewritten.',
+    });
+    expect(refused).toMatchObject({ isError: true, isWrite: false });
+    expect(refused.content).toContain("you haven't read draft.md in this reply");
+    expect(refused.content).toContain('1 word differs');
+    expect(await fs.readFile(path.join(tempDir, 'draft.md'), 'utf-8')).toBe(file);
+
+    const exact = await call('Edit', { file_path: 'draft.md', old_string: 'Closing.', new_string: 'The end.' });
+    expect(exact).toMatchObject({ isError: false, isWrite: true });
+  });
+
+  it('refuses an Edit to a file changed by someone else since the Read, until it is read again', async () => {
+    const target = path.join(tempDir, 'draft.md');
+    await fs.writeFile(target, 'Kaori sat down.\n\nHana laughed.\n', 'utf-8');
+    await call('Read', { file_path: 'draft.md' });
+    // The author types in the chapter while the agent works.
+    await fs.writeFile(target, 'Kaori sat down.\n\nShe was tired.\n\nHana laughed.\n', 'utf-8');
+
+    const refused = await call('Edit', { file_path: 'draft.md', old_string: 'Hana laughed.', new_string: 'Hana smiled.' });
+    expect(refused).toMatchObject({ isError: true, isWrite: false });
+    expect(refused.content).toMatch(/^Change not made: draft\.md has changed since you last read it/);
+    expect(await fs.readFile(target, 'utf-8')).toBe('Kaori sat down.\n\nShe was tired.\n\nHana laughed.\n');
+    expect(executor.record()).toEqual([expect.objectContaining({ kind: 'failed', reason: 'the file had changed since the agent last read it' })]);
+
+    await call('Read', { file_path: 'draft.md' });
+    const ok = await call('Edit', { file_path: 'draft.md', old_string: 'Hana laughed.', new_string: 'Hana smiled.' });
+    expect(ok).toMatchObject({ isError: false, isWrite: true });
+    expect(await fs.readFile(target, 'utf-8')).toBe('Kaori sat down.\n\nShe was tired.\n\nHana smiled.\n');
+  });
+
+  it("the agent's own edits, and a save that changes nothing, don't count as the file changing", async () => {
+    const target = path.join(tempDir, 'draft.md');
+    await fs.writeFile(target, 'One.\n\nTwo.\n\nThree.\n', 'utf-8');
+    await call('Read', { file_path: 'draft.md' });
+    expect(await call('Edit', { file_path: 'draft.md', old_string: 'One.', new_string: 'First.' })).toMatchObject({ isError: false });
+    await call('Write', { file_path: 'draft.md', content: 'Four.', append: true });
+    // Saved again with the same text (an editor's autosave).
+    await fs.writeFile(target, await fs.readFile(target, 'utf-8'), 'utf-8');
+    expect(await call('Edit', { file_path: 'draft.md', old_string: 'Two.', new_string: 'Second.' })).toMatchObject({ isError: false });
+    expect(await fs.readFile(target, 'utf-8')).toBe('First.\n\nSecond.\n\nThree.\n\nFour.\n');
+  });
+
+  it('refuses to write a file whole over changes made since the Read', async () => {
+    const target = path.join(tempDir, 'notes.md');
+    await fs.writeFile(target, 'Old notes.\n', 'utf-8');
+    await call('Read', { file_path: 'notes.md' });
+    await fs.writeFile(target, 'Old notes.\nThe author added this.\n', 'utf-8');
+    const refused = await call('Write', { file_path: 'notes.md', content: 'New notes.\n' });
+    expect(refused).toMatchObject({ isError: true, isWrite: false });
+    expect(refused.content).toContain('has changed since you last read it');
+    expect(await fs.readFile(target, 'utf-8')).toBe('Old notes.\nThe author added this.\n');
   });
 
   it('a failed long Edit says where the copy differs from the file', async () => {

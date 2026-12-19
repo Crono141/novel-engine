@@ -116,9 +116,16 @@ export function formatChangeRecord(changes: RecordedChange[]): string | null {
   return lines.join('\n');
 }
 
+/** Starts the refusal of a change to a file that changed since the agent last read it. */
+export const CHANGED_SINCE_READ_PREFIX = 'Change not made:';
+/** Starts the refusal of an inexact long Edit to a file the agent hasn't read in this reply. */
+export const NOT_READ_PREFIX = "Edit not made: you haven't read";
+
 /** Why a tool result changed nothing, in a few plain words. */
 export function failureReason(resultText: string): string {
   const first = resultText.split('\n')[0] ?? '';
+  if (first.startsWith(CHANGED_SINCE_READ_PREFIX) && /changed since you last read it/.test(first)) return 'the file had changed since the agent last read it';
+  if (first.startsWith(NOT_READ_PREFIX)) return "the agent hadn't read the file first, and its copy of the text was off";
   if (/old_string not found/i.test(first)) return "the text it replaces wasn't found in the file";
   if (/appears multiple times/i.test(first)) return 'the text it replaces appears more than once';
   if (/ENAMETOOLONG|name too long|came through garbled/i.test(first)) return 'the tool call came through garbled';
