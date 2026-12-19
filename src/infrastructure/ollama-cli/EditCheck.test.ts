@@ -57,6 +57,7 @@ describe('EditCheck', () => {
     expect(message).toContain("the text it replaces wasn't found in the file");
     expect(message).not.toContain('whispered'); // the edit that landed isn't mentioned
     expect(message).toContain('Make no other changes');
+    expect(message).toContain('Every other change you made in this reply landed: do not redo it');
   });
 
   it('a failed edit retried successfully in the same reply needs no check', async () => {

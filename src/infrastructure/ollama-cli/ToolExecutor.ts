@@ -5,7 +5,7 @@ import { OLLAMA_TOOLS, TASK_TOOLS, WRITE_TOOLS, type OllamaToolDefinition } from
 import { BashEmulator } from './BashEmulator';
 import { WebSearcher } from './WebSearcher';
 import { BOOK_ARCHIVE_DIR, looseNameKey } from '@domain/bookPaths';
-import { closestPassage, findEditTarget, trimReplacementLikeOld } from './editMatch';
+import { ALREADY_MADE_PREFIX, alreadyMade, closestPassage, findEditTarget, trimReplacementLikeOld } from './editMatch';
 import { latexSymbolsToUnicode } from '@domain/latexSymbols';
 import { REWRITE_REFUSED_REASON, evidenceLine, excerpt, failureReason, makesGood, unresolvedFailures, type RecordedChange } from '@domain/changeRecord';
 import { AGENT_TASK_STATUSES, taskListLines, type ChatTaskHost, type ChatTaskStatus } from '@domain/chatTasks';
@@ -321,6 +321,17 @@ export class ToolExecutor {
       return { toolName: 'Edit', filePath, isWrite: false, content, isError: true };
     };
     if (match.kind === 'none') {
+      // The new text is already there: this change was made earlier (a model
+      // often repeats an edit it has already made). Not a failure to retry.
+      if (alreadyMade(existing, newString)) {
+        return {
+          toolName: 'Edit',
+          filePath,
+          isWrite: false,
+          content: `${ALREADY_MADE_PREFIX} ${filePath} already has this new text, so this change was made earlier. Don't repeat it; go on to the next change, if there is one.`,
+          isError: false,
+        };
+      }
       const near = closestPassage(existing, oldString);
       return failed(near
         ? `Edit failed: old_string not found in ${filePath}. The closest passage in the file is:\n\n${near}\n\n` +

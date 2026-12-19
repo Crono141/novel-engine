@@ -122,6 +122,23 @@ describe('ToolExecutor dispatch + sandbox', () => {
     expect(await fs.readFile(path.join(tempDir, 'draft.md'), 'utf-8')).toBe('alpha B alpha');
   });
 
+  it('Edit says an edit was already made when its new text is in the file and its old text is gone', async () => {
+    const passage = 'She fought the urge to lean toward Hiro, who was not there.';
+    const better = 'She fought the pull of the day ahead, and the heat under it.';
+    await fs.writeFile(path.join(tempDir, 'draft.md'), `Morning.\n\n${passage}\n`, 'utf-8');
+
+    const first = await call('Edit', { file_path: 'draft.md', old_string: passage, new_string: better });
+    expect(first.isError).toBe(false);
+    const again = await call('Edit', { file_path: 'draft.md', old_string: passage, new_string: better.replace(' the day', '  the day') });
+    expect(again).toMatchObject({ isError: false, isWrite: false, content: expect.stringMatching(/^No change needed: draft\.md already has this new text/) });
+    expect(await fs.readFile(path.join(tempDir, 'draft.md'), 'utf-8')).toBe(`Morning.\n\n${better}\n`);
+    expect(executor.record().filter((c) => c.kind === 'failed')).toEqual([]);
+
+    // A short new text proves nothing: still a failure.
+    const short = await call('Edit', { file_path: 'draft.md', old_string: 'gone words', new_string: 'Morning.' });
+    expect(short.isError).toBe(true);
+  });
+
   it('Edit matches despite curly quotes, em dashes and spacing, and keeps the file\'s other text', async () => {
     const file = 'She said \u201chello\u201d\u2014then left.  \n\nHe stayed.\n';
     await fs.writeFile(path.join(tempDir, 'draft.md'), file, 'utf-8');

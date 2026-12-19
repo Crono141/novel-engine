@@ -38,14 +38,16 @@ export function excerpt(text: string, max = 160): string {
 const wordCount = (text: string): number => text.split(/\s+/).filter(Boolean).length;
 
 /**
- * Failed changes that were not made good later in the same reply: a failed
- * edit counts as done once a later edit of the same file puts in the same new
- * text, or replaces the same old text (a retry with the passage copied right).
+ * Failed changes the reply didn't make good: a failed edit counts as done
+ * when another edit of the same file in this reply puts in the same new text,
+ * or replaces the same old text — a retry with the passage copied right, or
+ * (an earlier edit) the same change already made, whose repeat then found
+ * its old text gone.
  */
 export function unresolvedFailures(changes: RecordedChange[]): Extract<RecordedChange, { kind: 'failed' }>[] {
   return changes.flatMap((change, i) => {
     if (change.kind !== 'failed') return [];
-    return changes.slice(i + 1).some((c) => makesGood(c, change)) ? [] : [change];
+    return changes.some((c, j) => j !== i && makesGood(c, change)) ? [] : [change];
   });
 }
 

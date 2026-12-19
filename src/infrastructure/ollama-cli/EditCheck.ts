@@ -90,7 +90,8 @@ export function buildCheckMessage(
     '',
     'If these changes are still meant to be made, make them now: Read the file first and copy old_string exactly from it. '
       + 'New text must read as plain prose in the book\'s style — no LaTeX, symbols or notes to the author.',
-    'Make no other changes, and do not repeat or summarize your earlier reply. When you are done, say so in one short sentence.',
+    'Retry only the changes listed here. Every other change you made in this reply landed: do not redo it, and do not start your plan over. '
+      + 'Make no other changes, and do not repeat or summarize your earlier reply. When you are done, say so in one short sentence.',
   );
   if (open.length > 0) lines.push('', openEntriesLine(open));
   return lines.join('\n');
