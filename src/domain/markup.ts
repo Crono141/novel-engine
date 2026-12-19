@@ -254,3 +254,38 @@ export function markupHandoffMode(message: string): MarkupMode | null {
   const m = HANDOFF_PATTERN.exec(message);
   return m ? (m[3] as MarkupMode) : null;
 }
+
+const HANDOFF_CHAPTER_PATTERN = /^I read the whole chapter \(`([^`]+)`\)/m;
+
+/** The stand-in the model reads for an earlier markup a later one replaced. */
+export function foldedMarkupNote(chapterTitle: string, count: number): string {
+  return `(Earlier markup on ${chapterTitle}: ${count} comment${count === 1 ? '' : 's'}, sent by the app. `
+    + 'A later markup on this chapter replaces it: every comment the author still had open went out again with that one, '
+    + 'and the rest were cleared. Its comments are left out here; don\'t work from them.)';
+}
+
+/**
+ * The conversation as the model should read it: when the author has sent more
+ * than one markup on the same chapter, only the newest stays in full. Each
+ * markup carries every comment still open on the chapter, so an older one
+ * only holds comments the author has since cleared or sent again — left in,
+ * the model mixes the two lists. The author's own view of the chat is unchanged.
+ */
+export function foldEarlierMarkups<M extends { role: string; content: string }>(messages: M[]): M[] {
+  const keyOf = (content: string): string | null => {
+    const header = HANDOFF_PATTERN.exec(content);
+    if (!header) return null;
+    return HANDOFF_CHAPTER_PATTERN.exec(content)?.[1] ?? header[1];
+  };
+  const newest = new Map<string, number>();
+  messages.forEach((m, i) => {
+    const key = m.role === 'user' ? keyOf(m.content) : null;
+    if (key !== null) newest.set(key, i);
+  });
+  return messages.map((m, i) => {
+    const key = m.role === 'user' ? keyOf(m.content) : null;
+    if (key === null || newest.get(key) === i) return m;
+    const header = HANDOFF_PATTERN.exec(m.content)!;
+    return { ...m, content: foldedMarkupNote(header[1], Number(header[2])) };
+  });
+}

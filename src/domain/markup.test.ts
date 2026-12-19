@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  foldEarlierMarkups,
+  foldedMarkupNote,
   isMarkupChapterSlug,
   locateQuote,
   markupHandoff,
@@ -130,5 +132,57 @@ describe('markupHandoff', () => {
     expect(markupHandoffMode(revise)).toBe('revise');
     expect(markupHandoffMode(discuss)).toBe('discuss');
     expect(markupHandoffMode('Markup on Ch 4 is great')).toBeNull();
+  });
+});
+
+describe('foldEarlierMarkups', () => {
+  const send = (title: string, path: string, notes: string[], mode: 'discuss' | 'revise' = 'revise') =>
+    markupHandoff({
+      chapterTitle: title,
+      chapterPath: path,
+      mode,
+      comments: notes.map((note, i) => ({ comment: comment({ id: `c${i}`, note }), at: null, changed: false })),
+    });
+
+  it('keeps only the newest markup on a chapter in full', () => {
+    const first = send('Ch 4', 'chapters/04-return/draft.md', ['old one', 'old two']);
+    const second = send('Ch 4', 'chapters/04-return/draft.md', ['new one']);
+    const out = foldEarlierMarkups([
+      { role: 'user', content: first },
+      { role: 'assistant', content: 'Done.' },
+      { role: 'user', content: second },
+      { role: 'assistant', content: 'Done again.' },
+      { role: 'user', content: 'You missed one.' },
+    ]);
+    expect(out[0].content).toBe(foldedMarkupNote('Ch 4', 2));
+    expect(out[0].content).not.toContain('old one');
+    expect(out.slice(1).map((m) => m.content)).toEqual(['Done.', second, 'Done again.', 'You missed one.']);
+  });
+
+  it('leaves a markup alone when it is the only one on its chapter', () => {
+    const ch4 = send('Ch 4', 'chapters/04-return/draft.md', ['four']);
+    const ch5 = send('Ch 5', 'chapters/05-next/draft.md', ['five']);
+    const messages = [{ role: 'user', content: ch4 }, { role: 'user', content: ch5 }];
+    expect(foldEarlierMarkups(messages)).toEqual(messages);
+  });
+
+  it('folds a discussed markup once the chapter is marked up again, and keeps other fields', () => {
+    const talk = send('Ch 4', 'chapters/04-return/draft.md', ['one'], 'discuss');
+    const revise = send('Ch 4', 'chapters/04-return/draft.md', ['one'], 'revise');
+    const out = foldEarlierMarkups([
+      { role: 'user', content: talk, id: 'a' },
+      { role: 'user', content: revise, id: 'b' },
+    ]);
+    expect(out[0]).toEqual({ role: 'user', content: foldedMarkupNote('Ch 4', 1), id: 'a' });
+    expect(out[1].content).toBe(revise);
+  });
+
+  it('ignores a reply that quotes a markup', () => {
+    const quoted = send('Ch 4', 'chapters/04-return/draft.md', ['one']);
+    const messages = [
+      { role: 'assistant', content: quoted },
+      { role: 'user', content: send('Ch 4', 'chapters/04-return/draft.md', ['two']) },
+    ];
+    expect(foldEarlierMarkups(messages)).toEqual(messages);
   });
 });

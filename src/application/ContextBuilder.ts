@@ -22,6 +22,7 @@ import { TokenEstimator } from './context/TokenEstimator';
 import { summaryForAgent } from '@domain/compaction';
 import { CHANGE_RECORD_HEADING, ownChangeListNote, splitChangeRecord, type PastToolCall } from '@domain/changeRecord';
 import { NO_FILES_CHANGED_NOTE } from '@domain/fileChangeClaims';
+import { foldEarlierMarkups } from '@domain/markup';
 
 /**
  * ContextBuilder — Builds a lean system prompt with a file manifest
@@ -362,6 +363,8 @@ Key file paths:
     summary?: { content: string; messagesCovered: number },
   ): { history: { role: MessageRole; content: string }[]; dropped: number } {
     const lead = summary ? summaryForAgent(summary.content, summary.messagesCovered) : [];
+    // An older markup on a chapter gives way to the newest one (see foldEarlierMarkups).
+    messages = foldEarlierMarkups(messages);
     if (messages.length === 0) return { history: lead, dropped: 0 };
 
     // No budget (tests, or a caller without one): the old fixed rules.
