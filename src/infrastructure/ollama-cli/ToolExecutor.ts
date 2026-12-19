@@ -7,7 +7,7 @@ import { WebSearcher } from './WebSearcher';
 import { BOOK_ARCHIVE_DIR, looseNameKey } from '@domain/bookPaths';
 import { ALREADY_MADE_PREFIX, alreadyMade, closestPassage, findEditTarget, copyDifferences, doubledParagraphs, trimReplacementLikeOld } from './editMatch';
 import { latexSymbolsToUnicode } from '@domain/latexSymbols';
-import { REWRITE_REFUSED_REASON, evidenceLine, excerpt, failureReason, makesGood, unresolvedFailures, type RecordedChange } from '@domain/changeRecord';
+import { CHANGED_SINCE_READ_PREFIX, NOT_READ_PREFIX, REWRITE_REFUSED_REASON, evidenceLine, excerpt, failureReason, makesGood, unresolvedFailures, type RecordedChange } from '@domain/changeRecord';
 import { AGENT_TASK_STATUSES, taskListLines, type ChatTaskHost, type ChatTaskStatus } from '@domain/chatTasks';
 
 /**
@@ -112,6 +112,22 @@ export class ToolExecutor {
     return [...this.log];
   }
 
+  /**
+   * Each file's text as this reply last saw it: what a Read returned, or what
+   * its own Write or Edit left. A file that differs from this was changed by
+   * someone else (the author, typing while the agent works) since the agent
+   * last looked, so its picture of the file is out of date.
+   */
+  private readonly seen = new Map<string, string>();
+
+  /** Refuses a change to a file that changed since this reply last read it; null when the file is as last seen. */
+  private changedSinceRead(absPath: string, filePath: string, now: string): string | null {
+    const lastSeen = this.seen.get(absPath);
+    if (lastSeen === undefined || lastSeen === now) return null;
+    return `${CHANGED_SINCE_READ_PREFIX} ${filePath} has changed since you last read it: the author (or something else) changed it while you were working. `
+      + 'Read it again, then make this change from the current text, keeping what changed.';
+  }
+
   private async rememberOriginal(target: { absPath: string; path: string }): Promise<void> {
     if (this.originals.has(target.absPath)) return;
     this.originals.set(target.absPath, { path: target.path, before: await readIfExists(target.absPath) });
@@ -196,6 +212,7 @@ export class ToolExecutor {
   private async executeRead(args: Record<string, unknown>): Promise<ToolResult> {
     const target = await this.resolveNearMiss(this.requireString(args, 'file_path', ['path', 'file']));
     const content = await fs.readFile(target.absPath, 'utf-8');
+    this.seen.set(target.absPath, content);
     return {
       toolName: 'Read',
       filePath: target.path,
@@ -258,6 +275,7 @@ export class ToolExecutor {
       const added = content.replace(/^\s+/, '').replace(/\s+$/, '');
       const joined = existing && existing.trim() ? `${existing.replace(/\s+$/, '')}\n\n${added}\n` : `${added}\n`;
       await fs.writeFile(absPath, joined, 'utf-8');
+      if (this.seen.has(absPath) && this.seen.get(absPath) === existing) this.seen.set(absPath, joined);
       const addedWords = added.split(/\s+/).filter(Boolean).length;
       const total = joined.split(/\s+/).filter(Boolean).length;
       this.log.push({ kind: 'write', path: filePath, created: existing === null, words: addedWords, appended: existing !== null });
@@ -286,11 +304,20 @@ export class ToolExecutor {
       };
     }
 
+    // Writing a file whole replaces it: refuse if it changed since the agent read it.
+    const current = await readIfExists(absPath);
+    const stale = current !== null ? this.changedSinceRead(absPath, filePath, current) : null;
+    if (stale) {
+      this.log.push({ kind: 'failed', path: filePath, tool: 'Write', reason: failureReason(stale) });
+      return { toolName: 'Write', filePath, isWrite: false, content: stale, isError: true };
+    }
+
     // Ensure parent directory exists
     await fs.mkdir(path.dirname(absPath), { recursive: true });
     await this.rememberOriginal(target);
-    const existedBefore = (await readIfExists(absPath)) !== null;
+    const existedBefore = current !== null;
     await fs.writeFile(absPath, content, 'utf-8');
+    this.seen.set(absPath, content);
     this.log.push({ kind: 'write', path: filePath, created: !existedBefore, words: content.split(/\s+/).filter(Boolean).length });
 
     return {
@@ -322,6 +349,8 @@ export class ToolExecutor {
       this.log.push({ kind: 'failed', path: filePath, tool: 'Edit', before: oldString, after: newString, reason: failureReason(content) });
       return { toolName: 'Edit', filePath, isWrite: false, content, isError: true };
     };
+    const stale = this.changedSinceRead(absPath, filePath, existing);
+    if (stale) return failed(stale);
     if (match.kind === 'none') {
       // The new text is already there: this change was made earlier (a model
       // often repeats an edit it has already made). Not a failure to retry.
@@ -345,10 +374,17 @@ export class ToolExecutor {
     if (match.kind === 'multiple') {
       return failed(`Edit failed: old_string appears multiple times in ${filePath}. Provide more context to make it unique.`);
     }
+    // A passage that is words off from the file is only taken as meant for it
+    // when the agent has the file's current text in front of it.
+    if (match.kind === 'near' && !this.seen.has(absPath)) {
+      return failed(`${NOT_READ_PREFIX} ${filePath} in this reply, and old_string isn't an exact copy of it `
+        + `(${match.differences} word${match.differences === 1 ? ' differs' : 's differ'}). Read the file, then copy old_string exactly from it.`);
+    }
     const replacement = match.kind === 'loose' || match.kind === 'near' ? trimReplacementLikeOld(oldString, newString) : newString;
     const updated = existing.slice(0, match.start) + replacement + existing.slice(match.end);
     await this.rememberOriginal(target);
     await fs.writeFile(absPath, updated, 'utf-8');
+    this.seen.set(absPath, updated);
     this.log.push({ kind: 'edit', path: filePath, before: existing.slice(match.start, match.end), after: replacement });
 
     const looseNote = match.kind === 'loose'
