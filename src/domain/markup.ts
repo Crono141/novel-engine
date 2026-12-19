@@ -182,6 +182,16 @@ function shortQuote(quote: string): string {
 
 const HANDOFF_PATTERN = /^Markup on (.+): (\d+) comments?, to (discuss|revise)\. \(Sent by the app\.\)/;
 
+/**
+ * Every markup carries all the comments still open on the chapter, so the
+ * newest one is the whole of it: earlier markups and the talk about them are
+ * done (their comments were cleared or sent again here).
+ */
+export const LATEST_MARKUP_ONLY =
+  'These comments are the whole markup. If this conversation has an earlier markup on this chapter, it is done: '
+  + 'any comment I still wanted is in this list again, and the rest I cleared. Work only from the comments here '
+  + "(and my note, if there is one), not from an earlier markup or what was said about it.";
+
 const KINDS = [
   '- a change to the prose of this chapter;',
   '- a note about the story itself (a fact, a character, the timeline, something later chapters must follow) that belongs in the backing docs: the story bible, the scene outline or the story plan in `source/`;',
@@ -222,7 +232,7 @@ export function markupHandoff(params: {
       lines.push(`${i + 1}. On "${shortQuote(comment.quote)}"${where}: ${note}`);
     }
   });
-  lines.push('', '---', '');
+  lines.push('', '---', '', LATEST_MARKUP_ONLY, '');
 
   if (mode === 'discuss') {
     lines.push(
@@ -261,7 +271,7 @@ const HANDOFF_CHAPTER_PATTERN = /^I read the whole chapter \(`([^`]+)`\)/m;
 export function foldedMarkupNote(chapterTitle: string, count: number): string {
   return `(Earlier markup on ${chapterTitle}: ${count} comment${count === 1 ? '' : 's'}, sent by the app. `
     + 'A later markup on this chapter replaces it: every comment the author still had open went out again with that one, '
-    + 'and the rest were cleared. Its comments are left out here; don\'t work from them.)';
+    + 'and the rest were cleared. Its comments are left out here; don\'t work from them, or from earlier replies about them.)';
 }
 
 /**
