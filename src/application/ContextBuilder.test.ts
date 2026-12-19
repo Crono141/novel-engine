@@ -287,3 +287,30 @@ describe('earlier work and the task list (local models)', () => {
     expect(result.conversationMessages[2].content).toContain('put the steps on the task list with TaskAdd, then work through them one at a time');
   });
 });
+
+describe('an older markup on the same chapter', () => {
+  it('reaches the model folded to one line, with a budget or without', async () => {
+    const { markupHandoff, foldedMarkupNote } = await import('@domain/markup');
+    const send = (note: string) => markupHandoff({
+      chapterTitle: 'Ch 4',
+      chapterPath: 'chapters/04-return/draft.md',
+      mode: 'revise',
+      comments: [{ comment: { id: note, note, quote: '', before: '', after: '', createdAt: '2026-12-17T00:00:00Z' }, at: null, changed: false }],
+    });
+    const messages = [
+      makeMessage('user', send('the first set')),
+      makeMessage('assistant', 'Done.'),
+      makeMessage('user', send('the second set')),
+    ];
+    const builder = new ContextBuilder();
+    for (const maxContextTokens of [undefined, 200_000]) {
+      const sent = builder.build({ agentName: 'Verity', agentSystemPrompt: 'V', manifest: makeManifest(), messages, maxContextTokens }).conversationMessages;
+      const all = sent.map((m) => m.content).join('\n');
+      expect(all).toContain(foldedMarkupNote('Ch 4', 1));
+      expect(all).not.toContain('the first set');
+      expect(all).toContain('the second set');
+    }
+    // The stored messages are untouched.
+    expect(messages[0].content).toContain('the first set');
+  });
+});
