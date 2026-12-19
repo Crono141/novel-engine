@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  LATEST_MARKUP_ONLY,
   foldEarlierMarkups,
   foldedMarkupNote,
   isMarkupChapterSlug,
@@ -95,12 +96,14 @@ describe('markupHandoff', () => {
     expect(message).toContain('backing docs');
     expect(message).toContain('just a reminder for me');
     expect(message).not.toContain("Don't change any files");
+    expect(message).toContain(LATEST_MARKUP_ONLY);
   });
 
   it('a discussion changes nothing', () => {
     const message = markupHandoff({ chapterTitle: 'Ch 4', chapterPath: 'p', comments: placed.slice(0, 1), mode: 'discuss' });
     expect(message).toContain('1 comment, to discuss.');
     expect(message).toContain("Don't change any files yet.");
+    expect(message).toContain(LATEST_MARKUP_ONLY);
   });
 
   it('shortens a very long passage', () => {
