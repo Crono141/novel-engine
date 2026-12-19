@@ -5,7 +5,7 @@ import { OLLAMA_TOOLS, TASK_TOOLS, WRITE_TOOLS, type OllamaToolDefinition } from
 import { BashEmulator } from './BashEmulator';
 import { WebSearcher } from './WebSearcher';
 import { BOOK_ARCHIVE_DIR, looseNameKey } from '@domain/bookPaths';
-import { ALREADY_MADE_PREFIX, alreadyMade, closestPassage, findEditTarget, copyDifferences, trimReplacementLikeOld } from './editMatch';
+import { ALREADY_MADE_PREFIX, alreadyMade, closestPassage, findEditTarget, copyDifferences, doubledParagraphs, trimReplacementLikeOld } from './editMatch';
 import { latexSymbolsToUnicode } from '@domain/latexSymbols';
 import { REWRITE_REFUSED_REASON, evidenceLine, excerpt, failureReason, makesGood, unresolvedFailures, type RecordedChange } from '@domain/changeRecord';
 import { AGENT_TASK_STATUSES, taskListLines, type ChatTaskHost, type ChatTaskStatus } from '@domain/chatTasks';
@@ -359,11 +359,17 @@ export class ToolExecutor {
         ? `Note: old_string was not an exact copy of the file (${match.differences} word${match.differences === 1 ? '' : 's'} differed); `
           + 'the passage in the file from its first words to its last was replaced. Next time, copy the passage exactly, or change a smaller part at a time.'
         : undefined;
+    const doubled = doubledParagraphs(existing, updated, replacement);
+    const doubledNote = doubled.length > 0
+      ? `Note: the file now has ${doubled.map((p) => `"${excerpt(p, 80)}"`).join(' and ')} twice, close together. `
+        + 'Your new text may run on past the end (or start before the start) of the text it replaced, repeating what was already next to it. '
+        + 'If the repeat isn\'t meant, remove one copy with another Edit.'
+      : undefined;
     return {
       toolName: 'Edit',
       filePath,
       isWrite: true,
-      content: [target.note, `Successfully edited ${filePath}`, looseNote, latexNote?.note].filter(Boolean).join('\n'),
+      content: [target.note, `Successfully edited ${filePath}`, looseNote, doubledNote, latexNote?.note].filter(Boolean).join('\n'),
       isError: false,
     };
   }

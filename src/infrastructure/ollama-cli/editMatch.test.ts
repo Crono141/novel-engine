@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { closestPassage, copyDifferences, findEditTarget, trimReplacementLikeOld } from './editMatch';
+import { closestPassage, copyDifferences, doubledParagraphs, findEditTarget, trimReplacementLikeOld } from './editMatch';
 
 describe('findEditTarget', () => {
   it('prefers an exact match', () => {
@@ -139,5 +139,26 @@ describe('a long passage copied almost exactly', () => {
     const hint = copyDifferences(file, copy);
     expect(hint).toContain('Where they differ (and 3 more):');
     expect(hint).toContain('(1) after "…lab where the light", yours has "softly", which the file doesn\'t');
+  });
+});
+
+describe('doubledParagraphs', () => {
+  const closing = '"Okay, Hana. We\'ll go out and compare notes."';
+  const before = `"Let me show you," she said.\n\nA paragraph the author added by hand.\n\n${closing}\n\nThe bell rang.\n`;
+
+  it("names an edge paragraph of the new text that now sits twice, close together", () => {
+    const replacement = `"Let me show you how," she said, softer now.\n\n${closing}`;
+    const after = before.replace('"Let me show you," she said.', replacement);
+    expect(doubledParagraphs(before, after, replacement)).toEqual([closing]);
+  });
+
+  it('leaves alone a paragraph kept as it was, one already there twice, and short lines', () => {
+    const kept = `${closing}\n\nThe bell rang, and rang again.`;
+    expect(doubledParagraphs(before, before.replace(`${closing}\n\nThe bell rang.`, kept), kept)).toEqual([]);
+    const twice = `${closing}\n\nMiddle.\n\n${closing}\n`;
+    const replacement = `${closing}\n\nMiddle, changed.`;
+    expect(doubledParagraphs(twice, twice.replace(`${closing}\n\nMiddle.`, replacement), replacement)).toEqual([]);
+    const short = `Yes.\n\nNo.\n\nYes.`;
+    expect(doubledParagraphs('Yes.\n\nNo.', short, short)).toEqual([]);
   });
 });

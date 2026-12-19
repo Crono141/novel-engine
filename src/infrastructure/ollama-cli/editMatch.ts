@@ -319,6 +319,38 @@ export function closestPassage(content: string, oldString: string): string | nul
   return passage.length > HINT_MAX_CHARS ? `${passage.slice(0, HINT_MAX_CHARS)}…` : passage;
 }
 
+/** Edge paragraphs shorter than this aren't checked for doubling ("Yes." can repeat). */
+const DOUBLED_MIN_CHARS = 20;
+/** Two copies this close (normalized characters apart) count as doubled. */
+const DOUBLED_WITHIN = 2000;
+
+/**
+ * Paragraphs at the start or end of an Edit's new text that the file now has
+ * twice, close together, where it had them once. A model that rewrites a
+ * passage from memory often lets its new text run on past the end of the
+ * text it replaced (or start before it), repeating the paragraph that was
+ * already next to it.
+ */
+export function doubledParagraphs(before: string, after: string, replacement: string): string[] {
+  const paragraphs = replacement.split(/\n\s*\n/).map((p) => p.trim()).filter((p) => p.length >= DOUBLED_MIN_CHARS);
+  if (paragraphs.length === 0) return [];
+  const edges = [...new Set([paragraphs[0], paragraphs[paragraphs.length - 1]])];
+  const was = normalize(before).text;
+  const now = normalize(after).text;
+  return edges.filter((p) => {
+    const needle = normalize(p).text;
+    const at = allOccurrences(now, needle);
+    if (at.length < 2 || at.length <= allOccurrences(was, needle).length) return false;
+    return at.some((pos, i) => i > 0 && pos - at[i - 1] < DOUBLED_WITHIN);
+  });
+}
+
+function allOccurrences(haystack: string, needle: string): number[] {
+  const found: number[] = [];
+  for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + needle.length)) found.push(at);
+  return found;
+}
+
 /** How an Edit's result starts when the change was already made. */
 export const ALREADY_MADE_PREFIX = 'No change needed:';
 

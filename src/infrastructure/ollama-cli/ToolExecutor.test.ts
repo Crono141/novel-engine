@@ -176,6 +176,19 @@ describe('ToolExecutor dispatch + sandbox', () => {
     expect(failed.content).toContain('the file has "jars wait" where yours has "bottles stand"');
   });
 
+  it('Edit says when its new text runs on and doubles the paragraph next to it', async () => {
+    const closing = '"Okay, Hana. We\'ll go out and compare notes."';
+    await fs.writeFile(path.join(tempDir, 'draft.md'), `"Let me show you," she said.\n\nI wasn't sure what to think.\n\n${closing}\n`, 'utf-8');
+    const ok = await call('Edit', {
+      file_path: 'draft.md',
+      old_string: '"Let me show you," she said.',
+      new_string: `"Let me show you how," she said.\n\n${closing}`,
+    });
+    expect(ok).toMatchObject({ isError: false, isWrite: true });
+    expect(ok.content).toContain(`Note: the file now has "${closing}" twice, close together.`);
+    expect(ok.content).toContain('remove one copy with another Edit');
+  });
+
   it('a failed Edit is not a write and shows the closest passage', async () => {
     await fs.writeFile(
       path.join(tempDir, 'draft.md'),
