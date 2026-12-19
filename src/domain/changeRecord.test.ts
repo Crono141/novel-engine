@@ -41,6 +41,17 @@ describe('formatChangeRecord', () => {
     ];
     expect(unresolvedFailures(changes)).toEqual([]);
   });
+
+  it('a repeat of an edit already made earlier in the reply is not a failure', () => {
+    const passage = 'I felt my posture stiffen, my shoulders squaring as I fought the urge to lean toward Hiro.';
+    const better = 'I felt my posture stiffen, my shoulders squaring against the pull of the day ahead.';
+    const changes: RecordedChange[] = [
+      { kind: 'edit', path: CH2, before: passage, after: better },
+      { kind: 'failed', path: CH2, tool: 'Edit', before: passage, after: better, reason: "the text it replaces wasn't found in the file" },
+    ];
+    expect(unresolvedFailures(changes)).toEqual([]);
+    expect(formatChangeRecord(changes)).not.toContain('Not made');
+  });
 });
 
 describe('helpers', () => {

@@ -191,3 +191,17 @@ export function closestPassage(content: string, oldString: string): string | nul
   const passage = lines.slice(best.from, best.to + 1).join('\n');
   return passage.length > HINT_MAX_CHARS ? `${passage.slice(0, HINT_MAX_CHARS)}…` : passage;
 }
+
+/** How an Edit's result starts when the change was already made. */
+export const ALREADY_MADE_PREFIX = 'No change needed:';
+
+/**
+ * Whether an Edit whose old text isn't in the file was already made: its new
+ * text is there instead (ignoring quote, dash and spacing differences). Short
+ * new texts don't count — a few words can turn up anywhere.
+ */
+export function alreadyMade(content: string, newString: string): boolean {
+  const text = newString.trim();
+  if (text.length < 20) return false;
+  return findEditTarget(content, text).kind !== 'none';
+}
