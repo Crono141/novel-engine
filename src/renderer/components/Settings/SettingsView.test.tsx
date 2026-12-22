@@ -158,6 +158,44 @@ describe('SettingsView', () => {
     expect(bridge.providers.setDefault).not.toHaveBeenCalled();
   });
 
+  const renderWithBudgets = () => renderSettings({
+    stores: [[useSettingsStore, {
+      settings: makeAppSettings({
+        activeProviderId: 'prov-a' as ProviderId,
+        model: 'prov-a-model',
+        agentThinkingBudgets: { Lumen: 24000, Sable: 12345 },
+        providerActivation: { primary: ['prov-a' as ProviderId], secondary: ['prov-a' as ProviderId], agents: ['prov-b' as ProviderId] },
+      }),
+    }]],
+  });
+
+  it('each agent can have its own thinking budget beside its model', async () => {
+    const { bridge } = renderWithBudgets();
+    const sable = await screen.findByRole('combobox', { name: 'Thinking budget for Sable' });
+    // A stored value that isn't one of the choices still shows.
+    expect(sable).toHaveValue('12345');
+    const forge = screen.getByRole('combobox', { name: 'Thinking budget for Forge' });
+    expect(forge).toHaveValue('');
+    expect(screen.getByRole('option', { name: 'Think: default (8k)' })).toBeInTheDocument();
+
+    fireEvent.change(forge, { target: { value: '16000' } });
+    await waitFor(() => expect(bridge.settings.update).toHaveBeenCalledWith({
+      agentThinkingBudgets: { Lumen: 24000, Sable: 12345, Forge: 16000 },
+    }));
+  });
+
+  it("an agent's thinking budget can be set back to its default", async () => {
+    const { bridge } = renderWithBudgets();
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Thinking budget for Lumen' }), { target: { value: '' } });
+    await waitFor(() => expect(bridge.settings.update).toHaveBeenCalledWith({ agentThinkingBudgets: { Sable: 12345 } }));
+  });
+
+  it("an agent's thinking budget can be turned off", async () => {
+    const { bridge } = renderWithBudgets();
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Thinking budget for Sable' }), { target: { value: '0' } });
+    await waitFor(() => expect(bridge.settings.update).toHaveBeenCalledWith({ agentThinkingBudgets: { Lumen: 24000, Sable: 0 } }));
+  });
+
   it("a provider an agent's model comes from can't be switched off for agents; an unavailable choice still shows", async () => {
     renderSettings({
       stores: [[useSettingsStore, {

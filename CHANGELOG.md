@@ -4,6 +4,34 @@ All notable changes to Novel Engine are documented here.
 
 ---
 
+## [2026-12-22] — Per-agent thinking budget beside the model picker; effort-level models on llama-server
+
+### Summary
+
+Models differ a lot in how much thinking they need (Qwen4 honours a token budget; Muse Glimmer 1.5 ignores it and thinks 11–20k tokens at its default effort), so each creative agent can now have its own thinking budget, chosen beside its model in Writing → Agent Models. On llama-server, the thinking budget is now added to `max_tokens` (llama-server counts reasoning against it, so Verity's 10,000 budget against the 8,192 cap could end a call before the answer), and models whose chat template takes a `reasoning_effort` level instead of `enable_thinking` (Muse Glimmer) get an effort level for the budget, limited to the levels the template accepts.
+
+### Added
+- `src/domain/types.ts` — `AppSettings.agentThinkingBudgets?: Partial<Record<CreativeAgentName, number>>`.
+- `src/domain/agentModels.ts` — `withAgentThinkingBudget()` sets one agent's budget (rounded, ≥ 0) or clears it back to the default.
+- `src/infrastructure/llama-server/LlamaServerClient.ts` — `thinkingStyleOf()` (reads a chat template: `budget` style, or `effort` style with the accepted levels when the template reads `reasoning_effort` and not `enable_thinking`), `reasoningEffortFor()` (0 → off, < 1.5k low, < 8k medium, < 20k high, else xhigh; nearest accepted level, lower first), `maxTokensWithThinking()`, and `getThinkingStyle(model)` (from `/props?model=`, then `/props`; cached per model; 180 s timeout since a router may be loading the model).
+- `src/renderer/components/Settings/ModelSelectionSection.tsx` — a "Think" select beside each agent's model: default (shows the agent's built-in budget), Off, 2k–32k; a stored value outside the list still shows.
+
+### Changed
+- `src/application/thinkingBudget.ts` — `resolveThinkingBudget(settings, agentName, agentDefault, perMessageOverride?)`; the agent's own budget ranks below the per-message override and above the global enable/override switches. All call sites (ChatService, MultiCallOrchestrator, AuditService, HotTakeService, PitchRoomService, AdhocRevisionService, HelperService) pass the agent name. RevisionQueueService (Verity sessions) and SourceGenerationService now use it too instead of their own inline rules (SourceGenerationService therefore honours the global override as well). The chapter audit keeps its fixed `VERITY_AUDIT_THINKING_BUDGET` with a no-thinking retry.
+- `src/infrastructure/llama-server/LlamaServerClient.ts` — `max_tokens` is the output cap plus the thinking budget when one is set; `thinkingRequestFields(budget, style)` sends effort-style templates only `chat_template_kwargs.reasoning_effort`. Budget-style templates (Qwen, Gemma) get the same fields as before — sending `reasoning_effort` to Qwen4's template is a template error (it accepts xhigh/high/low/off and rejects it next to `enable_thinking: false`), which is why the style is read first.
+
+### Tests
+- `thinkingBudget.test.ts` — own-budget precedence cases. `agentModels.test.ts` — `withAgentThinkingBudget`. `LlamaServerClient.test.ts` — effort mapping, nearest accepted level, template style detection, one `/props` read per model, `max_tokens` with thinking. `SettingsView.test.tsx` — the Think select sets, clears and turns off a budget.
+
+### Architecture Impact
+- None — no new IPC channels or services; one new optional settings field.
+
+### Migration Notes
+- None. Settings without `agentThinkingBudgets` behave as before. On llama-server, calls with a thinking budget now ask for up to `maxTokens + budget` output tokens.
+- Behind the VRAM arbiter, `/props?model=` answers only for a loaded model, so the first call to an effort-style model that isn't loaded yet goes out with budget-style fields (the template default effort); its style is read and cached from the next turn on.
+
+---
+
 ## [2026-07-23] — Auto-draft retries transient audit/fix failures and respects active provider for model resolution
 
 ### Summary

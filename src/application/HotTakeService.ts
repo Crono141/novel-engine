@@ -107,7 +107,7 @@ export class HotTakeService implements IHotTakeService {
       content: m.content,
     }));
 
-    const thinkingBudget = resolveThinkingBudget(appSettings, agent.thinkingBudget, params.thinkingBudgetOverride);
+    const thinkingBudget = resolveThinkingBudget(appSettings, 'Ghostlight', agent.thinkingBudget, params.thinkingBudgetOverride);
 
     const stream = this.streamManager.startStream(
       {
@@ -180,7 +180,7 @@ export class HotTakeService implements IHotTakeService {
       `for ${chapters.length} chapters, model=${model}`,
     );
 
-    const thinkingBudget = resolveThinkingBudget(appSettings, agent.thinkingBudget, params.thinkingBudgetOverride);
+    const thinkingBudget = resolveThinkingBudget(appSettings, 'Ghostlight', agent.thinkingBudget, params.thinkingBudgetOverride);
     const scratchFiles: string[] = [];
 
     // ── Read batches ──────────────────────────────────────────────────

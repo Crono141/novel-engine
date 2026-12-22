@@ -118,6 +118,7 @@ export class HelperService implements IHelperService {
 
     const thinkingBudget = resolveThinkingBudget(
       appSettings,
+      'Helper',
       AGENT_REGISTRY.Helper.thinkingBudget,
       undefined,
     );

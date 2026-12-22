@@ -92,17 +92,74 @@ function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/** Reasoning effort levels, least thinking first, as chat templates name them. */
+const EFFORT_LEVELS = ['off', 'low', 'medium', 'high', 'xhigh'] as const;
+export type ReasoningEffort = typeof EFFORT_LEVELS[number];
+
+/**
+ * How a model's chat template takes the thinking setting. `budget` is the
+ * usual case (`enable_thinking` + `thinking_budget_tokens`, Qwen, Gemma).
+ * `effort` is a template that reads only `reasoning_effort` (Muse Glimmer),
+ * with the levels it accepts: it ignores a token budget and can't be switched
+ * off, and an unknown level is a template error.
+ */
+export type ThinkingStyle = { kind: 'budget' } | { kind: 'effort'; efforts: readonly ReasoningEffort[] };
+
+/** Read the thinking style from a chat template's source. */
+export function thinkingStyleOf(chatTemplate: string | undefined): ThinkingStyle {
+  if (!chatTemplate || !chatTemplate.includes('reasoning_effort') || chatTemplate.includes('enable_thinking')) {
+    return { kind: 'budget' };
+  }
+  const efforts = EFFORT_LEVELS.filter((level) => new RegExp(`['"]${level}['"]`).test(chatTemplate));
+  return efforts.length > 0 ? { kind: 'effort', efforts } : { kind: 'budget' };
+}
+
+/**
+ * The effort level a budget stands for (0 = off). Measured on Glimmer 1.5:
+ * medium thinks ~2k tokens, high 11–16k, xhigh 14–20k. With `accepted`, the
+ * nearest accepted level at or below it (or the lowest one above it).
+ */
+export function reasoningEffortFor(thinkingBudget: number, accepted: readonly ReasoningEffort[] = EFFORT_LEVELS): ReasoningEffort {
+  const wanted: ReasoningEffort = thinkingBudget <= 0 ? 'off'
+    : thinkingBudget < 1500 ? 'low'
+    : thinkingBudget < 8000 ? 'medium'
+    : thinkingBudget < 20000 ? 'high'
+    : 'xhigh';
+  const at = EFFORT_LEVELS.indexOf(wanted);
+  for (let i = at; i >= 0; i--) if (accepted.includes(EFFORT_LEVELS[i])) return EFFORT_LEVELS[i];
+  for (let i = at + 1; i < EFFORT_LEVELS.length; i++) if (accepted.includes(EFFORT_LEVELS[i])) return EFFORT_LEVELS[i];
+  return wanted;
+}
+
 /**
  * The writer's thinking setting, in llama-server's terms. 0 turns thinking
  * off (`enable_thinking: false`, which reasoning models' chat templates read);
  * a positive budget caps it (`thinking_budget_tokens`); no value leaves the
- * server's own setting. Servers and templates that don't know a field ignore it.
+ * server's own setting. A template that takes an effort level instead gets
+ * `reasoning_effort` for the budget and nothing else. Servers and templates
+ * that don't know a field ignore it.
  */
-export function thinkingRequestFields(thinkingBudget: number | undefined): Record<string, unknown> {
+export function thinkingRequestFields(thinkingBudget: number | undefined, style: ThinkingStyle = { kind: 'budget' }): Record<string, unknown> {
   if (thinkingBudget === undefined) return {};
+  if (style.kind === 'effort') {
+    return { chat_template_kwargs: { reasoning_effort: reasoningEffortFor(thinkingBudget, style.efforts) } };
+  }
   if (thinkingBudget <= 0) return { chat_template_kwargs: { enable_thinking: false } };
   return { thinking_budget_tokens: Math.round(thinkingBudget) };
 }
+
+/**
+ * llama-server counts reasoning against `max_tokens`, so a call that may think
+ * gets its thinking budget on top of the answer's output cap. Without this a
+ * budget larger than the cap (Verity's 10,000 against 8,192) or a model that
+ * overruns its budget ends the call before the answer is written.
+ */
+export function maxTokensWithThinking(maxTokens: number, thinkingBudget: number | undefined): number {
+  return thinkingBudget !== undefined && thinkingBudget > 0 ? maxTokens + Math.round(thinkingBudget) : maxTokens;
+}
+
+/** How long (ms) to wait for /props when reading a model's chat template (a router may be loading it). */
+const THINKING_STYLE_TIMEOUT_MS = 180_000;
 
 /** How long (ms) to wait with no stream data before warning the user. */
 const INACTIVITY_WARNING_MS = 90_000;
@@ -145,6 +202,8 @@ export class LlamaServerClient implements IModelProvider {
    * ('' = the server default). Only real (positive) values are cached.
    */
   private serverContextWindows: Map<string, number> = new Map();
+  /** Thinking style read from each model's chat template (/props), keyed by model id. */
+  private thinkingStyles: Map<string, ThinkingStyle> = new Map();
 
   constructor(
     private booksDir: string,
@@ -166,6 +225,7 @@ export class LlamaServerClient implements IModelProvider {
     this.baseUrl = url.startsWith('http') ? url : `http://${url}`;
     this._available = null;
     this.serverContextWindows.clear();
+    this.thinkingStyles.clear();
   }
 
   async isAvailable(): Promise<boolean> {
@@ -243,6 +303,35 @@ export class LlamaServerClient implements IModelProvider {
       );
     }
     return undefined;
+  }
+
+  /**
+   * How the model's chat template takes the thinking setting, from its
+   * /props (`/props?model=<id>` in router mode, then the bare /props).
+   * Asked before a call's first request, so in router mode it may wait for the
+   * model to load (which the request would do anyway). Anything unreadable
+   * counts as the usual budget style and is asked again next time; a read
+   * template is cached per model until the base URL changes.
+   */
+  async getThinkingStyle(model: string, signal?: AbortSignal): Promise<ThinkingStyle> {
+    const cached = this.thinkingStyles.get(model);
+    if (cached) return cached;
+    const timeout = AbortSignal.timeout(THINKING_STYLE_TIMEOUT_MS);
+    for (const url of [`${this.baseUrl}/props?model=${encodeURIComponent(model)}`, `${this.baseUrl}/props`]) {
+      try {
+        const resp = await fetch(url, { method: 'GET', signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+        if (!resp.ok) continue;
+        const data = await resp.json() as { chat_template?: unknown };
+        if (typeof data.chat_template === 'string' && data.chat_template.length > 0) {
+          const style = thinkingStyleOf(data.chat_template);
+          this.thinkingStyles.set(model, style);
+          return style;
+        }
+      } catch {
+        if (signal?.aborted) break;
+      }
+    }
+    return { kind: 'budget' };
   }
 
   /**
@@ -819,6 +908,8 @@ export class LlamaServerClient implements IModelProvider {
     tools: OllamaToolDefinition[];
   }): Promise<TurnResult> {
     const { model, apiMessages, maxTokens, thinkingBudget, controller, tracker, wrappedOnEvent, turn } = params;
+    // Only needed when there is a thinking setting to send; cached per model after the first read.
+    const thinkingStyle = thinkingBudget === undefined ? undefined : await this.getThinkingStyle(model, controller.signal);
 
     // Convert tool definitions to OpenAI format
     const tools = params.tools.map((t) => ({
@@ -836,10 +927,10 @@ export class LlamaServerClient implements IModelProvider {
       body: JSON.stringify({
         model,
         messages: apiMessages,
-        max_tokens: maxTokens,
+        max_tokens: maxTokensWithThinking(maxTokens, thinkingBudget),
         stream: true,
         ...(tools.length > 0 ? { tools } : {}),
-        ...thinkingRequestFields(thinkingBudget),
+        ...thinkingRequestFields(thinkingBudget, thinkingStyle),
       }),
       signal: controller.signal,
       // @ts-expect-error -- undici dispatcher is valid for Node.js fetch but not in DOM types

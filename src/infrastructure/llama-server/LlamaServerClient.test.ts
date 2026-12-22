@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IDatabaseService } from '@domain/interfaces';
 import type { StreamEvent } from '@domain/types';
-import { LlamaServerClient, isDroppedConnection, thinkingRequestFields } from './LlamaServerClient';
+import { LlamaServerClient, isDroppedConnection, maxTokensWithThinking, reasoningEffortFor, thinkingRequestFields, thinkingStyleOf } from './LlamaServerClient';
 import { rawStreamResponse, sseBody } from '../../test/fixtures/ollama-responses';
 import { cleanupTempDirs, makeTempDir } from '../../test/tempDir';
 import { CHANGE_RECORD_HEADING } from '@domain/changeRecord';
@@ -130,6 +130,17 @@ describe('single-turn streaming', () => {
     expect((body.messages as Json[])[0]).toEqual({ role: 'system', content: 'You are Verity.' });
   });
 
+  it('sends the thinking budget on top of the output cap', async () => {
+    stubFetch([() => rawStreamResponse([sseBody([contentDelta('Done.'), finishChunk()])])]);
+
+    await send({ thinkingBudget: 10000 });
+
+    const body = chatBody();
+    expect(body.max_tokens).toBe(14096);
+    expect(body.thinking_budget_tokens).toBe(10000);
+    expect(body).not.toHaveProperty('chat_template_kwargs');
+  });
+
   it('reports an error the server sends partway through, instead of skipping it', async () => {
     stubFetch([
       () => rawStreamResponse([sseBody([contentDelta('{"chap'), { error: { code: 500, message: 'the request exceeds the available context size' } }])]),
@@ -167,6 +178,56 @@ describe('single-turn streaming', () => {
     expect(thinkingRequestFields(0)).toEqual({ chat_template_kwargs: { enable_thinking: false } });
     expect(thinkingRequestFields(-5)).toEqual({ chat_template_kwargs: { enable_thinking: false } });
     expect(thinkingRequestFields(1024.4)).toEqual({ thinking_budget_tokens: 1024 });
+  });
+
+  it('thinkingRequestFields sends only an accepted effort level to effort-style templates', () => {
+    const glimmer = { kind: 'effort', efforts: ['low', 'medium', 'high', 'xhigh'] } as const;
+    expect(thinkingRequestFields(undefined, glimmer)).toEqual({});
+    expect(thinkingRequestFields(0, glimmer)).toEqual({ chat_template_kwargs: { reasoning_effort: 'low' } });
+    expect(thinkingRequestFields(4000, glimmer)).toEqual({ chat_template_kwargs: { reasoning_effort: 'medium' } });
+    expect(thinkingRequestFields(16000, glimmer)).toEqual({ chat_template_kwargs: { reasoning_effort: 'high' } });
+    expect(thinkingRequestFields(24000, glimmer)).toEqual({ chat_template_kwargs: { reasoning_effort: 'xhigh' } });
+  });
+
+  it.each([[0, 'off'], [1, 'low'], [1499, 'low'], [1500, 'medium'], [7999, 'medium'], [8000, 'high'], [19999, 'high'], [20000, 'xhigh']] as const)(
+    'reasoningEffortFor(%i) is %s', (budget, effort) => {
+      expect(reasoningEffortFor(budget)).toBe(effort);
+    },
+  );
+
+  it('reasoningEffortFor picks the nearest accepted level, lower first', () => {
+    expect(reasoningEffortFor(4000, ['off', 'low', 'high', 'xhigh'])).toBe('low');
+    expect(reasoningEffortFor(0, ['low', 'medium'])).toBe('low');
+    expect(reasoningEffortFor(30000, ['low', 'medium'])).toBe('medium');
+  });
+
+  it('thinkingStyleOf tells effort-only templates from budget ones', () => {
+    const glimmer = "{%- set reasoning_effort_map = {'low': 8, 'medium': 32, 'high': 256, 'xhigh': 512} -%}";
+    const qwen = "{%- if enable_thinking is false and reasoning_effort != 'off' -%}{{ raise_exception('xhigh, high, low and off') }}{% if reasoning_effort in ['xhigh', 'high', 'low', 'off'] %}";
+    expect(thinkingStyleOf(glimmer)).toEqual({ kind: 'effort', efforts: ['low', 'medium', 'high', 'xhigh'] });
+    expect(thinkingStyleOf(qwen)).toEqual({ kind: 'budget' });
+    expect(thinkingStyleOf('{{ messages }}')).toEqual({ kind: 'budget' });
+    expect(thinkingStyleOf(undefined)).toEqual({ kind: 'budget' });
+    expect(thinkingStyleOf('reasoning_effort without levels')).toEqual({ kind: 'budget' });
+  });
+
+  it('reads the template once per model and sends its effort level', async () => {
+    const reply = () => rawStreamResponse([sseBody([contentDelta('ok'), finishChunk()])]);
+    stubFetch([reply, reply], { chat_template: "{% set m = {'low': 8, 'medium': 32, 'high': 256, 'xhigh': 512} %}{{ m[reasoning_effort] }}" });
+
+    await send({ thinkingBudget: 16000 });
+    await send({ thinkingBudget: 0 });
+
+    expect(chatBody(0).chat_template_kwargs).toEqual({ reasoning_effort: 'high' });
+    expect(chatBody(0)).not.toHaveProperty('thinking_budget_tokens');
+    expect(chatBody(1).chat_template_kwargs).toEqual({ reasoning_effort: 'low' });
+    expect(fetchCalls.filter((c) => c.url.includes('/props?model=')).length).toBe(1);
+  });
+
+  it('maxTokensWithThinking adds the thinking budget to the output cap', () => {
+    expect(maxTokensWithThinking(8192, undefined)).toBe(8192);
+    expect(maxTokensWithThinking(8192, 0)).toBe(8192);
+    expect(maxTokensWithThinking(8192, 10000)).toBe(18192);
   });
 
   it('estimates tokens when the server sends no usage', async () => {

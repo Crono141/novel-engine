@@ -441,6 +441,12 @@ export type AppSettings = {
    * model for Ghostlight's first reads). Agents not listed use the primary.
    */
   agentModels?: Partial<Record<CreativeAgentName, string>>;
+  /**
+   * A thinking budget (tokens) for one agent instead of its built-in default,
+   * chosen beside its model in the Writing settings. 0 turns thinking off for
+   * that agent. Agents not listed use their default (AGENT_REGISTRY).
+   */
+  agentThinkingBudgets?: Partial<Record<CreativeAgentName, number>>;
   // Guided tour completion tracking
   completedTours: TourId[];             // which tours the user has finished
   // Saved prompt library
