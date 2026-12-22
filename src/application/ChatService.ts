@@ -391,7 +391,7 @@ export class ChatService implements IChatService {
       }
 
       // Step 7b: Determine thinking budget (needed for both context and CLI call)
-      const thinkingBudget = resolveThinkingBudget(appSettings, agent.thinkingBudget, params.thinkingBudgetOverride);
+      const thinkingBudget = resolveThinkingBudget(appSettings, agent.name, agent.thinkingBudget, params.thinkingBudgetOverride);
 
       // Step 7c: Phase-aware system prompt assembly for Verity
       let effectiveSystemPrompt = agent.systemPrompt;
@@ -1399,7 +1399,7 @@ export class ChatService implements IChatService {
     });
 
     try {
-      const thinkingBudget = resolveThinkingBudget(appSettings, agent.thinkingBudget, undefined);
+      const thinkingBudget = resolveThinkingBudget(appSettings, agent.name, agent.thinkingBudget, undefined);
 
       const stream = this.streamManager.startStream({
         conversationId,

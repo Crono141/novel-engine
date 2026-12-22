@@ -1,4 +1,5 @@
 import { nanoid } from 'nanoid';
+import { resolveThinkingBudget } from './thinkingBudget';
 import { createHash } from 'crypto';
 import type {
   RevisionPlan,
@@ -725,9 +726,7 @@ export class RevisionQueueService implements IRevisionQueueService {
         systemPrompt,
         messages: conversationMessages,
         maxTokens: settings.maxTokens,
-        thinkingBudget: settings.enableThinking
-          ? (settings.overrideThinkingBudget ? settings.thinkingBudget : verity.thinkingBudget)
-          : 0,
+        thinkingBudget: resolveThinkingBudget(settings, 'Verity', verity.thinkingBudget),
         maxTurns: AGENT_REGISTRY.Verity.maxTurns,
         onEvent: (event: StreamEvent) => {
           this.emit({ type: 'session:streamEvent', sessionId: session.id, event, conversationId: session.conversationId ?? undefined });

@@ -1,10 +1,17 @@
 import { useEffect, useState } from 'react';
 import type { CreativeAgentName, ModelInfo, ProviderId } from '@domain/types';
 import { AGENT_REGISTRY, CREATIVE_AGENT_NAMES } from '@domain/constants';
-import { withAgentModel } from '@domain/agentModels';
+import { withAgentModel, withAgentThinkingBudget } from '@domain/agentModels';
 import { isProviderSetUp, resolveProviderActivation, type ModelSection } from '@domain/providerActivation';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useProviderStore } from '../../stores/providerStore';
+
+/** Thinking budgets offered beside each agent's model (tokens; 0 = off). */
+const THINKING_BUDGET_CHOICES = [0, 2000, 4000, 8000, 16000, 24000, 32000];
+
+function formatBudget(tokens: number): string {
+  return tokens === 0 ? 'Off' : `${tokens / 1000}k`;
+}
 
 function SectionHeading({ children }: { children: React.ReactNode }): React.ReactElement {
   return <h3 className="mb-4 text-lg font-semibold text-zinc-900 dark:text-zinc-100">{children}</h3>;
@@ -78,6 +85,11 @@ export function ModelSelectionSection({ onOpenProviders, primaryOnly = false }: 
   };
   const handleSelectAgentModel = async (agent: CreativeAgentName, modelId: string): Promise<void> => {
     await update({ agentModels: withAgentModel(settings.agentModels, agent, modelId) });
+  };
+  const handleSelectAgentThinking = async (agent: CreativeAgentName, value: string): Promise<void> => {
+    await update({
+      agentThinkingBudgets: withAgentThinkingBudget(settings.agentThinkingBudgets, agent, value === '' ? undefined : Number(value)),
+    });
   };
 
   const handleToggle = async (section: ModelSection, providerId: ProviderId, active: boolean): Promise<void> => {
@@ -184,6 +196,7 @@ export function ModelSelectionSection({ onOpenProviders, primaryOnly = false }: 
   const agentProviders = setUp.filter((c) => activation.agents.includes(c.id) && c.enabled && c.models.length > 0);
   const renderAgentRow = (agent: CreativeAgentName) => {
     const chosen = settings.agentModels?.[agent] ?? '';
+    const ownBudget = settings.agentThinkingBudgets?.[agent];
     const offered = agentProviders.some((c) => c.models.some((m) => m.id === chosen));
     return (
       <div key={agent} className="flex items-center gap-3">
@@ -203,6 +216,22 @@ export function ModelSelectionSection({ onOpenProviders, primaryOnly = false }: 
             <optgroup key={config.id} label={config.name}>
               {config.models.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
             </optgroup>
+          ))}
+        </select>
+        <select
+          id={`agent-thinking-${agent}`}
+          aria-label={`Thinking budget for ${agent}`}
+          title="Thinking budget for this agent (tokens). Default follows the Thinking settings above."
+          value={ownBudget === undefined ? '' : String(ownBudget)}
+          onChange={(e) => void handleSelectAgentThinking(agent, e.target.value)}
+          className="w-36 flex-shrink-0 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+        >
+          <option value="">Think: default ({formatBudget(AGENT_REGISTRY[agent].thinkingBudget)})</option>
+          {ownBudget !== undefined && !THINKING_BUDGET_CHOICES.includes(ownBudget) && (
+            <option value={String(ownBudget)}>Think: {formatBudget(ownBudget)}</option>
+          )}
+          {THINKING_BUDGET_CHOICES.map((tokens) => (
+            <option key={tokens} value={String(tokens)}>Think: {formatBudget(tokens)}</option>
           ))}
         </select>
       </div>
@@ -257,7 +286,10 @@ export function ModelSelectionSection({ onOpenProviders, primaryOnly = false }: 
             <h4 className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">Agent Models</h4>
             <p className="mt-0.5 text-xs text-zinc-500">
               Give an agent its own model instead of the primary — for example, a different model for Ghostlight&apos;s first reads.
-              Switch on a provider here to choose from its models.
+              Switch on a provider here to choose from its models. Each agent&apos;s thinking budget can be set beside its model:
+              models differ a lot in how much thinking they need, and a budget set here wins over the Thinking settings (reading passes that run without thinking still do).
+              On llama-server the budget is added to the output cap, and models that take an effort level instead
+              (Muse Glimmer) get low under 1.5k, medium under 8k, high under 20k, xhigh above.
             </p>
           </div>
           {renderSection('agents', agentChoices)}

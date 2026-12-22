@@ -153,7 +153,7 @@ Owns the `activeStreams` map and the repetitive stream lifecycle pattern used by
 
 File: `src/application/thinkingBudget.ts`
 
-Pure function. Resolves the effective thinking budget for a CLI call with priority: per-message override → global override (settings) → per-agent default → undefined (disabled).
+Pure function, `resolveThinkingBudget(settings, agentName, agentDefault, perMessageOverride?)`. Resolves the effective thinking budget for a call with priority: per-message override → the agent's own budget (`settings.agentThinkingBudgets`, set beside its model) → 0 when thinking is disabled globally → global override (settings) → per-agent default. Multi-call steps with `thinkingBudgetOverride` (the lightweight read passes) still override all of these.
 
 ### ContextBuilder
 
