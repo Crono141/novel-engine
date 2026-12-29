@@ -56,7 +56,7 @@ import {
   outputTokensFor,
 } from '@domain/constants';
 import { randomPreparingStatus, randomWaitingStatus } from '@domain/statusMessages';
-import { ContextBuilder } from './ContextBuilder';
+import { BOOK_NOW_HEADING, ContextBuilder } from './ContextBuilder';
 import { StoryPlanningDigestBuilder } from './context/StoryPlanningDigest';
 import { TokenEstimator } from './context/TokenEstimator';
 import { ProtectedFileGuard, describeGuardReport, hasGuardFindings } from './ProtectedFileGuard';
@@ -431,7 +431,6 @@ export class ChatService implements IChatService {
           manifest,
           budgetTokens,
           canReadFiles: providerHasToolUse,
-          today: new Date().toISOString().slice(0, 10),
         });
         console.log(
           `[ChatService] Story planning digest: ~${digest.tokens} tokens (budget ${budgetTokens}, ` +
@@ -517,6 +516,7 @@ export class ChatService implements IChatService {
           maxContextTokens: contextWindow,
           authorEditsSection,
           readGuidance: isStoryPlanning ? STORY_PLANNING_READ_GUIDANCE : undefined,
+          today: isStoryPlanning ? new Date().toISOString().slice(0, 10) : undefined,
           toolHistory,
           taskList,
           bookReference,
@@ -813,6 +813,13 @@ export class ChatService implements IChatService {
    * Token budget for a story-planning digest: what is left of the context
    * window after the fixed prompt, the response, thinking, the standard
    * reserve and the conversation so far — clamped to sane bounds.
+   *
+   * The digest is in the system prompt, and a system prompt that changes
+   * makes a local model read the whole conversation again. So the room kept
+   * for the conversation grows in steps of a sixteenth of the window, not
+   * with every message: the digest changes only when the conversation crosses
+   * a step (on a large window, the digest's own cap is reached first and it
+   * doesn't change at all).
    */
   private storyPlanningDigestBudget(params: {
     contextWindow: number;
@@ -826,7 +833,8 @@ export class ChatService implements IChatService {
     const CONTEXT_BUILDER_OVERHEAD = 1_500;
     const fixed = estimator.estimate(params.fixedText) + CONTEXT_BUILDER_OVERHEAD;
     const conversation = params.messages.reduce((sum, m) => sum + estimator.estimate(m.content), 0);
-    const conversationReserve = Math.max(2_000, Math.min(conversation, Math.floor(params.contextWindow * 0.25)));
+    const step = Math.max(1_000, Math.floor(params.contextWindow / 16));
+    const conversationReserve = Math.max(2_000, Math.min(Math.ceil(conversation / step) * step, Math.floor(params.contextWindow * 0.25)));
     const available = params.contextWindow
       - fixed
       - (AGENT_RESPONSE_BUFFER[params.agentName] ?? CONTEXT_RESERVE_TOKENS)
@@ -1071,13 +1079,6 @@ export class ChatService implements IChatService {
   ): string | null {
     if (manifest.files.length === 0) return null;
 
-    const sourceFiles = manifest.files.filter(
-      (f) => f.path.startsWith('source/') && f.wordCount > 0,
-    );
-    const chapterFiles = manifest.files
-      .filter((f) => f.path.startsWith('chapters/') && f.path.endsWith('/draft.md'))
-      .sort((a, b) => a.path.localeCompare(b.path));
-
     const lines: string[] = [
       '---',
       '',
@@ -1093,23 +1094,10 @@ export class ChatService implements IChatService {
       '',
     ];
 
-    if (sourceFiles.length > 0) {
-      lines.push('### Source Files');
-      for (const f of sourceFiles) {
-        lines.push(`- \`${f.path}\` (${f.wordCount.toLocaleString()} words)`);
-      }
-      lines.push('');
-    }
-
-    if (chapterFiles.length > 0) {
-      const totalWords = chapterFiles.reduce((sum, f) => sum + f.wordCount, 0);
-      lines.push(`### Manuscript Chapters (${chapterFiles.length} chapters, ~${totalWords.toLocaleString()} words total)`);
-      for (const f of chapterFiles) {
-        const chapterName = f.path.replace('chapters/', '').replace('/draft.md', '');
-        lines.push(`- \`${f.path}\` — ${chapterName} (${f.wordCount.toLocaleString()} words)`);
-      }
-      lines.push('');
-    }
+    // Which files there are, and their word counts, change from turn to turn:
+    // they go in the book-now note (see ContextBuilder), not here, so this
+    // stays the same every turn.
+    lines.push(`The book's files and word counts are under "${BOOK_NOW_HEADING.replace(/^#+ /, '')}" (see Project Files above).`, '');
 
     if (outputFiles && outputFiles.length > 0) {
       // Report phases: read the whole book, write one document.
@@ -1125,11 +1113,6 @@ export class ChatService implements IChatService {
         'Nothing in this conversation is saved automatically: only your Write and Edit calls change files.',
       );
     }
-
-    console.log(
-      `[ChatService] File guidance: ${sourceFiles.length} source files, ` +
-      `${chapterFiles.length} chapters listed`,
-    );
 
     return lines.join('\n');
   }

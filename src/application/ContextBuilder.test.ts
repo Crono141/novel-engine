@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Message, ProjectManifest } from '@domain/types';
-import { ContextBuilder, localModelReminder } from './ContextBuilder';
+import { BOOK_NOW_HEADING, BOOK_NOW_NOTE_INTRO, ContextBuilder, localModelReminder } from './ContextBuilder';
 
 function makeManifest(files: { path: string; wordCount: number }[] = []): ProjectManifest {
   return {
@@ -120,8 +120,9 @@ describe('system prompt assembly', () => {
     expect(later.conversationMessages[0].content).toBe('Fix chapter 1');
     expect(msgs[2].content).toBe('Now tweak that line');
 
+    // The first message gets the book as it is now, but not the earlier-replies rule.
     const first = builder.build({ agentName: 'Verity', agentSystemPrompt: 'P', manifest: makeManifest(), messages: [makeMessage('user', 'Hi')] });
-    expect(first.conversationMessages.at(-1)!.content).toBe('Hi');
+    expect(first.conversationMessages.at(-1)!.content).toBe(`Hi\n\n${BOOK_NOW_NOTE_INTRO}\n\n${first.bookNowNote}`);
   });
 
   it('omits read guidance for non-creative agents and shows the empty-book note', () => {
@@ -261,12 +262,13 @@ describe('earlier work and the task list (local models)', () => {
     expect(result.systemPrompt).toContain('What you changed is on record');
   });
 
-  it('puts the task list in the instructions', () => {
+  it('sends the task list with the newest message, not in the instructions', () => {
     const result = builder.build({
       agentName: 'Verity', agentSystemPrompt: 'V', manifest: makeManifest(), messages, toolHistory: true,
       taskList: '## Task list for this chat (kept by Novel Engine)\n\n1. [x] Ch 1 verbs',
     });
-    expect(result.systemPrompt).toContain('1. [x] Ch 1 verbs');
+    expect(result.systemPrompt).not.toContain('1. [x] Ch 1 verbs');
+    expect(result.conversationMessages.at(-1)!.content).toContain('1. [x] Ch 1 verbs');
   });
 
   it('replaces a reply that described changes it never made with a placeholder', () => {
@@ -283,15 +285,18 @@ describe('earlier work and the task list (local models)', () => {
     expect(result.conversationMessages.map((m) => m.content.slice(0, 40))).toEqual([
       'Polish chapter 2.',
       '(Novel Engine: this reply described chan',
-      'Yes, please proceed.\n\n(Note from the app',
+      `Yes, please proceed.\n\n${BOOK_NOW_NOTE_INTRO}`.slice(0, 40),
     ]);
     expect(result.conversationMessages[2].content).toContain('put the steps on the task list with TaskAdd, then work through them one at a time');
   });
 
   it('keeps the note beside the newest message short, and leaves the task list out of it when there is none (Auto Draft)', () => {
     const messages = [makeMessage('user', 'Write chapter 3.'), makeMessage('assistant', 'Done.'), makeMessage('user', 'Write chapter 4.')];
-    const note = (taskList?: string): string => builder.build({ agentName: 'Verity', agentSystemPrompt: 'V', manifest: makeManifest(), toolHistory: true, messages, taskList })
-      .conversationMessages.at(-1)!.content.slice('Write chapter 4.\n\n'.length);
+    // The reminder comes last, after the book-now note.
+    const note = (taskList?: string): string => {
+      const built = builder.build({ agentName: 'Verity', agentSystemPrompt: 'V', manifest: makeManifest(), toolHistory: true, messages, taskList });
+      return built.conversationMessages.at(-1)!.content.slice(`Write chapter 4.\n\n${BOOK_NOW_NOTE_INTRO}\n\n${built.bookNowNote}\n\n`.length);
+    };
     expect(note()).toBe(localModelReminder(false));
     expect(note()).not.toContain('TaskAdd');
     expect(note('## Task list')).toContain('TaskAdd');
@@ -354,5 +359,66 @@ describe('an earlier reply with its transcript (local models)', () => {
     const long: Message[] = [makeMessage('user', 'Hi'), { ...makeMessage('assistant', 'short'), transcript: big }, makeMessage('user', 'Again')];
     const kept = new ContextBuilder().compactConversation(long, 2_000);
     expect(kept.some((m) => m.content === 'short')).toBe(false);
+  });
+});
+
+describe('the system prompt stays the same from turn to turn', () => {
+  const chapter = (words: number) => makeManifest([
+    { path: 'chapters/01-start/draft.md', wordCount: 3000 },
+    { path: 'chapters/02-next/draft.md', wordCount: words },
+    { path: 'source/story-bible.md', wordCount: 1100 },
+  ]);
+  const turn = (words: number, edits: string, tasks: string, messages: Message[]) => builder.build({
+    agentName: 'Verity',
+    agentSystemPrompt: 'VERITY',
+    manifest: { ...chapter(words), totalWordCount: 4100 + words },
+    messages,
+    toolHistory: true,
+    authorEditsSection: `## Author Edits Since Your Last Draft\n\n${edits}`,
+    taskList: `## Task list for this chat (kept by Novel Engine)\n\n${tasks}`,
+    bookReference: '## Book reference\n\nThe outline.',
+  });
+
+  it('is identical in two turns with a chapter edit between them; the newest message carries the book as it is now', () => {
+    const first = [makeMessage('user', 'Tighten chapter 2.')];
+    const before = turn(2500, '(none yet)', '1. [>] Tighten ch 2 — in progress', first);
+    // The author edits chapter 2 by hand; the agent's task is done.
+    const second = [...first, makeMessage('assistant', 'Tightened.'), makeMessage('user', 'Now the ending.')];
+    const after = turn(2650, '### `chapters/02-next/draft.md` (+3 / -1 lines)', '1. [x] Tighten ch 2 — done', second);
+
+    expect(after.systemPrompt).toBe(before.systemPrompt);
+    for (const gone of ['2,500', '2,650', '6,600', '6,750', '(+3 / -1 lines)', 'Tighten ch 2']) {
+      expect(after.systemPrompt).not.toContain(gone);
+    }
+    const sent = after.conversationMessages.at(-1)!.content;
+    expect(sent.startsWith(`Now the ending.\n\n${BOOK_NOW_NOTE_INTRO}\n\n${BOOK_NOW_HEADING}`)).toBe(true);
+    expect(sent).toContain('| `chapters/02-next/draft.md` | 2,650 |');
+    expect(sent).toContain('- **Total words**: 6,750');
+    expect(sent).toContain('(+3 / -1 lines)');
+    expect(sent).toContain('1. [x] Tighten ch 2 — done');
+    // The earlier message goes as it was saved: the note is only on the newest.
+    expect(after.conversationMessages[0].content).toBe('Tighten chapter 2.');
+    expect(after.systemPrompt).toContain('in the note from Novel Engine with the author\'s latest message');
+  });
+
+  it('puts the book as it is now in the system prompt when no author message ends the conversation, or leaves it to the caller', () => {
+    const none = turn(2500, 'x', 'y', []);
+    expect(none.systemPrompt).toContain('| `chapters/02-next/draft.md` | 2,500 |');
+    expect(none.systemPrompt).toContain('under "The Book Now" below');
+
+    const forCaller = builder.build({ agentName: 'Verity', agentSystemPrompt: 'V', manifest: chapter(2500), messages: [makeMessage('user', 'Go')], bookNowIn: 'caller' });
+    expect(forCaller.systemPrompt).not.toContain('2,500');
+    expect(forCaller.conversationMessages.at(-1)!.content).toBe('Go');
+    expect(forCaller.bookNowNote).toContain('| `chapters/02-next/draft.md` | 2,500 |');
+
+    const inSystem = builder.build({ agentName: 'Verity', agentSystemPrompt: 'V', manifest: chapter(2500), messages: [makeMessage('user', 'Go')], bookNowIn: 'system' });
+    expect(inSystem.systemPrompt).toContain('| `chapters/02-next/draft.md` | 2,500 |');
+    expect(inSystem.conversationMessages.at(-1)!.content).toBe('Go');
+  });
+
+  it('puts today\'s date in the note, not the system prompt', () => {
+    const built = builder.build({ agentName: 'Spark', agentSystemPrompt: 'S', manifest: chapter(1), messages: [makeMessage('user', 'Plan')], today: '2026-12-29' });
+    expect(built.systemPrompt).not.toContain('2026-12-29');
+    expect(built.conversationMessages.at(-1)!.content).toContain("- **Today's date**: 2026-12-29");
   });
 });

@@ -4,6 +4,25 @@ All notable changes to Novel Engine are documented here.
 
 ---
 
+## [2026-12-29] — The system prompt stays the same from turn to turn (local models reuse their cache)
+
+### Summary
+
+With a local model, any turn after the author edited a chapter re-read the whole conversation from scratch (about 65 s at 100k tokens on llama-server, instead of under a second): the system prompt carried the file table with word counts, Verity's author-edits diff and the chat's task list, so it changed, and llama-server's cached prompt no longer matched. Those parts now go with the author's latest message as a "The Book Now" note, and the system prompt stays byte-identical between turns.
+
+### Changed
+- `src/application/ContextBuilder.ts` — `bookNowNote()` (counts, file table, author edits, task list, today); `build()` sends it with the latest author message (`bookNowIn`, default `'messages'`; `'system'` or no trailing author message → in the system prompt; `'caller'` → returned as `bookNowNote` only). The manifest section no longer lists counts or files; the note's tokens count against the turn budget. `AssembledContext.bookNowNote` added.
+- `src/application/ChatService.ts` — pipeline file guidance no longer lists files with word counts; story planning passes today's date to the note instead of the digest; the digest's room for the conversation grows in steps of 1/16 of the window instead of with every message, so the digest (in the system prompt) changes only when a step is crossed.
+- `src/application/RevisionQueueService.ts` — keeps the note in its system prompt (`bookNowIn: 'system'`), which it builds once per session.
+- `src/application/AdhocRevisionService.ts` — the project manifest (files, word counts, totals) goes with the author's latest message instead of Forge's system prompt.
+
+### Not changed (audited)
+- Verity's book reference (outline, story bible, story plan) stays in the system prompt: it changes only when those files change, and in a note it would be read again every turn.
+- The story-planning digest holds chapter text, so a chapter edit during planning still changes it.
+- Multi-call steps, the hot-take read, the motif audit and source generation are single calls (multi-call reads the manifest once per job), so nothing is reused across turns there. PitchRoom's system prompt (agent prompt, template, author profile) has nothing that changes per turn.
+
+---
+
 ## [2026-12-22] — Per-agent thinking budget beside the model picker; effort-level models on llama-server
 
 ### Summary

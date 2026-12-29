@@ -690,6 +690,10 @@ export class RevisionQueueService implements IRevisionQueueService {
       manifest,
       messages,
       authorEditsSection,
+      // The session sends its own messages, with this system prompt built once
+      // for the whole session (so it stays the same from turn to turn): the
+      // book as it is now goes in it.
+      bookNowIn: 'system',
     });
     const systemPrompt = assembled.systemPrompt;
 

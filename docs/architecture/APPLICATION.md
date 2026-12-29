@@ -171,7 +171,8 @@ Dependencies: `ISettingsService`, `IAgentService`, `IDatabaseService`, `IFileSys
 3. Apply `AGENT_READ_GUIDANCE` to determine which files to include
 4. Replace `series-bible.md` placeholder with absolute path in guidance (when book is in a series)
 5. Add "Series Context" block to system prompt with bible path (when applicable)
-6. Append manifest section to system prompt showing available files
+6. Append manifest section to system prompt (title, author, status, how to read files — no counts)
+7. Build the **book-now note** (`bookNowNote`): chapter and word counts, the file table, the author-edits diff, the chat's task list, and (story planning) today's date. It goes with the author's latest message, after the message and before the earlier-replies reminder; it is sent, never saved. The system prompt therefore stays byte-identical from turn to turn unless the agent, book, settings or Verity's book reference (outline, bible, plan) change, so llama-server reuses its cached reading of the conversation. `bookNowIn: 'system'` (RevisionQueueService, which builds one system prompt per session) or a conversation that doesn't end with an author message (multi-call steps) puts it in the system prompt instead; `'caller'` leaves it to the caller.
 5. Compact conversation history using `TURN_BUDGET_THRESHOLDS`:
    - **Generous** (>40% free): keep all turns, strip old thinking blocks
    - **Moderate** (20-40%): keep last 8 turns, prepend summary
