@@ -98,7 +98,7 @@ Everything in `src/domain/`. Pure TypeScript declarations — zero imports from 
 
 | Type | Shape | Used By |
 |------|-------|---------|
-| `AppSettings` | `{ hasClaudeCli, hasOllamaCli, hasCodexCli, model, secondaryModel, maxTokens, enableThinking, thinkingBudget, overrideThinkingBudget, autoCollapseThinking, enableNotifications, theme, initialized, authorName, providers, activeProviderId, completedTours, savedPrompts }` | SettingsService, SettingsView, tourStore |
+| `AppSettings` | `{ hasClaudeCli, hasOllamaCli, hasCodexCli, model, secondaryModel, maxTokens, enableThinking, thinkingBudget, overrideThinkingBudget, autoCollapseThinking, enableNotifications, theme, initialized, authorName, providers, activeProviderId, agentModels?, agentThinkingBudgets?, completedTours, savedPrompts }` (`agentThinkingBudgets`: per-creative-agent thinking budget in tokens, 0 = off; `withAgentThinkingBudget` in `agentModels.ts` sets or clears one) | SettingsService, SettingsView, tourStore |
 
 ### Token Usage
 

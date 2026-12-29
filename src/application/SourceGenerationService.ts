@@ -1,4 +1,5 @@
 import { nanoid } from 'nanoid';
+import { resolveThinkingBudget } from './thinkingBudget';
 import type {
   ISourceGenerationService,
   IAgentService,
@@ -135,9 +136,7 @@ export class SourceGenerationService implements ISourceGenerationService {
           systemPrompt: context.systemPrompt,
           messages: context.conversationMessages,
           maxTokens: appSettings.maxTokens,
-          thinkingBudget: appSettings.enableThinking
-            ? (agentMeta?.thinkingBudget ?? 4000)
-            : 0,
+          thinkingBudget: resolveThinkingBudget(appSettings, step.agentName, agentMeta?.thinkingBudget ?? 4000),
           maxTurns: agentMeta?.maxTurns ?? 10,
           bookSlug,
           sessionId,

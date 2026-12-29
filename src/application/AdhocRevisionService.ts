@@ -75,7 +75,7 @@ export class AdhocRevisionService implements IAdhocRevisionService {
       content: m.content,
     }));
 
-    const thinkingBudget = resolveThinkingBudget(appSettings, agent.thinkingBudget, params.thinkingBudgetOverride);
+    const thinkingBudget = resolveThinkingBudget(appSettings, 'Forge', agent.thinkingBudget, params.thinkingBudgetOverride);
 
     const stream = this.streamManager.startStream({
       conversationId,

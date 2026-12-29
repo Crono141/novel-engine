@@ -355,7 +355,7 @@ export class AuditService implements IAuditService {
     const { bookSlug, chapterSlug, auditResult, conversationId, sessionId, onEvent } = params;
 
     const appSettings = await this.settings.load();
-    const thinkingBudget = resolveThinkingBudget(appSettings, AGENT_REGISTRY.Verity.thinkingBudget);
+    const thinkingBudget = resolveThinkingBudget(appSettings, 'Verity', AGENT_REGISTRY.Verity.thinkingBudget);
 
     const fixResolved = await this.providers.requireModel(modelForAgent(appSettings, 'Verity'));
     const fixModel = fixResolved.model;
@@ -531,7 +531,7 @@ export class AuditService implements IAuditService {
       systemPrompt += `\n\n## Other Files\n\n${otherFiles}`;
     }
 
-    const thinkingBudget = resolveThinkingBudget(appSettings, lumenAgent.thinkingBudget);
+    const thinkingBudget = resolveThinkingBudget(appSettings, 'Lumen', lumenAgent.thinkingBudget);
 
     const motifResolved = await this.providers.requireModel(appSettings.model);
     const motifModel = motifResolved.model;
@@ -603,7 +603,7 @@ export class AuditService implements IAuditService {
     const motifAuditInstructions = await this.agents.loadRaw('MOTIF-AUDIT.md');
     const batches = this.computeWordCountBatches(chapters);
     const totalSteps = batches.length + 1; // N read batches + 1 synthesis
-    const thinkingBudget = resolveThinkingBudget(appSettings, lumenAgent.thinkingBudget);
+    const thinkingBudget = resolveThinkingBudget(appSettings, 'Lumen', lumenAgent.thinkingBudget);
     const scratchFiles: string[] = [];
 
     console.log(

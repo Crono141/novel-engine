@@ -440,6 +440,7 @@ export class MultiCallOrchestrator {
       ? (step.thinkingBudgetOverride > 0 ? step.thinkingBudgetOverride : 0)
       : resolveThinkingBudget(
           appSettings,
+          agentName,
           agent.thinkingBudget,
           params.thinkingBudgetOverride,
         );

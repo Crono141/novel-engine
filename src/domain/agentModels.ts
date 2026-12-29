@@ -22,3 +22,15 @@ export function withAgentModel(
   else delete next[agentName];
   return next;
 }
+
+/** The agents' own thinking budgets with one agent's set, or cleared (back to its default) when `budget` is undefined. */
+export function withAgentThinkingBudget(
+  budgets: AppSettings['agentThinkingBudgets'],
+  agentName: CreativeAgentName,
+  budget: number | undefined,
+): NonNullable<AppSettings['agentThinkingBudgets']> {
+  const next = { ...(budgets ?? {}) };
+  if (budget === undefined || !Number.isFinite(budget)) delete next[agentName];
+  else next[agentName] = Math.max(0, Math.round(budget));
+  return next;
+}

@@ -68,7 +68,7 @@ export class PitchRoomService implements IPitchRoomService {
       content: m.content,
     }));
 
-    const thinkingBudget = resolveThinkingBudget(appSettings, agent.thinkingBudget, params.thinkingBudgetOverride);
+    const thinkingBudget = resolveThinkingBudget(appSettings, agentName, agent.thinkingBudget, params.thinkingBudgetOverride);
 
     // Get the draft directory path — this is where Spark will write files
     const workingDir = this.fs.getPitchDraftPath(conversationId);
