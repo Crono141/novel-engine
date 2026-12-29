@@ -89,6 +89,48 @@ export function localModelReminder(hasTaskList: boolean): string {
     + ')';
 }
 
+/** Heads the part of the context that shows the book as it is now (word counts, the author's edits, the task list). */
+export const BOOK_NOW_HEADING = '## The Book Now';
+
+/** Opens the book-now note when it rides on the author's latest message. */
+export const BOOK_NOW_NOTE_INTRO =
+  '(Note from Novel Engine, not the author: the book as it is at this message. It replaces any such note in earlier messages.)';
+
+/**
+ * What changes from turn to turn: chapter and word counts, the file list, the
+ * author's hand edits, the chat's task list, today's date. It is kept out of
+ * the system prompt, so the system prompt stays the same from turn to turn
+ * (a local model reuses its cached reading of the conversation only when
+ * everything before the new part is unchanged), and goes with the author's
+ * latest message instead.
+ */
+export function bookNowNote(params: {
+  manifest: ProjectManifest;
+  authorEditsSection?: string;
+  taskList?: string;
+  today?: string;
+}): string {
+  const { manifest } = params;
+  const lines: string[] = [BOOK_NOW_HEADING, ''];
+  if (params.today) lines.push(`- **Today's date**: ${params.today}`);
+  lines.push(`- **Chapters**: ${manifest.chapterCount}`);
+  lines.push(`- **Total words**: ${manifest.totalWordCount.toLocaleString()}`);
+  lines.push('');
+  if (manifest.files.length === 0) {
+    lines.push('*No files yet — this is a new book.*');
+  } else {
+    lines.push('| File | Words |');
+    lines.push('|------|-------|');
+    for (const file of manifest.files) {
+      lines.push(`| \`${file.path}\` | ${file.wordCount.toLocaleString()} |`);
+    }
+  }
+  const sections = [lines.join('\n')];
+  if (params.authorEditsSection) sections.push(params.authorEditsSection);
+  if (params.taskList) sections.push(params.taskList);
+  return sections.join('\n\n');
+}
+
 /** A message of the conversation as it goes to the model (an earlier reply can carry its transcript). */
 type HistoryItem = { role: MessageRole; content: string; transcript?: TranscriptEntry[] };
 
@@ -139,6 +181,13 @@ function withToolCalls(message: HistoryItem): HistoryItem & { toolCalls?: PastTo
   return toolCalls.length > 0 ? { role: message.role, content: text, toolCalls } : { role: message.role, content: text };
 }
 
+/** The author's latest message with the book-now note after it (as sent; never saved). */
+function withNote<M extends { role: MessageRole; content: string }>(history: M[], note: string | null): M[] {
+  const last = history[history.length - 1];
+  if (!note || !last || last.role !== 'user') return history;
+  return [...history.slice(0, -1), { ...last, content: `${last.content}\n\n${note}` }];
+}
+
 function withEarlierReadsReminder<M extends { role: MessageRole; content: string }>(
   history: M[],
   hasEarlierReplies: boolean,
@@ -180,11 +229,32 @@ export class ContextBuilder {
     taskList?: string;
     /** Verity's book reference: the scene outline, story bible and story plan as they are now (see @domain/bookReference). */
     bookReference?: string;
+    /** Today's date (YYYY-MM-DD), for turns that plan against the calendar; it goes in the book-now note. */
+    today?: string;
+    /**
+     * Where the book-now note goes (see bookNowNote). 'messages' (the default):
+     * with the author's latest message, so the system prompt stays the same
+     * from turn to turn; when the conversation doesn't end with an author
+     * message, it goes in the system prompt instead. 'system': in the system
+     * prompt (a caller that sends its own messages). 'caller': nowhere; the
+     * caller sends `bookNowNote` with its own message.
+     */
+    bookNowIn?: 'messages' | 'system' | 'caller';
   }): AssembledContext {
     const { agentName, agentSystemPrompt, manifest, messages, purposeInstructions, thinkingBudget, authorProfilePath, seriesBiblePath, maxContextTokens, authorEditsSection, readGuidance, earlierSummary } = params;
 
+    // 0. What changes from turn to turn, and where it goes
+    const note = bookNowNote({ manifest, authorEditsSection, taskList: params.taskList, today: params.today });
+    const lastIsAuthor = messages[messages.length - 1]?.role === 'user';
+    const noteIn = params.bookNowIn === 'caller' ? 'caller'
+      : params.bookNowIn === 'system' || !lastIsAuthor ? 'system'
+        : 'messages';
+
     // 1. Build file manifest section
-    const manifestSection = this.buildManifestSection(manifest, agentName, params.toolHistory ? EARLIER_WORK_RULE_TOOLS : EARLIER_WORK_RULE_RECORD);
+    const manifestSection = this.buildManifestSection(
+      manifest, agentName, params.toolHistory ? EARLIER_WORK_RULE_TOOLS : EARLIER_WORK_RULE_RECORD,
+      noteIn === 'system' ? 'below' : 'with the latest message',
+    );
 
     // 2. Build read guidance section (only for creative agents)
     // Replace bare 'author-profile.md' with absolute path so the agent can find it
@@ -204,18 +274,18 @@ export class ContextBuilder {
     // 4. Assemble full system prompt
     const sections = [agentSystemPrompt, '---', manifestSection];
     if (guidanceSection) sections.push(guidanceSection);
-    if (authorEditsSection) sections.push(authorEditsSection);
     if (params.bookReference) sections.push(params.bookReference);
     sections.push(writeInstructions);
     if (seriesBiblePath) {
       sections.push(`### Series Context\nThis book is part of a series. The shared series bible is at: \`${seriesBiblePath}\`\nRead it for cross-volume character details, world rules, and timeline.`);
     }
     if (purposeInstructions) sections.push(purposeInstructions);
-    if (params.taskList) sections.push(params.taskList);
+    if (noteIn === 'system') sections.push(note);
 
     const systemPrompt = sections.join('\n\n');
 
     // 5. Calculate the token budget available for conversation turns
+    const noteTokens = noteIn === 'messages' ? this.tokenEstimator.estimate(note) : 0;
     const systemPromptTokens = this.tokenEstimator.estimate(systemPrompt);
     const thinkingTokens = thinkingBudget ?? 0;
     const responseReserve = AGENT_RESPONSE_BUFFER[agentName] ?? CONTEXT_RESERVE_TOKENS;
@@ -224,13 +294,16 @@ export class ContextBuilder {
     // The safety margin scales with small windows (a fixed 14k would leave a
     // 32k model almost no room for the conversation).
     const safetyMargin = Math.min(CONTEXT_RESERVE_TOKENS, Math.round(effectiveMaxTokens * 0.1));
-    const fixedOverhead = systemPromptTokens + thinkingTokens + responseReserve + safetyMargin;
+    const fixedOverhead = systemPromptTokens + noteTokens + thinkingTokens + responseReserve + safetyMargin;
     const turnBudgetTokens = Math.max(0, effectiveMaxTokens - fixedOverhead);
 
     // 6. Conversation history: the summary (if compacted) + what fits
     const { history, dropped } = this.historyFor(messages, turnBudgetTokens, earlierSummary);
     const conversationMessages = withEarlierReadsReminder(
-      params.toolHistory ? withoutEmptyClaims(history).map(withToolCalls) : history.map(({ role, content }) => ({ role, content })),
+      withNote(
+        params.toolHistory ? withoutEmptyClaims(history).map(withToolCalls) : history.map(({ role, content }) => ({ role, content })),
+        noteIn === 'messages' ? `${BOOK_NOW_NOTE_INTRO}\n\n${note}` : null,
+      ),
       messages.length > 1 || !!earlierSummary,
       params.toolHistory ? localModelReminder(Boolean(params.taskList)) : EARLIER_READS_REMINDER + EARLIER_WORK_REMINDER_RECORD,
     );
@@ -249,14 +322,14 @@ export class ContextBuilder {
       contextWindowTokens: effectiveMaxTokens,
     };
 
-    return { systemPrompt, conversationMessages, diagnostics };
+    return { systemPrompt, conversationMessages, diagnostics, bookNowNote: note };
   }
 
   /**
    * Build the file manifest section.
    * Lists all files with word counts so the agent knows what's available to Read.
    */
-  private buildManifestSection(manifest: ProjectManifest, agentName: AgentName, earlierWorkRule: string): string {
+  private buildManifestSection(manifest: ProjectManifest, agentName: AgentName, earlierWorkRule: string, bookNowWhere: 'below' | 'with the latest message'): string {
     const lines: string[] = [];
     lines.push('## Active Book');
     lines.push('');
@@ -265,27 +338,17 @@ export class ContextBuilder {
     // pulls a first reader toward politeness.
     if (agentName !== 'Ghostlight') lines.push(`- **Author**: ${manifest.meta.author}`);
     lines.push(`- **Status**: ${manifest.meta.status}`);
-    lines.push(`- **Chapters**: ${manifest.chapterCount}`);
-    lines.push(`- **Total words**: ${manifest.totalWordCount.toLocaleString()}`);
     lines.push('');
     lines.push('## Project Files');
     lines.push('');
-    lines.push('The following files exist in this book\'s directory. Use the **Read** tool to load any files you need for this task. Do not guess at file contents — read them.');
+    lines.push(bookNowWhere === 'below'
+      ? `The files in this book's directory, with their word counts, are listed under "${BOOK_NOW_HEADING.replace(/^#+ /, '')}" below.`
+      : `The files in this book's directory, with their word counts as they are now, are listed under "${BOOK_NOW_HEADING.replace(/^#+ /, '')}" in the note from Novel Engine with the author's latest message.`);
+    lines.push('Use the **Read** tool to load any files you need for this task. Do not guess at file contents — read them.');
     lines.push('');
     lines.push(EARLIER_READS_RULE);
     lines.push('');
     lines.push(earlierWorkRule);
-    lines.push('');
-
-    if (manifest.files.length === 0) {
-      lines.push('*No files yet — this is a new book.*');
-    } else {
-      lines.push('| File | Words |');
-      lines.push('|------|-------|');
-      for (const file of manifest.files) {
-        lines.push(`| \`${file.path}\` | ${file.wordCount.toLocaleString()} |`);
-      }
-    }
     lines.push('');
     lines.push(
       `The \`${BOOK_ARCHIVE_DIR}/\` folder holds material the author has set aside. It is not part of the book: never read, edit, or cite anything inside it.`,

@@ -11,6 +11,7 @@ import { AGENT_REGISTRY, outputTokensFor } from '@domain/constants';
 import { randomPreparingStatus, randomWaitingStatus } from '@domain/statusMessages';
 import { StreamManager } from './StreamManager';
 import { resolveThinkingBudget } from './thinkingBudget';
+import { BOOK_NOW_NOTE_INTRO, bookNowNote } from './ContextBuilder';
 
 /**
  * AdhocRevisionService — Handles ad hoc revision conversations with the Forge agent.
@@ -59,21 +60,21 @@ export class AdhocRevisionService implements IAdhocRevisionService {
 
     const manifest = await this.fs.getProjectManifest(bookSlug);
 
-    const fileListing = manifest.files
-      .map((f) => `- \`${f.path}\` (${f.wordCount.toLocaleString()} words)`)
-      .join('\n');
-
     const adhocRevisionInstructions = await this.agents.loadRaw('ADHOC-REVISION.md');
-    let systemPrompt = agent.systemPrompt + '\n\n---\n\n' + adhocRevisionInstructions;
-    if (fileListing) {
-      systemPrompt += `\n\n## Project Manifest\n\n${fileListing}\n\nTotal chapters: ${manifest.chapterCount}\nTotal words: ${manifest.totalWordCount.toLocaleString()}`;
-    }
+    const systemPrompt = agent.systemPrompt + '\n\n---\n\n' + adhocRevisionInstructions;
 
+    // The files and their word counts change from turn to turn: they go with
+    // the author's latest message, so the system prompt stays the same and a
+    // local model can reuse its cached reading of the conversation.
     const messages = this.db.getMessages(conversationId);
     const conversationMessages = messages.map((m) => ({
       role: m.role as 'user' | 'assistant',
       content: m.content,
     }));
+    const last = conversationMessages[conversationMessages.length - 1];
+    if (last?.role === 'user' && manifest.files.length > 0) {
+      last.content = `${last.content}\n\n${BOOK_NOW_NOTE_INTRO}\n\n${bookNowNote({ manifest })}`;
+    }
 
     const thinkingBudget = resolveThinkingBudget(appSettings, 'Forge', agent.thinkingBudget, params.thinkingBudgetOverride);
 

@@ -3,6 +3,7 @@ import type { IAuditService } from '@domain/interfaces';
 import type { StreamEvent } from '@domain/types';
 import { AdhocRevisionService } from './AdhocRevisionService';
 import { StreamManager } from './StreamManager';
+import { BOOK_NOW_NOTE_INTRO } from './ContextBuilder';
 import { makeConversation, makeDb, makeMessage } from '../test/db';
 import {
   makeFakeAgents,
@@ -102,10 +103,13 @@ describe('handleMessage', () => {
     const call = provider.calls[0];
     expect(call.systemPrompt).toContain('Forge system prompt');
     expect(call.systemPrompt).toContain('[raw:ADHOC-REVISION.md]');
-    expect(call.systemPrompt).toContain('## Project Manifest');
-    expect(call.systemPrompt).toContain('`chapters/02-two/draft.md`');
+    // The files and word counts change from turn to turn: they go with the
+    // newest message, so the system prompt stays the same.
+    expect(call.systemPrompt).not.toContain('`chapters/02-two/draft.md`');
     expect(call.maxTurns).toBe(10); // Forge registry maxTurns
-    expect(call.messages).toEqual([{ role: 'user', content: 'Fix the pacing in act two.' }]);
+    expect(call.messages).toHaveLength(1);
+    expect(call.messages[0].content.startsWith(`Fix the pacing in act two.\n\n${BOOK_NOW_NOTE_INTRO}\n\n## The Book Now`)).toBe(true);
+    expect(call.messages[0].content).toContain('`chapters/02-two/draft.md`');
 
     // StreamManager saved the assistant reply on done
     const saved = db.getMessages(conversationId);

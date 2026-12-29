@@ -12,6 +12,7 @@ import {
 } from '@domain/constants';
 import { ChatService } from './ChatService';
 import { StreamManager } from './StreamManager';
+import { BOOK_NOW_NOTE_INTRO } from './ContextBuilder';
 import { makeDb } from '../test/db';
 import {
   makeFakeAdhocRevision,
@@ -60,6 +61,7 @@ function makeHarness(opts: {
   const adhoc = makeFakeAdhocRevision();
 
   const chapterValidator = makeNoopChapterValidator();
+  const version = makeFakeVersion();
   const chat = new ChatService(
     settings,
     agents,
@@ -72,10 +74,10 @@ function makeHarness(opts: {
     adhoc,
     streamManager,
     makeFakeSeries(),
-    makeFakeVersion()
+    version
   );
 
-  return { db, settings, agents, provider, registry, fs, chat, streamManager, pitchRoom, hotTake, adhoc, chapterValidator, usageRecords: recorder.records };
+  return { db, settings, agents, provider, registry, fs, chat, streamManager, pitchRoom, hotTake, adhoc, chapterValidator, version, usageRecords: recorder.records };
 }
 
 let h: Harness;
@@ -179,7 +181,7 @@ describe('sendMessage — happy path', () => {
     const sent = h.provider.calls[0].messages.at(-1);
     expect(sent?.content).toContain('[The writer selected a passage in Ch 3 — A (`chapters/03-a/draft.md`), paragraph 2 of 3.');
     expect(sent?.content).toContain('The bath scene.');
-    expect(sent?.content).toMatch(/we need to rework this section$/);
+    expect(sent?.content.split(`\n\n${BOOK_NOW_NOTE_INTRO}`)[0]).toMatch(/we need to rework this section$/);
     const saved = h.db.getMessages(conversationId)[0];
     expect(saved.content).toBe('we need to rework this section');
     expect(saved.attachment).toMatchObject({ firstParagraph: 2, lastParagraph: 2 });
@@ -227,7 +229,7 @@ describe('sendMessage — happy path', () => {
       expect(runs[1].messages[0].content).toContain('Summary 1');
       expect(agentCall.messages[0].content).toContain('messages were summarized');
       expect(agentCall.messages[0].content).toContain(`Summary ${runs.length}`);
-      expect(agentCall.messages.at(-1)?.content.split('\n\n(Note from the app')[0]).toBe('Where were we?');
+      expect(agentCall.messages.at(-1)?.content.split(`\n\n${BOOK_NOW_NOTE_INTRO}`)[0]).toBe('Where were we?');
       // After compacting only a few recent messages are word for word (about a fifth of the room).
       expect(agentCall.messages.length).toBeLessThan(10);
 
@@ -296,8 +298,12 @@ describe('sendMessage — happy path', () => {
     expect(call.bookSlug).toBe('test-book');
     expect(call.conversationId).toBe(conversationId);
     expect(call.systemPrompt).toContain('Spark system prompt');
-    expect(call.systemPrompt).toContain('| `source/pitch.md` | 2 |'); // manifest table
-    expect(call.messages).toEqual([{ role: 'user', content: 'Pitch me something.' }]);
+    // The file table changes from turn to turn: it goes with the message, not in the system prompt.
+    expect(call.systemPrompt).not.toContain('| `source/pitch.md` | 2 |');
+    expect(call.messages).toHaveLength(1);
+    expect(call.messages[0].role).toBe('user');
+    expect(call.messages[0].content.startsWith(`Pitch me something.\n\n${BOOK_NOW_NOTE_INTRO}\n\n`)).toBe(true);
+    expect(call.messages[0].content).toContain('| `source/pitch.md` | 2 |');
 
     // maxTurnsOverride wins over the registry value
     h.provider.scriptNext([{ type: 'done', inputTokens: 0, outputTokens: 0, thinkingTokens: 0, filesTouched: {} }]);
@@ -396,7 +402,8 @@ describe('task lists on the author\'s turns', () => {
     const chat = await newConversation('pipeline', 'Verity', 'first-draft');
     await send(chat, { agentName: 'Verity', message: 'Tighten chapter 2.' });
     expect(h.provider.calls[0].taskHost).toBeDefined();
-    expect(h.provider.calls[0].systemPrompt).toContain('## Task list for this chat (kept by Novel Engine)');
+    expect(h.provider.calls[0].systemPrompt).not.toContain('## Task list for this chat (kept by Novel Engine)');
+    expect(h.provider.calls[0].messages.at(-1)!.content).toContain('## Task list for this chat (kept by Novel Engine)');
     expect(h.provider.calls[0].allowChapterRewrite).toBe(false);
 
     h.provider.scriptNext([{ type: 'done', inputTokens: 0, outputTokens: 0, thinkingTokens: 0, filesTouched: {} }]);
@@ -887,7 +894,11 @@ describe('story planning ("Plan the story")', () => {
     expect(call.systemPrompt).not.toMatch(/\*\*Skip\*\* \(not your domain\): `chapters\/`/);
     expect(call.systemPrompt).not.toContain('## Available Project Files'); // pipeline-only guidance
     expect(call.maxTurns).toBe(12);
-    expect(call.messages).toEqual([{ role: 'user', content: 'I am stuck on the middle.' }]);
+    expect(call.messages).toHaveLength(1);
+    expect(call.messages[0].content.startsWith(`I am stuck on the middle.\n\n${BOOK_NOW_NOTE_INTRO}`)).toBe(true);
+    // Today's date changes daily: it goes with the message, not in the system prompt.
+    expect(call.messages[0].content).toMatch(/- \*\*Today's date\*\*: \d{4}-\d{2}-\d{2}/);
+    expect(call.systemPrompt).not.toContain("Today's date");
     for (const handler of [h.pitchRoom, h.hotTake, h.adhoc]) expect(handler.handleMessage).not.toHaveBeenCalled();
   });
 
@@ -1113,5 +1124,62 @@ describe('deepDive', () => {
     const saved = h.db.getMessages(conversationId);
     expect(saved[0].role).toBe('user');
     expect(saved[0].content).toContain('Chapter Deep Dive Request');
+  });
+});
+
+describe('the system prompt stays the same from turn to turn (a local model reuses its cached reading)', () => {
+  const done = () => h.provider.scriptNext([{ type: 'done', inputTokens: 0, outputTokens: 0, thinkingTokens: 0, filesTouched: {} }]);
+
+  it('Verity: a hand edit to a chapter between two turns leaves the system prompt byte for byte the same', async () => {
+    h = makeHarness({
+      providerId: LLAMA_SERVER_PROVIDER_ID,
+      contextWindow: 200_000,
+      fsFiles: {
+        'source/pitch.md': 'a pitch',
+        'source/scene-outline.md': 'OUTLINE: ch1, ch2',
+        'source/story-bible.md': 'BIBLE: Mara.',
+        'chapters/01-start/draft.md': 'Mara climbs the stairs.',
+        'chapters/02-next/draft.md': 'The lamp goes out.',
+      },
+    });
+    const chat = await newConversation('pipeline', 'Verity', 'first-draft');
+    done();
+    await send(chat, { agentName: 'Verity', message: 'Tighten chapter 2.' });
+
+    // Between turns the author edits chapter 2 by hand (the editor saves before the send).
+    await h.fs.writeFile('test-book', 'chapters/02-next/draft.md', 'The lamp goes out. Mara waits in the dark, counting the waves.');
+    vi.mocked(h.version.buildAuthorEditsSection).mockResolvedValue('## Author Edits Since Your Last Draft\n\n+Mara waits in the dark, counting the waves.');
+    done();
+    await send(chat, { agentName: 'Verity', message: 'Now the ending.' });
+
+    const [first, second] = h.provider.calls;
+    expect(second.systemPrompt).toBe(first.systemPrompt);
+    expect(second.systemPrompt).not.toContain('counting the waves');
+    // The model still sees the book as it is now, with the newest message.
+    const sent = second.messages.at(-1)!.content;
+    expect(sent).toContain('## The Book Now');
+    expect(sent).toContain('| `chapters/02-next/draft.md` | 12 |');
+    expect(sent).toContain('+Mara waits in the dark, counting the waves.');
+    expect(sent).toContain('## Task list for this chat (kept by Novel Engine)');
+    expect(first.messages.at(-1)!.content).toContain('| `chapters/02-next/draft.md` | 4 |');
+  });
+
+  it('story planning: the digest stays the same as the conversation grows, and today goes with the message', async () => {
+    // A long book on a 64k window: the digest is cut to the room left, so it
+    // would shrink with every message if that room followed the conversation.
+    const files: Record<string, string> = { 'source/pitch.md': 'PITCH' };
+    for (let n = 1; n <= 200; n++) files[`chapters/${String(n).padStart(3, '0')}-ch/draft.md`] = `START-${n} ${'word '.repeat(500)}END-${n}`;
+    h = makeHarness({ fsFiles: files, providerId: LLAMA_SERVER_PROVIDER_ID, contextWindow: 65_536 });
+    const conversationId = await newConversation('story-planning', 'Spark');
+    done();
+    await send(conversationId, { message: 'I am stuck on the middle.' });
+    done();
+    // About 3,000 tokens: the conversation grows, but stays within the room kept for it.
+    await send(conversationId, { message: `What if the storm comes early? ${'Thinking it through. '.repeat(550)}` });
+
+    const [first, second] = h.provider.calls;
+    expect(first.systemPrompt).toContain('opening and ending only'); // the digest is cut to fit
+    expect(second.systemPrompt).toBe(first.systemPrompt);
+    expect(second.messages.at(-1)!.content).toMatch(/- \*\*Today's date\*\*: \d{4}-\d{2}-\d{2}/);
   });
 });

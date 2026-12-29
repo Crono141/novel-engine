@@ -787,6 +787,8 @@ export type AssembledContext = {
   systemPrompt: string;                                    // agent prompt + manifest + guidance
   conversationMessages: { role: MessageRole; content: string; toolCalls?: PastToolCall[]; transcript?: TranscriptEntry[] }[];
   diagnostics: ContextDiagnostics;
+  /** What changes from turn to turn (word counts, author edits, task list), sent with the latest message rather than in the system prompt. */
+  bookNowNote: string;
 };
 
 export type ContextDiagnostics = {
